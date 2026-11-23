@@ -167,6 +167,7 @@ export const sidebarGroups: SidebarGroup[] = [
       { id: "set-alpha-jump", label: "AlphaJump" },
       { id: "set-translation-progress", label: "TranslationProgress" },
       { id: "set-bulk-pick", label: "BulkPickModal" },
+      { id: "set-color-field", label: "ColorField" },
     ],
   },
   {

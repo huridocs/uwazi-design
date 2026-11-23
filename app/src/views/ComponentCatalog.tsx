@@ -110,7 +110,7 @@ import { PasswordConfirmModal } from "../components/shared/PasswordConfirmModal"
 import { SettingsEditorDemo, SettingsEmptyStateDemo, SettingsListPageDemo, SettingsSectionDemo } from "./catalog/settingsDemos";
 import { BulkPickModal } from "../components/settings/BulkPickModal";
 import { DateInput } from "../components/shared/DateInput";
-import { MapPointPickerDemo, ImagePickerModalDemo } from "./catalog/collectionDemos";
+import { MapPointPickerDemo, ImagePickerModalDemo, ColorFieldDemo } from "./catalog/collectionDemos";
 import { LangSwitch } from "../components/settings/pages/site/shared";
 import { SyntaxBadge } from "../components/settings/pages/site/CodePageEditor";
 import type { SiteLang } from "../data/sitePages";
@@ -2190,6 +2190,16 @@ const textColor = typeLabelColor(type.color);`}
 />`}
                 >
                   <BulkPickDemo />
+                </CatalogEntry>
+              </div>
+
+              <div id="set-color-field" ref={reg("set-color-field")}>
+                <CatalogEntry
+                  name="ColorField"
+                  description="A colour value as a control: a swatch with its hex, opening a panel with swatches, the system colour picker and a hex field. One swatch may be marked as suggested. The hex field commits at six digits; Escape or a press outside closes the panel and returns focus. Settings › Theme and branding uses one per colour."
+                  code={`<ColorField label="Primary action" value={hex} options={swatches} suggested={swatches[0]} onChange={setHex} />`}
+                >
+                  <ColorFieldDemo />
                 </CatalogEntry>
               </div>
             </div>
