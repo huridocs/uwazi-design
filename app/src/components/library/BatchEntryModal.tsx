@@ -773,6 +773,8 @@ function BatchGrid({
           return { ...r, cells };
         }),
       );
+    } else if (a.kind === "drop-wanted") {
+      change("Go on without the file", (d) => patchRow(d, key, (r) => ({ ...r, wanted: col === DOC ? { ...r.wanted, doc: undefined } : { ...r.wanted, files: undefined } })));
     } else if (a.kind === "retry") {
       const f = badFile(focusRow, col);
       if (f) store.set(retryUploadsAtom, [f.key]);

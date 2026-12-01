@@ -63,17 +63,21 @@ interface Running extends ImportPayload {
   /** Rows written, and rows a written row links to, by row key. */
   written: Set<string>;
   linked: Set<string>;
+  /** "Fix N rows in the grid" handed the failed rows over: once. */
+  handed: boolean;
 }
 
 const running = new Map<string, Running>();
 
 export const holdImport = (id: string, p: ImportPayload) =>
-  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: [], incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false, cancelled: false, written: new Set(), linked: new Set() });
+  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: [], incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false, cancelled: false, written: new Set(), linked: new Set(), handed: false });
 /** Whether the page still has the import's rows (false after a reload, and
  *  for the Sample's seeded imports, which never had a file). */
 export const hasImportRows = (id: string) => running.has(id);
 export const importBusy = (id: string) => !!running.get(id)?.busy;
 export const importFailedRows = (id: string) => running.get(id)?.failed.length ?? 0;
+/** The failed rows were handed to the grid. */
+export const importRowsHanded = (id: string) => !!running.get(id)?.handed;
 /** Cancel: the chunk in flight, if any, writes nothing. */
 export const cancelImportRun = (id: string) => {
   const p = running.get(id);
@@ -362,16 +366,42 @@ export function importFailedFile(id: string): string | null {
 }
 
 /** "Fix N rows in the grid": the failed rows open in Batch entry, with the
- *  values they had and their place in the file. */
-export const fixImportRowsAtom = atom(null, (get, set, id: string): number => {
+ *  values they had, their place in the file and the ZIP files they name
+ *  (read out of it and uploading). A file the ZIP did not hold is named in
+ *  the row's Document or Supporting files cell. The rows are handed over
+ *  once: a second press would add them again. */
+export const fixImportRowsAtom = atom(null, async (get, set, id: string): Promise<number> => {
   const p = running.get(id);
-  if (!p?.failed.length) return 0;
+  if (!p?.failed.length || p.handed) return 0;
+  p.handed = true;
+  const rows = await Promise.all(
+    p.failed.map(async (f) => {
+      const names = zipNames(f.row);
+      const found = p.zip ? await Promise.all(names.all.map((n) => p.zip!.file(n))) : [];
+      const picked = found.filter((x): x is File => !!x);
+      const keys = picked.length ? set(stageUploadsAtom, { corpus: p.corpus, picked: picked.map((file) => ({ file })) }) : [];
+      const refs: BatchFileRef[] = picked.map((x, k) => ({ key: keys[k], name: x.name, size: x.size, kind: fileKindOf(x.name, x.type) }));
+      const doc = names.doc ? refs.find((r) => r.name === names.doc) : undefined;
+      const have = new Set(refs.map((r) => r.name));
+      const missingFiles = names.attachments.filter((n) => !have.has(n));
+      const wanted = {
+        ...(names.doc && !doc && p.zip ? { doc: names.doc } : {}),
+        ...(missingFiles.length && p.zip ? { files: missingFiles } : {}),
+      };
+      return {
+        typeId: p.typeId,
+        cells: f.row.cells,
+        origin: "import" as const,
+        src: f.row.src,
+        asNew: f.row.asNew,
+        ...(doc ? { doc } : {}),
+        ...(refs.some((r) => r !== doc) ? { files: refs.filter((r) => r !== doc) } : {}),
+        ...(wanted.doc || wanted.files ? { wanted } : {}),
+      };
+    }),
+  );
   // The rows join their own collection's draft.
   if (get(dataSourceAtom) !== p.corpus) set(switchDataSourceAtom, p.corpus as DataSource);
-  const out = set(openBatchAtom, {
-    typeId: p.typeId,
-    rows: p.failed.map((f) => ({ typeId: p.typeId, cells: f.row.cells, origin: "import" as const, src: f.row.src, asNew: f.row.asNew })),
-    source: { kind: "import", name: p.filename },
-  });
+  const out = set(openBatchAtom, { typeId: p.typeId, rows, source: { kind: "import", name: p.filename } });
   return out.added;
 });

@@ -51,6 +51,10 @@ export interface BatchRow {
   picks?: Record<string, Record<string, string>>;
   /** The reason a run refused this row; cleared by the next edit. */
   refused?: string;
+  /** Files an import's row named that its ZIP did not hold: the Document and
+   *  Supporting files cells ask for them until one is attached or the
+   *  reader goes on without it. */
+  wanted?: { doc?: string; files?: string[] };
   /** An imported row's place in its file, kept for the entity's intake facts
    *  and for the import's failed rows. `row` counts the header as row 1. */
   src?: { name: string; row: number };
@@ -434,7 +438,7 @@ export function rangeParts(v: string): { from: string; to: string } | null {
 
 /** What the focused cell's line offers. The grid runs it by `kind`. */
 export interface CellAction {
-  kind: "use" | "as-new" | "pick" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files" | "clear-id";
+  kind: "use" | "as-new" | "pick" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files" | "clear-id" | "drop-wanted";
   label: string;
   /** `use`: the text to replace and what replaces it. `as-new`: the label. */
   from?: string;
@@ -514,11 +518,34 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
   const v = value.trim();
   const typeName = L.typeName(row.typeId);
   if (col.kind === "doc") {
+    if (!row.doc && row.wanted?.doc)
+      return {
+        tint: "warn",
+        blocks: true,
+        missing: false,
+        message: `“${row.wanted.doc}” was not in the ZIP. Drop it on the row, or create the row without it.`,
+        actions: [
+          { kind: "choose", label: "Choose a file" },
+          { kind: "drop-wanted", label: "Create it without the file" },
+        ],
+      };
     if (!row.doc) return { ...OK, message: "drop a PDF on the row, or press Enter to choose one.", actions: [{ kind: "choose", label: "Choose a file" }] };
     return fileInfo(row.doc, L);
   }
   if (col.kind === "files") {
     const list = row.files ?? [];
+    const wanted = row.wanted?.files ?? [];
+    if (!list.length && wanted.length)
+      return {
+        tint: "warn",
+        blocks: true,
+        missing: false,
+        message: `${wanted.map((n) => `“${n}”`).join(", ")} ${wanted.length === 1 ? "was" : "were"} not in the ZIP. Drop ${wanted.length === 1 ? "it" : "them"} on the row, or create the row without ${wanted.length === 1 ? "it" : "them"}.`,
+        actions: [
+          { kind: "choose", label: "Choose files" },
+          { kind: "drop-wanted", label: `Create it without ${wanted.length === 1 ? "the file" : "them"}` },
+        ],
+      };
     if (!list.length) return { ...OK, message: "drop files on the row, or press Enter to choose them.", actions: [{ kind: "choose", label: "Choose files" }] };
     const infos = list.map((f) => fileInfo(f, L));
     const bad = infos.find((i) => i.blocks);

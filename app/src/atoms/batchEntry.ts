@@ -182,7 +182,7 @@ export const BATCH_MAX_ROWS = 1000;
 /** How many more rows the collection's kept draft takes (a new draft: all). */
 export const batchRoomAtom = atom((get) => BATCH_MAX_ROWS - (get(batchDraftAtom)?.rows.filter(rowHasContent).length ?? 0));
 
-type SeedRow = BatchSeedRow & Pick<BatchRow, "doc" | "files" | "src" | "asNew">;
+type SeedRow = BatchSeedRow & Pick<BatchRow, "doc" | "files" | "src" | "asNew" | "wanted">;
 
 /** Open the grid. With a draft waiting for this collection, that draft opens
  *  (nothing typed is replaced), and `rows` a caller hands (Upload with
@@ -205,6 +205,7 @@ export const openBatchAtom = atom(
         ...(r.files?.length ? { files: r.files } : {}),
         ...(r.src ? { src: r.src } : {}),
         ...(r.asNew ? { asNew: r.asNew } : {}),
+        ...(r.wanted ? { wanted: r.wanted } : {}),
       }),
     );
     const given: BatchSource = source ?? { kind: seeded.some((r) => r.doc) ? "files" : seeded.length ? "import" : "typed", ...(seeded.some((r) => r.doc) ? { files: seeded.filter((r) => r.doc).length } : {}) };

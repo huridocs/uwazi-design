@@ -13,8 +13,8 @@ import { dataSourceAtom } from "../../atoms/dataSource";
 import { breakpointAtom } from "../../atoms/viewport";
 import { templatesAtom } from "../../atoms/templates";
 import { cancelCsvImport, failedRowsCsv } from "../../atoms/csvImports";
-import { fixImportRowsAtom, hasImportRows, importBatchId } from "../../atoms/csvImportRun";
-import { showBatchAtom } from "../../atoms/batchEntry";
+import { fixImportRowsAtom, hasImportRows, importBatchId, importRowsHanded } from "../../atoms/csvImportRun";
+import { batchDraftsAtom, resumeBatchAtom, showBatchAtom } from "../../atoms/batchEntry";
 import { useSettingsNotify } from "../../hooks/useSettingsNotify";
 import { CSV_STAGES, CSV_STATUS_TEXT, csvTitle, isTerminal, type CsvImport, type CsvRowError, type CsvStage } from "../../data/imports";
 import { countOrDash, csvTime, processedPct, progressColor } from "./importFormat";
@@ -56,8 +56,16 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
   const held = hasImportRows(i.id);
   const phone = useAtomValue(breakpointAtom) === "mobile";
   const batchId = terminal ? importBatchId(i.id) : undefined;
-  const fix = () => {
-    if (store.set(fixImportRowsAtom, i.id))
+  // The failed rows go to the grid once; then the button opens the grid.
+  const [handed, setHanded] = useState(() => importRowsHanded(i.id));
+  const inDraft = !!useAtomValue(batchDraftsAtom)[corpus]?.rows.some((r) => r.origin === "import" && r.src?.name === i.filename);
+  const fix = async () => {
+    if (handed) {
+      void store.set(resumeBatchAtom, corpus);
+      return;
+    }
+    setHanded(true);
+    if (await store.set(fixImportRowsAtom, i.id))
       record({ method: "UPDATE", domain: "csv-import", noun: "CSV import", id: i.id, name: i.filename, summary: `Opened the failed rows of “${i.filename}” in batch entry`, notify: false });
   };
 
@@ -181,11 +189,19 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
             variant="lead"
             size="sm"
             icon={<Table2 size={14} aria-hidden />}
-            disabled={!held || phone}
-            title={phone ? "The grid needs a wider screen." : held ? undefined : "The page was reloaded: the browser no longer has these rows."}
-            onClick={fix}
+            disabled={!held || phone || (handed && !inDraft)}
+            title={
+              phone
+                ? "The grid needs a wider screen."
+                : !held
+                  ? "The page was reloaded: the browser no longer has these rows."
+                  : handed && !inDraft
+                    ? "The rows were created or discarded in the grid."
+                    : undefined
+            }
+            onClick={() => void fix()}
           >
-            Fix {i.rowErrors.length.toLocaleString()} {i.rowErrors.length === 1 ? "row" : "rows"} in the grid
+            {handed ? "Rows are in the grid" : `Fix ${i.rowErrors.length.toLocaleString()} ${i.rowErrors.length === 1 ? "row" : "rows"} in the grid`}
           </SettingsButton>
         )}
         <SettingsButton
