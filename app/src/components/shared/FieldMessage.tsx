@@ -48,7 +48,9 @@ export function FieldMessage({
         ) : (
           <AlertTriangle size={11} data-part="icon" className="shrink-0" aria-hidden />
         ))}
-      <span data-part="message" className="min-w-0">{issue ? issue.message : (hint ?? "")}</span>
+      {/* `title`: a host may truncate the line (the Languages row); the whole
+          message is then on hover, and on the input's `aria-describedby`. */}
+      <span data-part="message" className="min-w-0" title={issue?.message}>{issue ? issue.message : (hint ?? "")}</span>
     </div>
   );
 }

@@ -13,6 +13,9 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
   onCancel: () => void;
   variant?: "danger" | "default";
+  /** `pane`: cover the pane the dialog was asked from (`ModalHostProvider`),
+   *  not the window: a draft's discard covers its drawer, not the Library. */
+  scope?: "viewport" | "pane";
 }
 
 export function ConfirmDialog({
@@ -24,6 +27,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   variant = "default",
+  scope = "viewport",
 }: ConfirmDialogProps) {
   if (!open) return null;
 
@@ -34,6 +38,7 @@ export function ConfirmDialog({
     <Modal
       component="ConfirmDialog"
       size="sm"
+      scope={scope}
       // Never dismissed by a stray click: a confirm is answered with a button.
       dismissOnScrim={false}
       onClose={onCancel}

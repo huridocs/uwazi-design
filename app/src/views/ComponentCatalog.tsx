@@ -21,6 +21,9 @@ import { StyleGuide } from "../components/catalog/StyleGuide";
 // interaction lives in `./catalog/demos.tsx` and is imported lower down.
 import { EntityPill } from "../components/shared/EntityPill";
 import { IncompleteMark } from "../components/library/IncompleteMark";
+import { SplitCommit } from "../components/shared/SplitCommit";
+import { CreateMenu } from "../components/library/CreateMenu";
+import { DraftFilesSection } from "../components/entity/DraftFilesSection";
 import { ProvenanceLine } from "../components/shared/ProvenanceLine";
 import { ThesaurusValueLabel } from "../components/shared/ThesaurusValueLabel";
 import { FieldMessage, issueBorderClass } from "../components/shared/FieldMessage";
@@ -1792,6 +1795,67 @@ sendFill(selection.text);                                    // commits, then di
                       <IncompleteMark missing={["Fecha", "Tipo de diligencia"]} />
                     </div>
                     <IncompleteMark variant="line" missing={["Fecha", "Tipo de diligencia"]} />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-create-menu" ref={reg("sh-create-menu")}>
+                <CatalogEntry
+                  name="CreateMenu"
+                  description="The Library footer's one way into creating. The main half names the template `templateChoiceAtom` settles on and opens its draft at once ('New Court Case'); with none it reads 'New entity…' and opens the template list. The chevron ('More ways to create') opens a menu in two groups: New entity (the button's template, the other recents, All templates…) and Many at once (Batch entry, Upload files, Import spreadsheet for admins). `resume` adds a last row for a waiting batch draft. On the folded bar the plus stands alone with a Hint."
+                  code={`<CreateMenu preset={templateChoice} recent={recents} types={types}
+  onCreate={startDraft} onAll={openTemplateList}
+  onBatch={openBatch} onUpload={pickFiles} onImport={canImport ? openImport : undefined} />`}
+                >
+                  <div className="w-full flex items-end h-72">
+                    <CreateMenu
+                      preset="court_case"
+                      recent={["court_case", "person", "judgment"]}
+                      types={entityTypes}
+                      onCreate={() => {}}
+                      onAll={() => {}}
+                      onBatch={() => {}}
+                      onUpload={() => {}}
+                      onImport={() => {}}
+                    />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-split-commit" ref={reg("sh-split-commit")}>
+                <CatalogEntry
+                  name="SplitCommit"
+                  description="A bar's commit with more than one way to commit: the main segment runs the first way ('Save'), and a chevron segment 1px apart on the same ink fill (`COMMIT_FILL`) opens a menu of all of them, each with its shortcut and one line saying what it does. `busy` hides the label under the loader so the width holds; `failed` is seal text on the seal tint with the caller's label ('Retry'); `blocked` is aria-disabled with the click kept. Without `items` it is a plain commit."
+                  code={`<SplitCommit label="Save" onCommit={save} busy={saving} items={[
+  { label: "Save", keys: "⌘ Enter", onSelect: save },
+  { label: "Save and create another", sub: "Keeps 2 pinned values", keys: "⌘ ⇧ Enter", onSelect: saveAndNew },
+]} />`}
+                >
+                  <div className="w-full flex items-end gap-3 h-32">
+                    <SplitCommit
+                      label="Save"
+                      onCommit={() => {}}
+                      items={[
+                        { label: "Save", keys: "⌘ Enter", onSelect: () => {} },
+                        { label: "Save and create another", sub: "Keeps 2 pinned values", keys: "⌘ ⇧ Enter", onSelect: () => {} },
+                      ]}
+                    />
+                    <SplitCommit label="Save" onCommit={() => {}} busy items={[{ label: "Save", onSelect: () => {} }]} />
+                    <SplitCommit label="Retry" onCommit={() => {}} failed items={[{ label: "Save", onSelect: () => {} }]} />
+                    <SplitCommit label="Save" onCommit={() => {}} />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-draft-files" ref={reg("sh-draft-files")}>
+                <CatalogEntry
+                  name="DraftFilesSection"
+                  description="A new entity's files, on its draft form under Title. One list and one drop row (a button; a drop anywhere on the form lands in it). A PDF is a document: the first is the primary document and proposes the title, its second line gives the page count and language read from the local file, and another PDF offers 'Make primary'. Any other file is a supporting file. 'Open beside the document' shows while a PDF is listed. Nothing uploads until the entity is saved. The status line is always mounted at two lines."
+                  code={`<DraftFilesSection files={files} onChange={setFiles}
+  onChanged={proposeTitle} onBeside={openBeside} dropHost={formRef} />`}
+                >
+                  <div className="w-full max-w-[21rem]">
+                    <DraftFilesSection files={[]} onChange={() => {}} />
                   </div>
                 </CatalogEntry>
               </div>

@@ -67,7 +67,16 @@ export type UndoOp =
   /** Entities just created (Batch entry, the relationship picker's New
    *  entity): undo takes them back out, until one is edited, linked or
    *  published. */
-  | { ref: string; kind: "uncreate"; corpus: Corpus; ids: string[] }
+  | {
+      ref: string;
+      kind: "uncreate";
+      corpus: Corpus;
+      ids: string[];
+      /** Each entity's patch as its creation left it (a saved draft's attached
+       *  PDF writes `preview`). A patch that differs is a later edit. Absent:
+       *  the creation wrote none. */
+      baseline?: Record<string, Partial<Entity> | undefined>;
+    }
   | {
       ref: string;
       kind: "restore";
@@ -136,7 +145,7 @@ export const undoConflictsAtom = atom((get) => {
       if (ids.has(r.sourceEntityId)) linked.add(r.sourceEntityId);
       if (ids.has(r.targetEntityId)) linked.add(r.targetEntityId);
     }
-    return op.ids.filter((id) => !!o.patched[id] || linked.has(id)).length;
+    return op.ids.filter((id) => o.patched[id] !== op.baseline?.[id] || linked.has(id)).length;
   }
   const o = get(overlayValueAtom)[op.corpus];
   if (op.kind === "restore")
@@ -556,7 +565,28 @@ export const draftVersionAtom = atom(0);
 export const draftTitlesAtom = atom<{ id: string; titles: Record<Language, string> } | null>(null);
 /** The files chosen on the open draft's form. Held here, not in the form,
  *  so a retyped draft's form remounts with them; uploaded only after Save. */
-export const draftFilesAtom = atom<{ id: string; files: DraftFile[] } | null>(null);
+export const draftFilesAtom = atom<{
+  id: string;
+  files: DraftFile[];
+  /** The file (its `key`) whose name the title was proposed from, while the
+   *  title is still that proposal. */
+  titleFrom?: string;
+} | null>(null);
+/** The draft shown beside its document ("Open beside the document"): the
+ *  Library gives its place to `DraftBesideView`, the attached PDF in the main
+ *  pane and the same form in the drawer pane. Null: the draft is in the
+ *  Library's drawer. */
+export const draftBesideAtom = atom<string | null>(null);
+/** A draft whose form held changes when it last unmounted to move (beside
+ *  its document, back, or onto another template). The form that mounts next
+ *  seeds itself from those values, so it could not tell them from an empty
+ *  draft; this keeps it dirty. */
+export const draftTouchedAtom = atom<string | null>(null);
+/** Ask the open draft's form to move: beside its document, or back to the
+ *  Library's drawer. A value, not a callback (as `fillRequestAtom`): the
+ *  form writes what it holds into the draft first, so the form that mounts
+ *  in the other place starts from it. */
+export const draftPlaceRequestAtom = atom<{ beside: boolean; nonce: number } | null>(null);
 
 /** The open draft's template changed on its form: it becomes an entity of
  *  `typeId`, holding `fieldsByLang` — the new template's properties with the
@@ -714,6 +744,8 @@ export const commitDraftAtom = atom(
     setDraftMirror(null);
     set(draftEntityIdAtom, null);
     set(draftFilesAtom, null);
+    set(draftBesideAtom, null);
+    set(draftTouchedAtom, null);
     set(createEntitiesAtom, {
       corpus: hit.corpus,
       entries: [{ entity, record: { ...record, metadata: result.fieldsByLang } }],
@@ -807,6 +839,20 @@ export const discardDraftAtom = atom(null, (get, set, id: string) => {
   setDraftMirror(null);
   set(draftEntityIdAtom, null);
   set(draftFilesAtom, null);
+  set(draftBesideAtom, null);
+  set(draftTouchedAtom, null);
+});
+
+/** Make the entities just created undoable, as one operation: the Undo of a
+ *  saved draft's "Created …" notification. Called after the draft's files
+ *  are attached, so the patch that attaching wrote is the baseline and not
+ *  read as an edit. Returns the ref the notification's Undo names. */
+export const recordCreatedUndoAtom = atom(null, (get, set, { corpus, ids }: { corpus: Corpus; ids: string[] }): string => {
+  undoSeq += 1;
+  const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
+  const patched = get(overlayValueAtom)[corpus].patched;
+  set(undoOpAtom, { ref, kind: "uncreate", corpus, ids, baseline: Object.fromEntries(ids.map((id) => [id, patched[id]])) });
+  return ref;
 });
 
 /* ── Upload ─────────────────────────────────────────────────────────────── */

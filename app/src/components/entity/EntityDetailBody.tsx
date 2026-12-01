@@ -6,13 +6,14 @@ import { activeFilterCountFor } from "../../atoms/filters";
 import { focusMetadataFieldAtom, libraryEditRequestAtom, libraryOpenEntityIdAtom } from "../../atoms/library";
 import { entityCorpusOf, getEntity, getEntityType } from "../../data/entities";
 import { languageAtom } from "../../atoms/language";
-import { commitDraftAtom, discardDraftAtom, draftEntityIdAtom, draftVersionAtom, saveEntityEditAtom, startDraftAtom } from "../../atoms/entityChanges";
+import { commitDraftAtom, discardDraftAtom, draftBesideAtom, draftEntityIdAtom, draftVersionAtom, recordCreatedUndoAtom, saveEntityEditAtom, startDraftAtom } from "../../atoms/entityChanges";
+import { toastsAtom } from "../../atoms/notifications";
+import { appViewAtom } from "../../atoms/navigation";
 import { attachUploadsAtom } from "../../atoms/fileUploads";
-import { useNotify } from "../../hooks/useNotify";
 import type { EditResult } from "../../utils/createEntity";
 import type { MetadataField } from "../../data/metadata";
 import type { Language } from "../../atoms/language";
-import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
+import { focalHistoryAtom, focusedEntityIdAtom } from "../../atoms/focusedEntity";
 import { getEntityProfile } from "../../data/entityProfiles";
 import { uiLanguageAtom } from "../../atoms/uiLanguage";
 import { tabsForType } from "../../utils/entityTabs";
@@ -126,7 +127,6 @@ export function EntityDetailBody({
   const attachUploads = useSetAtom(attachUploadsAtom);
   const startDraft = useSetAtom(startDraftAtom);
   const store = useStore();
-  const notify = useNotify();
   const saveEdit = useSetAtom(saveEntityEditAtom);
   /* The edit form edits the FOCUSED entity, and a host focuses this one in an
      effect — after the first render. A draft opens straight into its form, so
@@ -253,21 +253,46 @@ export function EntityDetailBody({
   /** "Save and create another": save this draft, then open the next one of
    *  the same template in this drawer, its pinned properties filled from the
    *  record just saved. The preview selection moves to the new draft. */
+  /** Save the draft: it joins the library, its files join the upload queue
+   *  as its own, and the Beacon gets "Created <title>" with Open and Undo.
+   *  Undo takes the entity back out until it is edited, linked or published
+   *  (`undoConflictsAtom`); the files' own patch is its baseline. */
+  const createFromDraft = (result: EditResult, after = "") => {
+    const corpus = entityCorpusOf(entityId);
+    const title = result.titles[language]?.trim() || Object.values(result.titles).find((t) => t.trim())?.trim() || "Untitled";
+    const typeName = getEntityType(entity?.typeId ?? "")?.name ?? "Entity";
+    const files = result.files ?? [];
+    commitDraft({ id: entityId, result, language });
+    attachUploads({ corpus, entityId, files });
+    const ref = store.set(recordCreatedUndoAtom, { corpus, ids: [entityId] });
+    store.set(toastsAtom, (prev) => [
+      ...prev,
+      {
+        id: `created-${entityId}`,
+        type: "success" as const,
+        message: `Created ${title}`,
+        detail: `${typeName}${files.length ? `, with ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}.${after ? ` ${after}` : ""}`,
+        actions: [
+          { label: "Open", kind: "open" as const, ref: entityId },
+          { label: "Undo", kind: "undo" as const, ref },
+        ],
+      },
+    ]);
+  };
   const saveAndNew = (result: EditResult, pinned: ReadonlySet<string>) => {
     const typeId = entity?.typeId;
     if (!typeId) return;
     const corpus = entityCorpusOf(entityId);
-    const saved = result.titles[language]?.trim() || "Untitled";
-    commitDraft({ id: entityId, result, language });
-    attachUploads({ corpus, entityId, files: result.files ?? [] });
+    createFromDraft(
+      result,
+      pinned.size
+        ? `The next one is open, with ${pinned.size} pinned ${pinned.size === 1 ? "value" : "values"}.`
+        : "The next one is open.",
+    );
+    // The next draft has no document yet: it opens in the Library's drawer,
+    // also when this one was saved beside its document.
     const next = startDraft({ typeId, corpus, carry: result.fieldsByLang, only: pinned });
     store.set(libraryOpenEntityIdAtom, next);
-    notify(
-      pinned.size
-        ? `Saved “${saved}”. The next one is open, ${pinned.size} pinned ${pinned.size === 1 ? "value" : "values"} filled in.`
-        : `Saved “${saved}”. The next one is open.`,
-      "success",
-    );
   };
   /** Duplicate: a draft of the same template holding this entity's property
    *  values (not its title, files or connections), open for editing. */
@@ -392,10 +417,16 @@ export function EntityDetailBody({
                 }}
                 onSave={(result) => {
                   if (isDraft) {
-                    commitDraft({ id: entityId, result, language });
-                    // The entity exists now: its files join the upload queue
-                    // as its own, not as entities of their own.
-                    attachUploads({ corpus: entityCorpusOf(entityId), entityId, files: result.files ?? [] });
+                    // Saved beside its document: the view stays on the saved
+                    // entity (already the focused one), in the entity view.
+                    const wasBeside = store.get(draftBesideAtom) === entityId;
+                    createFromDraft(result);
+                    if (wasBeside) {
+                      // Not `openEntityAtom`: it asks the dirty guard, and this
+                      // form is still registered while it saves.
+                      store.set(focalHistoryAtom, []);
+                      store.set(appViewAtom, "entity");
+                    }
                   } else saveEdit({ id: entityId, result, language });
                   setEditing(false);
                 }}

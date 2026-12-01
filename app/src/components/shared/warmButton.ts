@@ -25,9 +25,10 @@ export const WARM_BUTTON = `text-ink-secondary bg-warm hover:bg-parchment hover:
 /** Action-bar weight, one ladder for every bar at the foot of a pane. No
  *  bar button carries a border, ring or inset ring, at any rung:
  *
- *  1. Solid ink (or the success fill on a Save): the one commit a bar may
- *     carry (Save, Open entity, New Import). `COMMIT_FILL` is its colour;
- *     each button owns its size.
+ *  1. Solid ink: the one commit a bar may carry (Save, Open entity, New
+ *     Import). `COMMIT_FILL` is its colour; each button owns its size. A
+ *     Save is ink too: white on the success fill measured 3.8:1. A commit
+ *     with more than one way to commit is `SplitCommit`.
  *  2. `BAR_LEAD`: the bar's lead action when it has no commit (Create entity,
  *     Edit, Add file). At most one per bar. No fill at rest: a filled button
  *     at rest reads as a pressed or active state. It leads by weight, ink

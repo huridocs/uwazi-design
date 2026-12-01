@@ -103,6 +103,7 @@ export function Beacon({ rtl = false, overlay = false }: { rtl?: boolean; overla
           title: t.message,
           ...(t.detail ? { detail: t.detail } : {}),
           ...(t.action ? { action: t.action } : {}),
+          ...(t.actions ? { actions: t.actions } : {}),
           time: Date.now(),
           read: false,
         }))

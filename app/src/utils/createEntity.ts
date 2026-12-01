@@ -89,6 +89,14 @@ export function fileKindOf(name: string, type = ""): FileKind {
 /** A filename without its extension: an upload's title. */
 export const titleFromFilename = (name: string) => name.replace(/\.[^./]+$/, "") || name;
 
+/** The title a draft's form proposes from an attached file: the filename
+ *  without its extension, hyphens and underscores as spaces, first letter
+ *  capitalised. The reader edits it; an upload keeps the plain filename. */
+export function proposedTitle(name: string): string {
+  const base = titleFromFilename(name).replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  return base ? base[0].toUpperCase() + base.slice(1) : name;
+}
+
 const kb = (n: number) =>
   n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 

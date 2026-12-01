@@ -6,6 +6,7 @@ import { highlightsAtom, HIGHLIGHT_COLOR } from "../../atoms/highlights";
 import { fillTargetAtom, fillRequestAtom } from "../../atoms/fillTarget";
 import { t } from "../../utils/i18n";
 import { toastsAtom } from "../../atoms/notifications";
+import { draftEntityIdAtom } from "../../atoms/entityChanges";
 
 interface FloatingMenuProps {
   x: number;
@@ -24,6 +25,9 @@ export function FloatingMenu({ x, y, yBelow, text }: FloatingMenuProps) {
   const setToasts = useSetAtom(toastsAtom);
   const fillTarget = useAtomValue(fillTargetAtom);
   const sendFill = useSetAtom(fillRequestAtom);
+  /* Over a new entity's document (the draft beside its PDF) nothing exists
+     to link or annotate yet: the menu offers Fill and Copy only. */
+  const draft = useAtomValue(draftEntityIdAtom) === focusedEntityId;
 
   const handleCreateRef = () => {
     setEntityPickerOpen(true);
@@ -113,6 +117,8 @@ export function FloatingMenu({ x, y, yBelow, text }: FloatingMenuProps) {
             <div className="w-px h-4 bg-white/20" aria-hidden="true" />
           </>
         )}
+        {!draft && (
+        <>
         <button
           type="button"
           data-part="create-relationship"
@@ -124,6 +130,8 @@ export function FloatingMenu({ x, y, yBelow, text }: FloatingMenuProps) {
           {t("System", "Create relationship")}
         </button>
         <div className="w-px h-4 bg-white/20" aria-hidden="true" />
+        </>
+        )}
         <button
           type="button"
           data-part="copy"
@@ -133,6 +141,7 @@ export function FloatingMenu({ x, y, yBelow, text }: FloatingMenuProps) {
         >
           <Copy size={14} aria-hidden />
         </button>
+        {!draft && (
         <button
           type="button"
           data-part="highlight"
@@ -142,6 +151,7 @@ export function FloatingMenu({ x, y, yBelow, text }: FloatingMenuProps) {
         >
           <Highlighter size={14} aria-hidden />
         </button>
+        )}
       </div>
     </div>
   );

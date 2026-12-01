@@ -403,8 +403,8 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   Corte IDH (2,739) pans at 60 fps headless.
 
 ### Creating entities
-Phase 1 of the entity creation proposal (2026-11-30, six decisions approved by Juan; later phases
-add the Create menu, the file-first form and the batch grid's file and relationship columns).
+Phases 1 and 2 of the entity creation proposal (2026-11-30, six decisions approved by Juan; later
+phases add the batch grid's file and relationship columns and the Upload and Import routes).
 - One rule set, `utils/createRules.ts`, for the single form (`MetadataView`), Batch entry's grid,
   Upload and the relationship picker's New entity. Required = the template's Required flag plus
   Title; Description is not required. Values are checked by property type (numeric, date, link),
@@ -428,11 +428,56 @@ add the Create menu, the file-first form and the batch grid's file and relations
   512 MB; `crypto.subtle` has no streaming form) on `FileEntry.sha256` and the upload item, so a
   record rebuilt after a reload keeps it. `RecordFooter` prints "Created … by …", the source on a
   `ProvenanceLine` and the hash on a line of its own.
-- Guards name what is lost: a dirty form may register a `prompt` (`useRegisterDirtyForm`'s fourth
-  argument), which `UnsavedChangesGuard` uses as its title when it is the one dirty form. A draft's
-  Cancel with content asks "Discard the new Diligencia and its 2 files?"; Batch entry's Escape, ×
-  and Cancel ask "Discard the 4 Diligencia rows?" (`discardNewEntityPrompt`,
-  `discardBatchPrompt`).
+- Guards name what is lost: a dirty form may register a `prompt` and a `message`
+  (`useRegisterDirtyForm`'s fourth and fifth arguments), which `UnsavedChangesGuard` uses as its
+  title and text when it is the one dirty form, with Keep editing and Discard. A draft asks
+  "Discard the new Diligencia?" and says "“Declaración testigo 15” has not been saved. Its 3
+  filled values and 2 files (a.pdf, b.m4a) will be lost." (two files named, the rest counted;
+  `discardNewEntityPrompt`, `discardNewEntityMessage`). Its Cancel asks in a `ConfirmDialog` with
+  `scope="pane"`, so the drawer is covered and the Library is not. An untouched draft closes
+  without asking. Batch entry's Escape, × and Cancel ask "Discard the 4 Diligencia rows?"
+  (`discardBatchPrompt`).
+- The Create menu (`components/library/CreateMenu.tsx`) is the Library footer's one way in. Its
+  main half names the template `templateChoiceAtom` gives ("New Diligencia") and opens the draft;
+  with none it reads "New entity…" and opens the template list. The chevron, "More ways to
+  create", opens two groups: New entity (the button's template, the other recents, three rows at
+  most, then "All templates…") and Many at once (Batch entry, Upload files, Import spreadsheet
+  for admins). `resume` is the slot for a waiting batch draft (Phase 3). There is no Upload or
+  Import CSV button on the bar and no single-key shortcut. Phones: the Actions sheet has a
+  "Create" group (New <template>, Another template…, Upload files) and one line saying Batch entry
+  and spreadsheet import need a wider screen; the sheet is a layer on the sheet stack, so the
+  template list opens on it with Back.
+- The single form (`MetadataView`'s `EntityEditBody` with `draft`): Template, Title, Files, then
+  the properties.
+  - Files (`DraftFilesSection`): one list and one drop row; a drop anywhere on the form lands in
+    it. A PDF is a document, the first the primary one; its second line reads "Reading the
+    file…", then "Primary document · 34 pages · Spanish" (`utils/pdfFacts.ts`, pdf.js on the
+    local file; the language is guessed from the first two pages and left out when unclear).
+    Another PDF offers "Make primary"; any other file is a supporting file.
+  - The first file proposes the title (`proposedTitle`: no extension, hyphens and underscores as
+    spaces, first letter capitalised) and the Title label row shows "from filename" until the
+    title is edited (`draftFilesAtom.titleFrom`). A typed title is never replaced.
+  - The bar: Copy from, a fixed `w-[6.25rem]` slot reading "3 required left" (a button that moves
+    to the next empty required field; empty at zero; seal after a blocked Save), Cancel, and
+    `SplitCommit` ("Save ▾": Save, Save and create another). Save is ink (`COMMIT_FILL`), also on
+    an existing entity's edit, and is not dimmed while values are missing. Inside the form
+    Cmd/Ctrl+Enter saves and Cmd/Ctrl+Shift+Enter saves and creates another.
+  - A missing required value reads "Fecha is required by the Diligencia template."; the line
+    above the bar counts only values that are not valid. A failed save's commit reads "Retry".
+  - A single save sends "Created <title>" to the Beacon with Open and Undo (`Notification.actions`,
+    action kind `open`). The Undo is `recordCreatedUndoAtom`, taken after the files are attached so
+    the `preview` patch attaching writes is its baseline; undoing cancels the entity's uploads
+    (`cancelUploadsOfAtom`) and closes a surface showing it.
+- "Open beside the document" (under the file rows while a PDF is listed; not on phones, not in a
+  Split pane) moves the draft to `views/DraftBesideView.tsx`, which `App` draws in place of the
+  Library while `draftBesideAtom` names the draft: the PDF from the local file in the main pane
+  (`DocumentViewer` with `fileOverride`), the same form in the drawer pane, breadcrumb "Library /
+  New Diligencia" with a "Not saved" chip. The form writes what it holds into the draft before it
+  moves (`retypeDraftAtom`, same template; `draftPlaceRequestAtom` asks it to from outside), and
+  `draftTouchedAtom` keeps a moved draft dirty. On arrival click-to-fill arms the first empty
+  required field that takes a passage (not dates or thesaurus values), and after a fill the next
+  one. Over a draft the floating menu offers Fill and Copy only. After Save the entity view opens
+  on the saved entity.
 - Every path creates through the entity store: the relationship picker's New entity uses
   `createEntityAtom` (template record, intake, recents, Undo). An `uncreate` Undo is refused once
   an entity it created is edited, published (a patch) or linked (a reference at either end).
@@ -763,9 +808,9 @@ add the Create menu, the file-first form and the batch grid's file and relations
     file handles, never the bytes); after a reload the task reads "Interrupted: N files to
     continue" and Continue reads them back or re-selects them by name, size and last modified.
     Offset resume is the prototype's own: Uwazi takes one request per file.
-  - Create entity's draft form ends in a Files section (`DraftFilesSection`): Documents (PDFs;
-    the first is the primary document, "Make primary" moves one up; a dropped non-PDF joins
-    Supporting files) and Supporting files (any type). The form holds them in `draftFilesAtom`
+  - A draft's form has a Files block under Title (`DraftFilesSection`, see "Creating entities"):
+    PDFs are documents (the first is the primary document, "Make primary" moves one up), any
+    other file is a supporting file. The form holds them in `draftFilesAtom`
     (a retyped draft keeps them; the dirty guard counts them) and uploads nothing. On Save the
     entity is created, then `attachUploadsAtom` queues them as that entity's files
     (`UploadItem.attach`): they join its record, its card carries `UploadStateMark`, and a cancelled

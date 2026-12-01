@@ -4,7 +4,7 @@ import { FULL_TEXT_MIN } from "../utils/searchScope";
 import { dateBoundMs } from "../utils/timeline";
 import { contentSelectionOf } from "../utils/entityContent";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { CheckSquare, ChevronDown, Clock, FileDown, FileUp, Filter, MessageSquare, MoreHorizontal, Plus, Search, TextSearch, Upload, X } from "lucide-react";
+import { CheckSquare, ChevronDown, Clock, FileDown, Filter, MessageSquare, MoreHorizontal, Plus, Search, TextSearch, Upload, X } from "lucide-react";
 import { settingsAccessAtom } from "../atoms/settings";
 import { appViewAtom } from "../atoms/navigation";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom, cejilReadyAtom, nepalReadyAtom, travesiaReadyAtom, vegasReadyAtom } from "../atoms/dataSource";
@@ -13,7 +13,7 @@ import { NewImportModal } from "../components/import-csv/NewImportModal";
 import { useRegisterCsvImport } from "../hooks/useRegisterCsvImport";
 import { editSessionOpenAtom } from "../atoms/dirtyGuard";
 import { CreateEntityDialog } from "../components/library/CreateEntityDialog";
-import { CreateEntityButton } from "../components/library/CreateEntityButton";
+import { CreateMenu } from "../components/library/CreateMenu";
 import { BatchEntryModal } from "../components/library/BatchEntryModal";
 import { runCsvExport, runPanesCsvExport } from "../utils/libraryTasks";
 import { uploadFilesAtom } from "../atoms/fileUploads";
@@ -21,7 +21,7 @@ import { pickFiles, type PickedFile } from "../utils/pickFiles";
 import { useLibraryDrop } from "../components/library/LibraryDropTarget";
 import { MobileActionMenu } from "../components/layout/MobileActionMenu";
 import { defaultTemplateId } from "../utils/createEntity";
-import { templateChoiceAtom, templateChoiceFilteredAtom } from "../atoms/templateChoice";
+import { templateChoiceAtom } from "../atoms/templateChoice";
 import { loadCejilData, cejilRelsByEntity } from "../data/cejil/load";
 import { cejilDefaultEntityId } from "../data/cejil/defaultEntity";
 import { isCejilEntity } from "../data/cejil/profile";
@@ -490,7 +490,7 @@ export function LibraryView() {
    *  with the choice. */
   const [askTemplate, setAskTemplate] = useState<{ title: string; run: (typeId: string) => void } | null>(null);
   const templateChoice = useAtomValue(templateChoiceAtom);
-  const templateChoiceNamed = useAtomValue(templateChoiceFilteredAtom);
+  const templateChoiceType = libraryTypes.find((t) => t.id === templateChoice);
   /** Run `run` with the template the rule settles on, or ask first. */
   const withTemplate = (title: string, run: (typeId: string) => void) =>
     templateChoice ? run(templateChoice) : setAskTemplate({ title, run });
@@ -500,6 +500,9 @@ export function LibraryView() {
   const recentTemplates = useAtomValue(recentTemplatesAtom);
   const handleCreate = (typeId: string) => {
     setCreateOpen(false);
+    // From the phone's Actions sheet the template list is a layer on it: the
+    // choice closes both.
+    setPhoneActionsOpen(false);
     guard(() => setSelectedId(startDraft({ typeId, corpus: dataSource })));
   };
   /** Upload: any files, as many as are picked, queued at once and sent in the
@@ -1617,35 +1620,22 @@ export function LibraryView() {
             filtersSlot={<ActiveFiltersButton className="ms-2 shrink-0" />}
           />
         )}
+        {/* One Create menu holds every way in: the template-named button, the
+            recents, and Batch entry, Upload files and Import spreadsheet. */}
         {!selectionActive && (
-          <CreateEntityButton
+          <CreateMenu
             preset={templateChoice}
-            named={templateChoiceNamed}
             recent={recentTemplates[dataSource] ?? []}
             types={libraryTypes}
             onCreate={handleCreate}
             onAll={() => setCreateOpen(true)}
-            extra={[{ label: "Batch entry…", onSelect: () => withTemplate("Batch entry", setBatchOpen) }]}
-          />
-        )}
-        {!selectionActive && (
-          <FooterButton
-            icon={<Upload size={13} className="text-ink-tertiary" />}
-            label="Upload"
-            onClick={() => void handleUpload()}
+            onBatch={() => withTemplate("Batch entry", setBatchOpen)}
+            onUpload={() => void handleUpload()}
+            onImport={canImport ? () => guard(() => setImportOpen(true)) : undefined}
           />
         )}
         {!selectionActive && (
           <>
-            {canImport && (
-              <FooterButton
-                icon={<FileUp size={13} className="text-ink-tertiary" />}
-                label="Import CSV"
-                onClick={() =>
-                  guard(() => setImportOpen(true))
-                }
-              />
-            )}
             {/* With a selection, the bar's own Export CSV exports the
                 selection; without one, this exports the current results. */}
             {/* Split: a menu of left, right and both. Synced, the two panes
@@ -2230,6 +2220,7 @@ export function LibraryView() {
         <CreateEntityDialog
           types={libraryTypes}
           defaultTypeId={defaultTemplateId(dataSource)}
+          recent={recentTemplates[dataSource] ?? []}
           onChoose={handleCreate}
           onClose={() => setCreateOpen(false)}
         />
@@ -2254,22 +2245,32 @@ export function LibraryView() {
                   },
                 ]
               : []),
-            {
-              label: "Create entity",
-              icon: <Plus size={14} />,
-              onClick: () => (templateChoice ? handleCreate(templateChoice) : setCreateOpen(true)),
-            },
-            { label: "Upload", icon: <Upload size={14} />, onClick: () => void handleUpload() },
-            ...(canImport
-              ? [
-                  {
-                    label: "Import CSV",
-                    icon: <FileUp size={14} />,
-                    onClick: () => guard(() => setImportOpen(true)),
-                  },
-                ]
-              : []),
             { label: "Export CSV", icon: <FileDown size={14} />, onClick: handleExport },
+          ]}
+          groups={[
+            {
+              heading: "Create",
+              items: [
+                ...(templateChoiceType
+                  ? [
+                      {
+                        label: `New ${templateChoiceType.name}`,
+                        icon: <Plus size={14} />,
+                        onClick: () => handleCreate(templateChoiceType.id),
+                      },
+                    ]
+                  : []),
+                {
+                  // The template list opens as the next sheet layer.
+                  label: templateChoiceType ? "Another template…" : "New entity…",
+                  icon: templateChoiceType ? <Search size={14} /> : <Plus size={14} />,
+                  onClick: () => setCreateOpen(true),
+                  keepOpen: true,
+                },
+                { label: "Upload files", icon: <Upload size={14} />, hint: "one entity per file", onClick: () => void handleUpload() },
+              ],
+              note: "Batch entry and spreadsheet import need a\u00a0wider screen.",
+            },
           ]}
         />
       )}

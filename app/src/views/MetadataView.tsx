@@ -13,19 +13,17 @@ import { CopyFromPicker } from "../components/metadata/CopyFromPicker";
 import { ProvenanceLine } from "../components/shared/ProvenanceLine";
 import { EntityPill } from "../components/shared/EntityPill";
 import { FieldMessage, issueBorderClass } from "../components/shared/FieldMessage";
-import { UwaziLoader } from "../components/shared/UwaziLoader";
 import {
   validateValue,
   countBySeverity,
-  blockingSummary,
   type ValidationIssue,
 } from "../utils/validation";
-import { discardNewEntityPrompt, fieldIssue, hasValue, requiredLabel, requiredNames } from "../utils/createRules";
+import { discardNewEntityMessage, discardNewEntityPrompt, fieldIssue, hasValue, requiredLabel, requiredNames } from "../utils/createRules";
 import { fillTargetAtom, fillRequestAtom } from "../atoms/fillTarget";
 import { ListeningChip } from "../components/metadata/ListeningChip";
 import { MultiLanguageField } from "../components/metadata/MultiLanguageField";
 import type { CopyMatch, CopyPlan, CopyUnit } from "../utils/copyFrom";
-import { templateFields, type DraftFile, type EditResult } from "../utils/createEntity";
+import { proposedTitle, templateFields, type DraftFile, type EditResult } from "../utils/createEntity";
 import { TemplateStructure } from "../components/relationships/TemplateStructure";
 import { EntityPreviewSlideOver } from "../components/relationships/EntityPreviewSlideOver";
 import { groupConnections, relationLabel, specInherits } from "../utils/inheritance";
@@ -54,7 +52,7 @@ import type { Corpus } from "../data/entityChanges";
 import type { ThesaurusValue } from "../data/settings";
 import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
-import { draftEntityIdAtom, draftFilesAtom, draftPinsAtom, draftTitlesAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
+import { draftBesideAtom, draftEntityIdAtom, draftFilesAtom, draftPinsAtom, draftPlaceRequestAtom, draftTitlesAtom, draftTouchedAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
 import { templateMirror } from "../data/templates/mirror";
 import { corpusTypes } from "../atoms/dataSource";
@@ -73,7 +71,9 @@ import { RelationshipsFiltersTab, filtersGround, useRelFiltersDock } from "../co
 import { useNotify } from "../hooks/useNotify";
 import { useRegisterDirtyForm } from "../hooks/useDirtyGuard";
 import { EntityBarActions } from "../components/entity/EntityBarActions";
-import { DraftFilesSection } from "../components/entity/DraftFilesSection";
+import { DraftFilesSection, orderDraftFiles } from "../components/entity/DraftFilesSection";
+import { SplitCommit } from "../components/shared/SplitCommit";
+import { MOD_KEY } from "../components/library/SelectionScopeMenu";
 import { ModalHostProvider } from "../components/shared/Modal";
 import { paneOwnsEvent, useLibraryPane } from "../components/library/libraryPane";
 import { fromDateInputValue, toDateInputValue } from "../utils/dateValue";
@@ -81,6 +81,7 @@ import { DateInput } from "../components/shared/DateInput";
 import { DRAWER_MIN_WIDTH } from "../hooks/useDrawerWidth";
 import { BAR_DANGER, BAR_GHOST, BAR_LEAD } from "../components/shared/warmButton";
 import { ConfirmDialog } from "../components/shared/ConfirmDialog";
+import { Hint } from "../components/shared/Hint";
 import { TemplateSelect } from "../components/shared/TemplateSelect";
 import { flashElement } from "../utils/flash";
 import { MediaFieldEditor } from "../components/metadata/MediaFieldEditor";
@@ -302,8 +303,35 @@ function EntityEditBody({
   /* A draft's files (Create entity): held with the draft, uploaded after Save. */
   const [draftFilesState, setDraftFilesState] = useAtom(draftFilesAtom);
   const draftFiles = draft && draftFilesState?.id === focusedId ? draftFilesState.files : NO_FILES;
-  const setDraftFiles = (files: DraftFile[]) => setDraftFilesState({ id: focusedId, files });
+  /** The file whose name the title was proposed from, until the title is
+   *  edited: the Title label row then carries "from filename". */
+  const titleFromKey = draft && draftFilesState?.id === focusedId ? (draftFilesState.titleFrom ?? null) : null;
+  const setDraftFiles = (files: DraftFile[]) =>
+    setDraftFilesState((prev) => ({ id: focusedId, files, ...(prev?.id === focusedId && prev.titleFrom ? { titleFrom: prev.titleFrom } : {}) }));
+  const clearTitleFrom = () => setDraftFilesState((prev) => (prev?.titleFrom ? { id: prev.id, files: prev.files } : prev));
+  /** The files changed: the title follows the primary document's filename
+   *  (the first file's when there is no PDF) while it is empty or still the
+   *  one proposed. A title the reader typed is never replaced. */
+  const proposeTitle = (next: DraftFile[]): string => {
+    if (title.trim() && !titleFromKey) return "";
+    const source = orderDraftFiles(next)[0];
+    if (!source) {
+      if (titleFromKey) {
+        setTitles((prev) => ({ ...prev, [language]: "" }));
+        setDraftFilesState({ id: focusedId, files: next });
+      }
+      return "";
+    }
+    if (source.key === titleFromKey) return "";
+    const proposed = proposedTitle(source.file.name);
+    setTitles((prev) => ({ ...prev, [language]: proposed }));
+    setDraftFilesState({ id: focusedId, files: next, titleFrom: source.key });
+    setIssues((prev) => (prev.title ? { ...prev, title: null } : prev));
+    return "Title proposed from its filename.";
+  };
   const setTitleFor = (lang: Language, v: string, machine = false) => {
+    // Typed, filled or translated: the title is the reader's now.
+    if (lang === language) clearTitleFrom();
     setTitles((prev) => ({ ...prev, [lang]: v }));
     setMachineTitles((prev) => (prev[lang] === machine ? prev : { ...prev, [lang]: machine }));
   };
@@ -372,6 +400,9 @@ function EntityEditBody({
         return [l, out];
       }),
     ) as Record<Language, MetadataField[]>;
+    // The form that mounts on the new template is seeded from what carried
+    // over, so it could not tell it holds changes.
+    if (dirty) setTouched(focusedId);
     retypeDraft({ id: focusedId, typeId, fieldsByLang: carried, title: titles[language] ?? "", titles });
   };
   const notify = useNotify();
@@ -414,7 +445,11 @@ function EntityEditBody({
     if (!f) return null;
     const own = f.type === "media" ? mediaIssues.current[id] : null;
     if (own) return own;
-    const issue = fieldIssue(f, value, { required: required.has(id), filled: hasValue({ ...f, value }) });
+    const filled = hasValue({ ...f, value });
+    // A missing required value names the rule that asks for it.
+    if (required.has(id) && !filled && !value.trim())
+      return { severity: "error", message: `${f.label} is required by the ${template?.name ?? "entity's"} template.` };
+    const issue = fieldIssue(f, value, { required: required.has(id), filled });
     // The media editor checks its own value's form; only Required is ours.
     return f.type === "media" && issue?.severity !== "error" ? null : issue;
   };
@@ -502,6 +537,26 @@ function EntityEditBody({
     </EditSection>
   );
   const saveBlocked = saveAttempted && errorCount > 0;
+  /* ── Required left ── Title and the properties the template requires that
+     hold no value yet, in form order. The bar counts them; a click on the
+     count moves to the next one. */
+  const missingIds = [
+    ...(title.trim() ? [] : ["title"]),
+    ...scalarEditable.filter((f) => required.has(f.id) && !hasValue(f)).map((f) => f.id),
+  ];
+  const nextMissing = useRef(0);
+  const focusNextMissing = () => {
+    if (!missingIds.length) return;
+    const at = missingIds.indexOf((document.activeElement as HTMLElement | null)?.id.replace(/^field-/, "") ?? "");
+    const id = missingIds[(at >= 0 ? at + 1 : nextMissing.current) % missingIds.length];
+    nextMissing.current = (missingIds.indexOf(id) + 1) % missingIds.length;
+    const el = document.getElementById(inputId(id));
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  /** Errors on values that are present: the line above the bar counts these
+   *  only; a missing value is the counter's. */
+  const invalidCount = Object.entries(issues).filter(([id, i]) => i?.severity === "error" && !missingIds.includes(id)).length;
 
   const updateField = (id: string, value: string) => {
     setFields((prev) =>
@@ -614,6 +669,7 @@ function EntityEditBody({
     if (fieldId === "title") setTitle(value);
     else updateField(fieldId, value);
     sendFill(null);
+    if (beside) armNextMissing(fieldId);
     const el = bodyRef.current?.querySelector<HTMLElement>(`[data-fill-id="${CSS.escape(fieldId)}"]`);
     if (!el) return;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -867,6 +923,12 @@ function EntityEditBody({
      copies don't shift the form (PATTERNS §3). */
   const copyActive = Object.keys(copiedFrom).length > 0;
 
+  const phone = useAtomValue(breakpointAtom) === "mobile";
+  const touch = phone ? "touch-target" : "";
+  const beside = useAtomValue(draftBesideAtom) === focusedId && !!draft;
+  const setBeside = useSetAtom(draftBesideAtom);
+  const [touchedId, setTouched] = useAtom(draftTouchedAtom);
+  const [placeRequest, setPlaceRequest] = useAtom(draftPlaceRequestAtom);
   /* ── Dirty guard ── registered while mounted, so navigation asks to confirm
      while anything differs from the opening values. Save and Cancel unmount
      the session, which unregisters it. */
@@ -882,11 +944,90 @@ function EntityEditBody({
       return ids !== undefined && ids.join("|") !== d.entityIds.join("|");
     }) ||
     copyActive ||
-    draftFiles.length > 0;
-  /** A draft's guard names what goes: the new entity and its files. */
-  const discardPrompt = draft ? discardNewEntityPrompt(template?.name, draftFiles.length) : undefined;
-  useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt);
+    draftFiles.length > 0 ||
+    // A draft that moved (beside its document, onto another template) with
+    // changes: this form was seeded from them, so it cannot tell on its own.
+    (!!draft && touchedId === focusedId);
+  /** A draft's guard names what goes: the new entity, how many values it
+   *  holds and which files. An untouched draft closes without asking. */
+  const discardPrompt = draft ? discardNewEntityPrompt(template?.name) : undefined;
+  const discardMessage = draft
+    ? discardNewEntityMessage({
+        templateName: template?.name,
+        title,
+        values: (title.trim() ? 1 : 0) + scalarEditable.filter((f) => hasValue(f)).length + (fields.some((f) => f.id === "description" && hasValue(f)) ? 1 : 0),
+        files: orderDraftFiles(draftFiles).map((f) => f.file.name),
+      })
+    : undefined;
+  useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const cancel = () => {
+    if (saving) return;
+    // A draft with anything in it asks first; an edit's Cancel discards as
+    // it always has.
+    if (draft && dirty) setConfirmCancel(true);
+    else onCancel();
+  };
+
+  /* ── Beside the document ── "Open beside the document" moves this draft
+     to `DraftBesideView` (the attached PDF in the main pane, this form in
+     the drawer pane) and its breadcrumb moves it back. The form that mounts
+     in the other place reads the draft, so what this one holds is written
+     there first (`retypeDraftAtom`, same template). Not on phones (no side
+     by side) and not in a Split pane. */
+  const canBeside = !!draft && !beside && !phone && !splitPane && draftId === focusedId;
+  const place = (toBeside: boolean) => {
+    if (draftId !== focusedId) return;
+    retypeDraft({ id: focusedId, typeId: profile.typeId, fieldsByLang, title: titles[language] ?? "", titles });
+    if (dirty) setTouched(focusedId);
+    setBeside(toBeside ? focusedId : null);
+  };
+  useEffect(() => {
+    if (!placeRequest || !draft) return;
+    setPlaceRequest(null);
+    place(placeRequest.beside);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
+  }, [placeRequest]);
+
+  /* Beside the document, click-to-fill is armed on arrival: the first empty
+     required field that takes a passage (dates and thesaurus values do not).
+     After a fill the next one arms, so a run of fields is select, click,
+     select, click. */
+  const armable = (f: MetadataField) =>
+    f.type !== "date" && f.type !== "select" && f.type !== "multiselect" && f.type !== "media" && (!isTyped(f) || armsOnFocus(f));
+  const armNextMissing = (skip?: string) => {
+    const next =
+      !title.trim() && skip !== "title"
+        ? { fieldId: "title", label: titleLabel }
+        : scalarEditable
+            .filter((f) => f.id !== skip && required.has(f.id) && !hasValue(f) && armable(f))
+            .map((f) => ({ fieldId: f.id, label: f.label }))[0];
+    if (!next) return;
+    setFillTarget({ sessionId, ...next });
+    // The armed field is the one being worked on: it comes into view.
+    requestAnimationFrame(() => document.getElementById(inputId(next.fieldId))?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  };
+  useEffect(() => {
+    if (beside) armNextMissing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
+  }, [beside]);
+
+  /* ── Shortcuts ── inside the form: Cmd/Ctrl+Enter saves, and on a draft
+     Cmd/Ctrl+Shift+Enter saves and opens the next one. No key outside it. */
+  const barRef = useRef<HTMLDivElement>(null);
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const at = e.target as Node | null;
+      if (!at || !(bodyRef.current?.contains(at) || barRef.current?.contains(at))) return;
+      e.preventDefault();
+      saveRef.current(e.shiftKey && draft ? "another" : "close");
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [draft]);
 
   return (
     <>
@@ -912,6 +1053,16 @@ function EntityEditBody({
           htmlFor="field-title"
           listening={fillTarget?.fieldId === "title"}
           onStopListening={() => setFillTarget(null)}
+          chip={
+            titleFromKey && (
+              <span
+                data-part="from-filename"
+                className="inline-flex items-center h-4 px-1.5 rounded-md bg-carbon-tint text-carbon-label text-meta font-medium leading-none whitespace-nowrap"
+              >
+                from filename
+              </span>
+            )
+          }
           action={
             !iconShown && (
               <button
@@ -942,6 +1093,7 @@ function EntityEditBody({
               so the field reserves one line, not two. */}
           <MultiLanguageField
             messageSlot={<FieldMessage id={msgId("title")} issue={issues.title} />}
+            hasMessage={!!issues.title}
             label={titleLabel}
             idPrefix={inputId("title")}
             languages={LANGUAGES}
@@ -978,6 +1130,21 @@ function EntityEditBody({
           </EditSection>
         )}
 
+        {/* A new entity's files, under its title: a PDF proposes the title.
+            An existing entity manages its files on its Files tab. */}
+        {draft && (
+          <EditSection label="Files">
+            <DraftFilesSection
+              files={draftFiles}
+              onChange={setDraftFiles}
+              onChanged={proposeTitle}
+              onBeside={canBeside ? () => place(true) : undefined}
+              dropHost={bodyRef}
+              touch={phone}
+            />
+          </EditSection>
+        )}
+
         {/* Template: the type's square dot carries its colour; the name is ink,
             as in every template picker. */}
         {!draft && templateSection}
@@ -1002,6 +1169,7 @@ function EntityEditBody({
           />
           <MultiLanguageField
             messageSlot={<FieldMessage id={msgId("description")} issue={issues.description} />}
+            hasMessage={!!issues.description}
             label="Description"
             idPrefix={inputId("description")}
             languages={LANGUAGES}
@@ -1185,6 +1353,7 @@ function EntityEditBody({
               {!isTyped(field) && (field.type === "text" || field.type === "multiline") && (
                 <MultiLanguageField
                   messageSlot={<FieldMessage id={msgId(field.id)} issue={issues[field.id]} />}
+                  hasMessage={!!issues[field.id]}
                   label={field.label}
                   idPrefix={inputId(field.id)}
                   languages={LANGUAGES}
@@ -1203,25 +1372,25 @@ function EntityEditBody({
           );
         })}
 
-        {/* A new entity takes its documents and supporting files here; an
-            existing one manages them on its Files tab. */}
-        {draft && (
-          <EditSection label="Files">
-            <DraftFilesSection files={draftFiles} onChange={setDraftFiles} />
-          </EditSection>
-        )}
       </div>
 
       {/* Save summary: a fixed-height line, always mounted, so a failed save
           does not shift the footer. role="alert" fires on save, not per keystroke. */}
       <div className="bleed flex items-center justify-end h-6 bg-paper shrink-0">
         {saveState === "failed" ? (
-          <span role="alert" className="text-meta font-medium text-seal-label">
-            Save failed: the server rejected the update.
+          <span role="alert" className="text-meta font-medium text-seal-label truncate">
+            Save failed: the server did not answer. Nothing was saved.
           </span>
         ) : saveBlocked ? (
-          <span role="alert" className="text-meta font-medium text-seal-label">
-            {blockingSummary(errorCount, warningCount)} — fix the highlighted fields.
+          <span role="alert" className="text-meta font-medium text-seal-label truncate">
+            {invalidCount > 0 ? (
+              `${invalidCount} ${invalidCount === 1 ? "value is" : "values are"} not valid.`
+            ) : (
+              // Announced only: the counter in the bar shows it, in seal.
+              <span className="sr-only">
+                {missingIds.length} required {missingIds.length === 1 ? "value is" : "values are"} missing.
+              </span>
+            )}
           </span>
         ) : warningCount > 0 ? (
           <span className="text-meta text-warning">
@@ -1230,93 +1399,96 @@ function EntityEditBody({
         ) : null}
       </div>
 
-      {/* A container: a draft's four buttons need ~440px and the drawer's
-          minimum is 360px, so below 27rem the labels shorten. */}
+      {/* The bar: Copy from, the required-left counter in a fixed slot,
+          Cancel, then the commit. A container: below 27rem (a 360px drawer)
+          Copy from folds to its icon. On phones every target takes a 44px
+          hit box (`touch-target`) and the bar keeps its 3rem. */}
       <div
-        className={`@container flex items-center justify-end gap-3 h-12 bg-paper shrink-0 ${
-          compact ? "bleed gap-2" : "bleed"
-        }`}
+        ref={barRef}
+        data-part="edit-bar"
+        className={`@container bleed flex items-center h-12 bg-paper shrink-0 ${compact ? "gap-2" : "gap-3"}`}
         style={{ borderTop: "1px solid var(--border-primary)" }}
       >
         {/* Edit mode only, as in Uwazi. */}
-          <button
-            onClick={() => setPickerOpen(true)}
-            data-gutter-align="box"
-            aria-label="Copy from…"
-            title="Copy from…"
-            className={`me-auto shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap
-              ${BAR_GHOST} rounded-md transition-colors cursor-pointer
-              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`}
-          >
-            <ClipboardCopy size={13} className="text-ink-tertiary" aria-hidden />
-            <span className="hidden @[27rem]:inline">Copy from…</span>
-          </button>
+        <Hint text="Copy from…" describe={false}>
+          {(hint) => (
+            <button
+              {...hint}
+              onClick={() => setPickerOpen(true)}
+              data-gutter-align="box"
+              aria-label="Copy from…"
+              className={`me-auto shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap
+                ${BAR_GHOST} rounded-md transition-colors cursor-pointer ${touch}
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`}
+            >
+              <ClipboardCopy size={13} className="text-ink-tertiary" aria-hidden />
+              <span className="hidden @[27rem]:inline">Copy from…</span>
+            </button>
+          )}
+        </Hint>
+
+        {/* Always mounted at one width, so the buttons beside it never move.
+            Empty at zero; seal after a Save that was blocked. */}
+        <button
+          type="button"
+          data-part="required-left"
+          onClick={focusNextMissing}
+          tabIndex={missingIds.length ? 0 : -1}
+          aria-hidden={missingIds.length ? undefined : true}
+          title={missingIds.length ? "Go to the next required field" : undefined}
+          className={`w-[6.25rem] shrink-0 h-6 text-end text-meta tabular-nums whitespace-nowrap rounded-md ${touch}
+            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${
+              missingIds.length ? "cursor-pointer hover:text-ink" : "pointer-events-none"
+            } ${saveAttempted && missingIds.length ? "text-seal-label font-medium" : "text-ink-tertiary"}`}
+        >
+          {missingIds.length ? `${missingIds.length} required left` : ""}
+        </button>
 
         <button
-          onClick={() => {
-            if (saving) return;
-            // A draft with anything in it asks first; an edit's Cancel
-            // discards as it always has.
-            if (draft && dirty) setConfirmCancel(true);
-            else onCancel();
-          }}
+          onClick={cancel}
           aria-disabled={saving || undefined}
-          className={`${draft && compact ? "px-3" : "px-4"} py-1.5 text-xs font-medium whitespace-nowrap text-ink-secondary rounded-md transition-colors ${
+          className={`shrink-0 px-3 py-1.5 text-xs font-medium whitespace-nowrap text-ink-secondary rounded-md transition-colors ${touch} ${
             saving ? "opacity-50 cursor-not-allowed" : "hover:bg-warm hover:text-ink cursor-pointer"
           }`}
         >
           Cancel
         </button>
-        {/* Save uses aria-disabled, not `disabled`: a blocked save stays
-            clickable to re-validate and focus the first invalid field. While
-            saving, the label hides under a loader so the width holds. Failure
-            is seal text on the seal tint; no border in any state. */}
-        {draft && (
-          /* Saves, then opens the next draft with the pinned values. Styled as
-             the lead so Save stays the one filled button. */
-          <button
-            type="button"
-            data-part="save-another"
-            onClick={() => handleSave("another")}
-            aria-disabled={saving || saveBlocked || undefined}
-            className={`shrink-0 px-3 py-1.5 text-xs font-medium whitespace-nowrap ${BAR_LEAD} rounded-md transition-colors ${
-              saving ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
-            }`}
-          >
-            {/* The hidden label is out of the accessibility tree, so the name matches what is seen. */}
-            <span className="hidden @[27rem]:inline">Save and create another</span>
-            <span className="@[27rem]:hidden">Save &amp; new</span>
-          </button>
-        )}
-        <button
-          onClick={() => handleSave()}
-          aria-disabled={saving || saveBlocked || undefined}
-          className={`relative px-4 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-            saveState === "failed"
-              ? "bg-seal-tint text-seal-label hover:bg-seal-tint/70"
-              : saveBlocked
-                ? "bg-success/50 text-white"
-                : "bg-success hover:bg-success/90 text-white"
-          }`}
-        >
-          <span className={saving ? "opacity-0" : undefined}>
-            {saveState === "failed" ? "Save failed — retry" : "Save"}
-          </span>
-          {saving && (
-            <span className="absolute inset-0 flex items-center justify-center">
-              <UwaziLoader size="xs" color="white" />
-            </span>
-          )}
-        </button>
+        {/* The commit uses aria-disabled, not `disabled`: a blocked save stays
+            clickable to re-validate and focus the first invalid field. A
+            draft's chevron holds "Save and create another". */}
+        <SplitCommit
+          label={saveState === "failed" ? "Retry" : "Save"}
+          onCommit={() => handleSave()}
+          busy={saving}
+          failed={saveState === "failed"}
+          blocked={saveBlocked}
+          touch={phone}
+          items={
+            draft
+              ? [
+                  { label: "Save", keys: `${MOD_SIGN} Enter`, onSelect: () => handleSave() },
+                  {
+                    label: "Save and create another",
+                    sub: pinned.size
+                      ? `Keeps ${pinned.size} pinned ${pinned.size === 1 ? "value" : "values"}`
+                      : `Opens an empty ${template?.name ?? "entity"}`,
+                    keys: `${MOD_SIGN} ⇧ Enter`,
+                    onSelect: () => handleSave("another"),
+                  },
+                ]
+              : undefined
+          }
+        />
         {menuSlot}
       </div>
       <ConfirmDialog
         open={confirmCancel}
         title={discardPrompt ?? ""}
-        message="Nothing of it has been saved."
+        message={discardMessage ?? ""}
         confirmLabel="Discard"
         cancelLabel="Keep editing"
         variant="danger"
+        scope="pane"
         onConfirm={() => {
           setConfirmCancel(false);
           onCancel();
@@ -1330,6 +1502,8 @@ function EntityEditBody({
 /* ── Edit helpers ── */
 
 const NO_FILES: DraftFile[] = [];
+/** The modifier as the menu prints it: ⌘ on Apple's, Ctrl elsewhere. */
+const MOD_SIGN = MOD_KEY === "Cmd" ? "⌘" : "Ctrl";
 
 /** A property's pin. Revealed on the field's hover or focus (`.pin-host` /
  *  `.pin-toggle` in index.css); always shown once pinned. */
@@ -1361,6 +1535,7 @@ function EditSection({
   htmlFor,
   listening,
   onStopListening,
+  chip,
 }: {
   label: string;
   icon?: React.ReactNode;
@@ -1374,6 +1549,9 @@ function EditSection({
   /** This field is armed for click-to-fill. */
   listening?: boolean;
   onStopListening?: () => void;
+  /** A small chip after the label ("from filename"), in the listening
+   *  chip's slot; the listening chip takes it while the field is armed. */
+  chip?: React.ReactNode;
 }) {
   return (
     <div className="pin-host space-y-1.5">
@@ -1388,6 +1566,7 @@ function EditSection({
           {listening && onStopListening && (
             <ListeningChip label={label.replace(/\*$/, "")} onStop={onStopListening} />
           )}
+          {!listening && chip}
           {action && <span className="ms-auto">{action}</span>}
         </div>
       )}

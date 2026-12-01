@@ -1,9 +1,11 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useAtomValue, useSetAtom } from "jotai";
 import { CheckSquare, ChevronUp, MousePointerClick, PanelRight, SquareMinus, X } from "lucide-react";
 import { breakpointAtom } from "../../atoms/viewport";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
+import { useSheetLayer } from "../../hooks/useSheetLayer";
+import { sheetZ } from "../../atoms/sheetStack";
 import {
   clearSelectionAtom,
   enterSelectModeAtom,
@@ -270,6 +272,7 @@ export function ActionsSheet({
   lines,
   scopes,
   actions,
+  groups,
   end,
   onClose,
 }: {
@@ -282,16 +285,27 @@ export function ActionsSheet({
    *  actions and apart from them. */
   scopes?: SheetItem[];
   actions: SheetItem[];
+  /** More actions under their own heading (the Library sheet's "Create"),
+   *  with an optional closing line saying what a phone does not offer. */
+  groups?: { heading: string; items: SheetItem[]; note?: string }[];
   /** Listed last, apart (Clear selection). */
   end?: SheetItem[];
   onClose: () => void;
 }) {
-  const panelRef = useFocusTrap<HTMLDivElement>(true);
+  /* A layer on the phone's sheet stack, so a dialog an item opens with
+     `keepOpen` (the template list) stacks on it with Back. Under another
+     layer the sheet is inert and leaves Escape to it. */
+  const layer = useSheetLayer(true, { onClose, label: heading ?? "Actions" });
+  const panelRef = useFocusTrap<HTMLDivElement>(layer.isTop);
+  useLayoutEffect(() => {
+    panelRef.current?.toggleAttribute("inert", !layer.isTop);
+  }, [layer.isTop, panelRef]);
   const title = heading ?? `${(count ?? 0).toLocaleString()} selected`;
   return createPortal(
     <div
       data-component="SelectionActionsSheet"
       className="fixed inset-0 z-50 flex items-end bg-ink/20"
+      style={layer.stacked ? { zIndex: sheetZ(layer.index) } : undefined}
       onClick={onClose}
     >
       <div
@@ -301,9 +315,9 @@ export function ActionsSheet({
         aria-label={heading ?? `Actions for ${count} selected`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === "Escape") onClose();
+          if (e.key === "Escape" && layer.isTop && !e.defaultPrevented) onClose();
         }}
-        className="w-full rounded-t-lg bg-paper border-t border-border shadow-lg p-2 pb-4"
+        className="w-full max-h-full overflow-y-auto rounded-t-lg bg-paper border-t border-border shadow-lg p-2 pb-4"
       >
         <div className="px-3 py-2 tabular-nums">
           <p className={lines ? "text-xs font-semibold text-ink" : "text-meta text-ink-tertiary"}><bdi>{title}</bdi></p>
@@ -320,6 +334,13 @@ export function ActionsSheet({
           </>
         )}
         <SheetList items={actions} onClose={onClose} />
+        {groups?.map((g) => (
+          <div key={g.heading} role="group" aria-label={g.heading}>
+            <p className="px-3 pt-3 pb-1 text-meta text-ink-tertiary">{g.heading}</p>
+            <SheetList items={g.items} onClose={onClose} />
+            {g.note && <p className="px-3 pt-2 text-xs text-ink-tertiary">{g.note}</p>}
+          </div>
+        ))}
         {end && end.length > 0 && (
           <>
             <div role="separator" className="mx-3 my-1 h-px bg-border-soft" />
@@ -338,6 +359,10 @@ interface SheetItem {
   onClick?: () => void;
   disabledReason?: string;
   danger?: boolean;
+  /** A short hint at the row's end ("one entity per file"). */
+  hint?: string;
+  /** The row opens a dialog that stacks on this sheet: the sheet stays. */
+  keepOpen?: boolean;
 }
 
 function SheetList({ items, onClose }: { items: SheetItem[]; onClose: () => void }) {
@@ -350,10 +375,11 @@ function SheetList({ items, onClose }: { items: SheetItem[]; onClose: () => void
             aria-disabled={a.disabledReason ? true : undefined}
             onClick={() => {
               if (a.disabledReason) return;
-              onClose();
+              if (!a.keepOpen) onClose();
               a.onClick?.();
             }}
-            className={`w-full flex items-center gap-3 px-3 py-3 text-start text-sm tabular-nums rounded-md ${
+            aria-haspopup={a.keepOpen ? "dialog" : undefined}
+            className={`w-full min-h-11 flex items-center gap-3 px-3 py-3 text-start text-sm tabular-nums rounded-md ${
               a.disabledReason ? "text-ink-muted cursor-not-allowed" : "text-ink hover:bg-warm cursor-pointer"
             }`}
           >
@@ -362,6 +388,7 @@ function SheetList({ items, onClose }: { items: SheetItem[]; onClose: () => void
             </span>
             <span className={`flex-1 ${a.danger && !a.disabledReason ? "text-seal-label" : ""}`}>{a.label}</span>
             {a.disabledReason && <span className="text-meta text-ink-tertiary">{a.disabledReason}</span>}
+            {a.hint && !a.disabledReason && <span className="text-xs text-ink-tertiary whitespace-nowrap">{a.hint}</span>}
           </button>
         </li>
       ))}

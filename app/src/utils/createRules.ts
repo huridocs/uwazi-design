@@ -152,11 +152,34 @@ export const isIncomplete = (entity: Entity) => missingRequired(entity).length >
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-/** What discarding an unsaved new entity loses, as the guard's question:
- *  "Discard the new Diligencia and its 2 files?" */
-export function discardNewEntityPrompt(templateName: string | undefined, files: number): string {
-  const what = `the new ${templateName ?? "entity"}`;
-  return files ? `Discard ${what} and its ${count(files, "file")}?` : `Discard ${what}?`;
+/** The question a new entity's discard asks: "Discard the new Diligencia?" */
+export function discardNewEntityPrompt(templateName: string | undefined): string {
+  return `Discard the new ${templateName ?? "entity"}?`;
+}
+
+/** What that discard loses, as the dialog's message: "“Declaración testigo
+ *  15” has not been saved. Its 3 filled values and 2 files (a.pdf, b.m4a)
+ *  will be lost." Two files are named and the rest counted. The files were
+ *  never uploaded, so nothing is said about the server. */
+export function discardNewEntityMessage({
+  templateName,
+  title,
+  values,
+  files,
+}: {
+  templateName: string | undefined;
+  title: string;
+  /** Filled values, the title included. */
+  values: number;
+  files: string[];
+}): string {
+  const who = title.trim() ? `“${title.trim()}”` : `This ${templateName ?? "entity"}`;
+  const named = files.slice(0, 2).join(", ") + (files.length > 2 ? ` and ${files.length - 2} more` : "");
+  const lost = [
+    values ? count(values, "filled value") : "",
+    files.length ? `${count(files.length, "file")} (${named})` : "",
+  ].filter(Boolean);
+  return lost.length ? `${who} has not been saved. Its ${lost.join(" and ")} will be\u00a0lost.` : `${who} has not been saved.`;
 }
 
 /** The same for Batch entry's grid: "Discard the 4 Diligencia rows?" */

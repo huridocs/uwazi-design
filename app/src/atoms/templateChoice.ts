@@ -27,10 +27,3 @@ export const templateChoiceAtom = atom<string | null>((get) => {
   if (last) return last;
   return types.length === 1 ? types[0].id : null;
 });
-
-/** Whether the choice came from the Library's filter: Create entity then
- *  names the template on its button. */
-export const templateChoiceFilteredAtom = atom((get) => {
-  const filtered = Object.entries(get(libraryTypeFiltersAtom)).filter(([, on]) => on);
-  return filtered.length === 1 && get(templateChoiceAtom) === filtered[0][0];
-});

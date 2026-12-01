@@ -446,6 +446,17 @@ export const cancelUploadsAtom = atom(null, (get, set, keys?: string[]) => {
   set(uploadQueueAtom, { ...q, items: q.items.map((i): UploadItem => (gone.has(i.key) ? { ...i, state: "cancelled", sent: i.offset } : i)) });
 });
 
+/** Entities taken back by an Undo: their files still on the way are cancelled
+ *  (they stay listed as cancelled), so nothing uploads to a record that is
+ *  gone. */
+export const cancelUploadsOfAtom = atom(null, (get, set, entityIds: string[]) => {
+  const ids = new Set(entityIds);
+  const keys = (get(uploadQueueAtom)?.items ?? [])
+    .filter((i) => ids.has(i.entityId) && [...UNFINISHED, "failed"].includes(i.state))
+    .map((i) => i.key);
+  if (keys.length) set(cancelUploadsAtom, keys);
+});
+
 /** Dismiss failed files: they leave the list and their entities go. */
 export const dismissFailedAtom = atom(null, (get, set, keys?: string[]) => {
   const q = get(uploadQueueAtom);

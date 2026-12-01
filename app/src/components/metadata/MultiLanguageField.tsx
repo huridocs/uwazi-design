@@ -60,12 +60,17 @@ export interface MultiLanguageFieldProps {
    *  message's, so a message arriving still shifts nothing. Callers passing
    *  this drop their own `reserve`. */
   messageSlot?: ReactNode;
+  /** The slot holds a message now: the controls fold to their smallest step,
+   *  so a message that names its rule ("… is required by the Court Case
+   *  template.") has the line. */
+  hasMessage?: boolean;
 }
 
 export function MultiLanguageField({
   label, idPrefix, languages, current, values, machine, onChange, authored,
   multiline = false,
   messageSlot,
+  hasMessage = false,
 }: MultiLanguageFieldProps) {
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState<Language[]>([]);
@@ -121,7 +126,7 @@ export function MultiLanguageField({
   const availRef = useResizeWidth(setAvailW);
   const probeRefs = [useResizeWidth(setW0), useResizeWidth(setW1), useResizeWidth(setW2)];
   const fits = (w: number) => w > 0 && w <= availW + 0.5;
-  const step: Step = availW === 0 ? 0 : fits(w0) ? 0 : fits(w1) ? 1 : fits(w2) ? 2 : 3;
+  const step: Step = hasMessage ? 3 : availW === 0 ? 0 : fits(w0) ? 0 : fits(w1) ? 1 : fits(w2) ? 2 : 3;
 
   const translateTitle =
     source.length === 0

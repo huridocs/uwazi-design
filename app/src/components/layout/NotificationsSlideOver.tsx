@@ -30,7 +30,13 @@ import { Hint } from "../shared/Hint";
 import { SectionLabel } from "../shared/SectionLabel";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { UploadTaskCard } from "./UploadTaskCard";
-import { uploadQueueAtom } from "../../atoms/fileUploads";
+import { cancelUploadsOfAtom, uploadQueueAtom } from "../../atoms/fileUploads";
+import { useStore } from "jotai";
+import { ExternalLink } from "lucide-react";
+import { libraryEntitiesAtom } from "../../atoms/dataSource";
+import { libraryOpenEntityIdAtom } from "../../atoms/library";
+import { focusedEntityIdAtom, openEntityAtom } from "../../atoms/focusedEntity";
+import { appViewAtom } from "../../atoms/navigation";
 
 /** The drawer's section headers stick to the top of the scroller as their group
  *  passes under it, so they carry a ground of their own — the box, not the type,
@@ -428,7 +434,9 @@ function NotifCard({
           <div className="mt-1.5 flex items-center gap-2">
             <time data-part="time" dateTime={new Date(n.time).toISOString()} className="text-meta text-ink-tertiary">{fmtTime(n.time, now)}</time>
             <div className="ms-auto flex items-center gap-1">
-              {n.action && <NotifAction action={n.action} />}
+              {(n.actions ?? (n.action ? [n.action] : [])).map((a) => (
+                <NotifAction key={`${a.kind}:${a.ref}`} action={a} />
+              ))}
               {n.kind === "error" && (
                 <button
                   type="button"
@@ -470,7 +478,40 @@ function NotifCard({
  *  change shape under the reader. */
 function NotifAction({ action }: { action: NotificationAction }) {
   if (action.kind === "uploads") return <UploadsAction action={action} />;
+  if (action.kind === "open") return <OpenAction action={action} />;
   return <UndoAction action={action} />;
+}
+
+/** "Open": the entity the notification names, in the entity view. Stays
+ *  mounted, disabled, once the entity is gone (its creation undone, or it
+ *  was deleted). */
+function OpenAction({ action }: { action: NotificationAction }) {
+  const live = useAtomValue(libraryEntitiesAtom).some((e) => e.id === action.ref);
+  const openEntity = useSetAtom(openEntityAtom);
+  const setOpen = useSetAtom(beaconOpenAtom);
+  return (
+    <Hint text={live ? action.label : "This entity is no longer in the library"} describe={!live}>
+      {(hint) => (
+        <button
+          {...hint}
+          type="button"
+          data-part="action"
+          aria-disabled={!live || undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!live) return;
+            setOpen(false);
+            openEntity(action.ref);
+          }}
+          className={`flex items-center gap-1 px-2 h-6 text-meta font-medium text-ink-secondary bg-paper/70 border border-border-soft rounded-md transition-colors ${
+            live ? "hover:bg-paper cursor-pointer" : "opacity-50 cursor-not-allowed"
+          }`}
+        >
+          <ExternalLink size={11} aria-hidden /> {action.label}
+        </button>
+      )}
+    </Hint>
+  );
 }
 
 /** "Show failed": the upload's task card, which lists its failed files first.
@@ -513,7 +554,18 @@ function UndoAction({ action }: { action: NotificationAction }) {
   const settings = action.kind === "settings-undo";
   const current = settings ? settingsOp?.ref === action.ref : op?.ref === action.ref;
   const live = current && (settings || conflicts === 0);
-  const undo = settings ? undoSettings : undoEntities;
+  const store = useStore();
+  const cancelUploadsOf = useSetAtom(cancelUploadsOfAtom);
+  const undo = (ref: string) => {
+    if (settings) return undoSettings(ref);
+    // Taking created entities back: their files stop uploading, and a
+    // surface showing one of them closes.
+    const created = op?.kind === "uncreate" ? op.ids : [];
+    if (!undoEntities(ref) || !created.length) return;
+    cancelUploadsOf(created);
+    if (created.includes(store.get(libraryOpenEntityIdAtom) ?? "")) store.set(libraryOpenEntityIdAtom, null);
+    if (store.get(appViewAtom) === "entity" && created.includes(store.get(focusedEntityIdAtom))) store.set(appViewAtom, "library");
+  };
   // Why it is off, on hover AND focus (a `title` never shows on focus).
   const reason = settings
     ? "The editor closed or a later removal replaced this undo"

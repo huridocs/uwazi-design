@@ -17,7 +17,7 @@ import { useLibraryPane } from "./libraryPane";
  *  the connection overlay renders too. "View entity" navigates into the
  *  full-screen entity (in Split, into the pane's); Close returns the drawer to
  *  Filters. */
-export function EntityDrawerPreview({ entityId }: { entityId: string }) {
+export function EntityDrawerPreview({ entityId, closeLabel = "Back to filters" }: { entityId: string; closeLabel?: string }) {
   const setSelected = useSetAtom(libraryOpenEntityIdAtom);
   const openEntity = useSetAtom(openEntityAtom);
   const focusForPreview = useSetAtom(focusEntityForPreviewAtom);
@@ -50,7 +50,7 @@ export function EntityDrawerPreview({ entityId }: { entityId: string }) {
       entityId={entityId}
       focused={focuses}
       onClose={close}
-      closeLabel="Back to filters"
+      closeLabel={closeLabel}
       onOpen={() => openEntity(entityId)}
       openLabel="View entity"
       overlay={<EntityPreviewSlideOver />}

@@ -1,15 +1,15 @@
-import { useId, useRef, useState } from "react";
-import { FileText, Image, Link2, Music, Plus, Video, X } from "lucide-react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { Columns2, File as FileIcon, FileText, Image, Link2, Music, Upload, Video, X } from "lucide-react";
 import type { FileKind } from "../../data/files";
 import { fileKindOf, type DraftFile } from "../../utils/createEntity";
 import { FILE_LIMIT, FILE_LIMIT_LABEL } from "../../atoms/fileUploads";
 import { droppedFiles, dragHasFiles } from "../../utils/pickFiles";
-import { BAR_GHOST } from "../shared/warmButton";
-import { SectionLabel } from "../shared/SectionLabel";
+import { pdfFacts, type PdfFacts } from "../../utils/pdfFacts";
+import { WARM_BUTTON } from "../shared/warmButton";
 
 const KIND_ICON: Record<FileKind, typeof FileText> = {
   pdf: FileText,
-  document: FileText,
+  document: FileIcon,
   audio: Music,
   video: Video,
   image: Image,
@@ -18,7 +18,7 @@ const KIND_ICON: Record<FileKind, typeof FileText> = {
 
 const KIND_LABEL: Record<FileKind, string> = {
   pdf: "PDF",
-  document: "Document",
+  document: "File",
   audio: "Audio",
   video: "Video",
   image: "Image",
@@ -28,14 +28,8 @@ const KIND_LABEL: Record<FileKind, string> = {
 const sizeLabel = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
 
-/** The type a row names: the extension where there is one, else the kind. */
-const typeLabel = (f: File) => {
-  const ext = f.name.includes(".") ? f.name.split(".").pop()!.toUpperCase() : "";
-  return ext && ext.length <= 5 ? ext : KIND_LABEL[fileKindOf(f.name, f.type)];
-};
-
 // The count is bound to its noun, so a line never ends on the number.
-const plural = (n: number, one: string, many = `${one}s`) => `${n}\u00a0${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "2 documents and 1 supporting file"; "no files" when both are 0. */
 function countLine(documents: number, supporting: number): string {
@@ -47,35 +41,102 @@ function countLine(documents: number, supporting: number): string {
  *  two lines at most. */
 const which = (names: string[]) => (names.length <= 2 ? names.join(" and ") : plural(names.length, "file"));
 
+/** Documents first, in their order (the first is the primary document),
+ *  then supporting files: the order the block lists and the record keeps. */
+export const orderDraftFiles = (files: DraftFile[]) => [
+  ...files.filter((f) => f.role === "document"),
+  ...files.filter((f) => f.role === "supporting"),
+];
+
 let seq = 0;
 
-/** A new entity's files, on its draft form: Documents (PDFs; the first is
- *  the primary document, which the Document tab opens) and Supporting files
- *  (any type). Nothing is uploaded here: the form holds the files, and they
- *  go to the upload queue once the entity is saved (`attachUploadsAtom`).
- *
- *  Each list takes picking and dropping on its own drop zone, a button, so
- *  the keyboard reaches it. A file that is not a PDF dropped on Documents
- *  joins Supporting files; an empty file, one over the limit or one already
- *  listed is left out. Each change is said in the status line, which is
- *  always mounted at one line's height. */
-export function DraftFilesSection({ files, onChange }: { files: DraftFile[]; onChange: (next: DraftFile[]) => void }) {
-  const [status, setStatus] = useState("");
-  const rootRef = useRef<HTMLDivElement>(null);
-  const documents = files.filter((f) => f.role === "document");
-  const supporting = files.filter((f) => f.role === "supporting");
+type Facts = PdfFacts | null | undefined;
 
-  /** The status line after a change: what changed, and what is listed now. */
-  const listed = (next: DraftFile[]) =>
+/** A file row's second line. A PDF reads "Reading the file…" until pdf.js
+ *  has its page count; one it cannot open says so and still uploads. */
+function metaOf(f: DraftFile, primary: boolean, facts: Facts): { text: string; bad?: boolean } {
+  if (f.role === "supporting")
+    return { text: `Supporting file · ${KIND_LABEL[fileKindOf(f.file.name, f.file.type)]} · ${sizeLabel(f.file.size)}` };
+  if (facts === undefined) return { text: "Reading the file…" };
+  if (facts === null) return { text: "Could not read this PDF. It will still upload.", bad: true };
+  return {
+    text: [primary ? "Primary document" : "Document", plural(facts.pages, "page"), facts.language].filter(Boolean).join(" · "),
+  };
+}
+
+/** A new entity's files, on its draft form, under Title.
+ *
+ *  One list and one drop row. A PDF is a document: the first is the primary
+ *  document, which the Document tab opens, and "Make primary" moves another
+ *  up. Any other file is a supporting file. Nothing is uploaded here: the
+ *  form holds the files, and they go to the upload queue once the entity is
+ *  saved (`attachUploadsAtom`).
+ *
+ *  The drop row is a button, so the keyboard reaches it; a drop anywhere on
+ *  `dropHost` (the form) lands here too, and the block is a `data-drop-owner`
+ *  so the Library's own drop target does not make a second entity. An empty
+ *  file, one over the limit or one already listed is left out. Each change
+ *  is said in the status line, which is always mounted at two lines.
+ *
+ *  `onBeside` draws "Open beside the document" under the rows while a PDF is
+ *  listed. `onChanged` tells the form what the list holds now and returns a
+ *  sentence to add to the status line (a title it proposed). */
+export function DraftFilesSection({
+  files,
+  onChange,
+  onChanged,
+  onBeside,
+  dropHost,
+  touch = false,
+}: {
+  files: DraftFile[];
+  onChange: (next: DraftFile[]) => void;
+  onChanged?: (next: DraftFile[]) => string | void;
+  onBeside?: () => void;
+  dropHost?: RefObject<HTMLElement | null>;
+  /** Phones: 44px hit boxes on the row controls. */
+  touch?: boolean;
+}) {
+  const [status, setStatus] = useState("");
+  const [over, setOver] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const listed = orderDraftFiles(files);
+  const documents = listed.filter((f) => f.role === "document");
+  const hit = touch ? "touch-target" : "";
+
+  /* Page count and language, per PDF, read from the local file. Keyed by the
+     row; `pdfFacts` caches per file object, so a form that mounts again (a
+     template change, a move beside the document) does not read twice. */
+  const [facts, setFacts] = useState<Record<string, Facts>>({});
+  useEffect(() => {
+    let live = true;
+    for (const f of files) {
+      if (f.role !== "document") continue;
+      void pdfFacts(f.file).then((v) => {
+        if (live) setFacts((prev) => (prev[f.key] === v ? prev : { ...prev, [f.key]: v }));
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [files]);
+
+  const say = (next: DraftFile[]) =>
     `Listed: ${countLine(next.filter((f) => f.role === "document").length, next.filter((f) => f.role === "supporting").length)}.`;
 
-  const add = (picked: { file: File; handle?: FileSystemFileHandle }[], role: DraftFile["role"]) => {
+  const commit = (next: DraftFile[], parts: string[], withCount: boolean) => {
+    onChange(next);
+    const extra = onChanged?.(next) || "";
+    setStatus([...parts, extra, withCount && next.length > 1 ? say(next) : ""].filter(Boolean).join(" "));
+  };
+
+  const add = (picked: { file: File; handle?: FileSystemFileHandle }[]) => {
     const taken = new Set(files.map((f) => `${f.file.name}:${f.file.size}`));
     const added: DraftFile[] = [];
     const empty: string[] = [];
     const large: string[] = [];
     const twice: string[] = [];
-    const moved: string[] = [];
     for (const { file, handle } of picked) {
       const key = `${file.name}:${file.size}`;
       if (file.size === 0) empty.push(file.name);
@@ -84,235 +145,199 @@ export function DraftFilesSection({ files, onChange }: { files: DraftFile[]; onC
       else {
         taken.add(key);
         const pdf = fileKindOf(file.name, file.type) === "pdf";
-        if (role === "document" && !pdf) moved.push(file.name);
-        added.push({ key: `draft-file-${++seq}`, file, ...(handle ? { handle } : {}), role: role === "document" && !pdf ? "supporting" : role });
+        added.push({ key: `draft-file-${Date.now().toString(36)}-${++seq}`, file, ...(handle ? { handle } : {}), role: pdf ? "document" : "supporting" });
       }
     }
-    const next = added.length ? [...files, ...added] : files;
-    if (added.length) onChange(next);
     const out = [
       empty.length ? `${which(empty)} (empty)` : "",
       large.length ? `${which(large)} (over ${FILE_LIMIT_LABEL})` : "",
       twice.length ? `${which(twice)} (already listed)` : "",
     ].filter(Boolean);
-    setStatus(
-      [
-        added.length
-          ? `Added ${countLine(added.filter((f) => f.role === "document").length, added.filter((f) => f.role === "supporting").length)}.`
-          : "",
-        moved.length ? `${which(moved)} ${moved.length === 1 ? "is not a PDF, so it is" : "are not PDFs, so they are"} under Supporting files.` : "",
-        out.length ? `Left out: ${out.join(", ")}.` : "",
-        added.length ? listed(next) : "",
-      ]
-        .filter(Boolean)
-        .join(" "),
-    );
+    const left = out.length ? `Left out: ${out.join(", ")}.` : "";
+    if (!added.length) {
+      setStatus(left);
+      return;
+    }
+    const addedLine = `Added ${countLine(added.filter((f) => f.role === "document").length, added.filter((f) => f.role === "supporting").length)}.`;
+    commit([...files, ...added], [addedLine, left], true);
   };
 
   /** After a row goes, the focus moves to the next row's Remove, else the
-   *  previous one's, else the list's drop zone: never to the page. */
-  const focusAfterRemove = (role: DraftFile["role"], index: number) => {
+   *  previous one's, else the drop row: never to the page. */
+  const focusAfterRemove = (index: number) => {
     requestAnimationFrame(() => {
       const root = rootRef.current;
       if (!root) return;
-      const removes = root.querySelectorAll<HTMLButtonElement>(`[data-list="${role}"] [data-part="remove-file"]`);
-      (removes[index] ?? removes[index - 1] ?? root.querySelector<HTMLButtonElement>(`[data-list="${role}"] [data-part="drop-zone"]`))?.focus();
+      const removes = root.querySelectorAll<HTMLButtonElement>('[data-part="remove-file"]');
+      (removes[index] ?? removes[index - 1] ?? root.querySelector<HTMLButtonElement>('[data-part="drop-zone"]'))?.focus();
     });
   };
 
   const remove = (f: DraftFile) => {
-    const list = f.role === "document" ? documents : supporting;
-    const index = list.indexOf(f);
+    const index = listed.indexOf(f);
     const next = files.filter((x) => x !== f);
-    onChange(next);
-    setStatus(
-      f.role === "document" && index === 0 && documents.length > 1
-        ? `Removed ${f.file.name}. ${documents[1].file.name} is now the primary document.`
-        : `Removed ${f.file.name}. ${listed(next)}`,
-    );
-    focusAfterRemove(f.role, index);
+    const promoted = f === documents[0] && documents.length > 1;
+    commit(next, [promoted ? `Removed ${f.file.name}. ${documents[1].file.name} is now the primary document.` : `Removed ${f.file.name}.`], !promoted);
+    focusAfterRemove(index);
   };
 
   const makePrimary = (f: DraftFile) => {
-    onChange([f, ...files.filter((x) => x !== f)]);
-    setStatus(`${f.file.name} is now the primary document.`);
+    commit([f, ...files.filter((x) => x !== f)], [`${f.file.name} is now the primary document.`], false);
     requestAnimationFrame(() =>
       rootRef.current?.querySelector<HTMLButtonElement>(`[data-file-key="${f.key}"] [data-part="remove-file"]`)?.focus(),
     );
   };
 
-  return (
-    <div ref={rootRef} data-component="DraftFilesSection" data-drop-owner className="space-y-3">
-      <FileList
-        role="document"
-        title="Documents"
-        help={"PDF. The\u00a0first is the primary document."}
-        accept=".pdf,application/pdf"
-        files={documents}
-        onAdd={(picked) => add(picked, "document")}
-        onRemove={remove}
-        onMakePrimary={makePrimary}
-      />
-      <FileList
-        role="supporting"
-        title="Supporting files"
-        help="Any type."
-        files={supporting}
-        onAdd={(picked) => add(picked, "supporting")}
-        onRemove={remove}
-      />
-      <p className="text-xs text-ink-tertiary">Files upload after the entity is saved.</p>
-      {/* Always mounted at two lines' height, so no message moves anything:
-          it names at most two files and counts the rest. */}
-      <p role="status" aria-live="polite" className="h-8 line-clamp-2 text-xs text-ink-secondary">
-        {status}
-      </p>
-    </div>
-  );
-}
-
-function FileList({
-  role,
-  title,
-  help,
-  accept,
-  files,
-  onAdd,
-  onRemove,
-  onMakePrimary,
-}: {
-  role: DraftFile["role"];
-  title: string;
-  help: string;
-  accept?: string;
-  files: DraftFile[];
-  onAdd: (picked: { file: File; handle?: FileSystemFileHandle }[]) => void;
-  onRemove: (f: DraftFile) => void;
-  onMakePrimary?: (f: DraftFile) => void;
-}) {
-  const id = useId();
-  const input = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
-  const headingId = `${id}-title`;
-  const helpId = `${id}-help`;
+  /* A drop anywhere on the form lands in this block. Native listeners on
+     the host: it is the form's scroll lane, owned by the form. `add` is read
+     through a ref so the listeners bind once. */
+  const addRef = useRef(add);
+  addRef.current = add;
+  useEffect(() => {
+    const host = dropHost?.current ?? rootRef.current;
+    if (!host) return;
+    let depth = 0;
+    const onEnter = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      depth += 1;
+      setOver(true);
+    };
+    const onOver = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const onLeave = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setOver(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return;
+      // The Library pane is a drop target too (`useLibraryDrop`): this drop
+      // is the form's, not a new upload.
+      e.preventDefault();
+      e.stopPropagation();
+      depth = 0;
+      setOver(false);
+      void droppedFiles(e.dataTransfer!).then((picked) => picked.length && addRef.current(picked));
+    };
+    host.addEventListener("dragenter", onEnter);
+    host.addEventListener("dragover", onOver);
+    host.addEventListener("dragleave", onLeave);
+    host.addEventListener("drop", onDrop);
+    return () => {
+      host.removeEventListener("dragenter", onEnter);
+      host.removeEventListener("dragover", onOver);
+      host.removeEventListener("dragleave", onLeave);
+      host.removeEventListener("drop", onDrop);
+    };
+  }, [dropHost]);
 
   return (
-    <div data-list={role} role="group" aria-labelledby={headingId} className="space-y-1.5">
-      {/* Sub-labels under the field's "Files" label: the caps label, as a
-          field's own table header is (RelationshipFieldEditor). */}
-      <div className="flex items-baseline gap-2">
-        <span id={headingId}>
-          <SectionLabel as="span">{title}</SectionLabel>
-        </span>
-        <span id={helpId} className="text-xs text-ink-tertiary">
-          {help}
-        </span>
-      </div>
-      {files.length > 0 && (
-        <ul aria-labelledby={headingId} className="rounded-md border border-border divide-y divide-border-soft">
-          {files.map((f, i) => {
+    <div ref={rootRef} data-component="DraftFilesSection" data-drop-owner className="space-y-1.5">
+      {listed.length > 0 && (
+        <ul aria-label="Files to upload" className="space-y-1.5">
+          {listed.map((f) => {
             const kind = fileKindOf(f.file.name, f.file.type);
             const Icon = KIND_ICON[kind];
-            const primary = role === "document" && i === 0;
+            const primary = f === documents[0];
+            const meta = metaOf(f, primary, facts[f.key]);
             return (
-              <li key={f.key} data-file-key={f.key} className="flex items-center gap-2 min-h-11 px-2.5 py-1.5">
-                <Icon size={16} className="shrink-0 text-ink-muted" aria-hidden />
+              <li
+                key={f.key}
+                data-file-key={f.key}
+                data-role={primary ? "primary" : f.role}
+                className="flex items-center gap-2.5 ps-3 pe-1.5 py-2 rounded-md bg-warm border border-border"
+              >
+                <Icon size={16} className={`shrink-0 ${meta.bad ? "text-seal-label" : "text-ink-tertiary"}`} aria-hidden />
                 <span className="min-w-0 flex-1 flex flex-col">
-                  <span className="text-sm font-medium text-ink truncate" title={f.file.name}>
+                  <span className="text-xs font-medium text-ink truncate" title={f.file.name}>
                     {f.file.name}
                   </span>
-                  <span className="text-xs text-ink-tertiary tabular-nums">
-                    {typeLabel(f.file)} · {sizeLabel(f.file.size)}
+                  <span data-part="file-meta" className={`text-meta truncate tabular-nums ${meta.bad ? "text-seal-label" : "text-ink-tertiary"}`} title={meta.text}>
+                    {meta.text}
                   </span>
                 </span>
-                {role === "document" &&
-                  (primary ? (
-                    <span className="shrink-0 w-fit px-1.5 py-0.5 rounded-md bg-vellum text-meta font-semibold text-ink-secondary">
-                      Primary
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      data-part="make-primary"
-                      onClick={() => onMakePrimary?.(f)}
-                      aria-label={`Make ${f.file.name} the primary document`}
-                      className={`shrink-0 px-2 py-1 text-xs font-medium whitespace-nowrap rounded-md transition-colors cursor-pointer ${BAR_GHOST}
-                        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`}
-                    >
-                      Make primary
-                    </button>
-                  ))}
+                {f.role === "document" && !primary && (
+                  <button
+                    type="button"
+                    data-part="make-primary"
+                    onClick={() => makePrimary(f)}
+                    aria-label={`Make ${f.file.name} the primary document`}
+                    className={`shrink-0 px-1.5 h-6 text-meta font-medium whitespace-nowrap text-ink-secondary rounded-md hover:bg-parchment hover:text-ink transition-colors cursor-pointer
+                      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${hit}`}
+                  >
+                    Make primary
+                  </button>
+                )}
                 <button
                   type="button"
                   data-part="remove-file"
-                  onClick={() => onRemove(f)}
+                  onClick={() => remove(f)}
                   aria-label={`Remove ${f.file.name}`}
                   title="Remove"
-                  className="shrink-0 flex items-center justify-center w-7 h-7 rounded-md text-ink-tertiary hover:bg-warm hover:text-ink transition-colors cursor-pointer
-                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
+                  className={`shrink-0 flex items-center justify-center w-6 h-6 rounded-md text-ink-muted hover:bg-parchment hover:text-ink transition-colors cursor-pointer
+                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${hit}`}
                 >
-                  <X size={14} aria-hidden />
+                  <X size={13} aria-hidden />
                 </button>
               </li>
             );
           })}
         </ul>
       )}
-      {/* The drop zone is a button: Enter or Space opens the chooser, and a
-          drop anywhere on it adds what was dropped, folders walked. */}
+      {onBeside && documents.length > 0 && (
+        <button
+          type="button"
+          data-part="open-beside"
+          onClick={onBeside}
+          className={`w-full h-8 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer
+            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${WARM_BUTTON}`}
+        >
+          <Columns2 size={13} className="text-ink-tertiary" aria-hidden />
+          Open beside the document
+        </button>
+      )}
+      {/* The drop row is a button: Enter or Space opens the chooser, and a
+          drop anywhere on the form adds what was dropped, folders walked. */}
       <button
         type="button"
         data-part="drop-zone"
         data-state={over ? "over" : undefined}
-        aria-describedby={helpId}
         onClick={() => input.current?.click()}
-        onDragOver={(e) => {
-          if (!dragHasFiles(e.dataTransfer)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          if (!dragHasFiles(e.dataTransfer)) return;
-          // The Library pane is a drop target too (`useLibraryDrop`): this
-          // drop is the form's, not a new upload.
-          e.preventDefault();
-          e.stopPropagation();
-          setOver(false);
-          void droppedFiles(e.dataTransfer).then((picked) => picked.length && onAdd(picked));
-        }}
-        className={`flex items-center justify-center gap-1.5 w-full h-10 rounded-md text-xs transition-colors cursor-pointer
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${
-            over ? "bg-parchment text-ink" : "bg-paper text-ink-secondary hover:bg-warm hover:text-ink"
-          }`}
-        style={{ border: "1.5px dashed var(--border-soft)" }}
+        className={`w-full flex items-center gap-2 h-10 px-3 rounded-md text-xs text-start transition-colors cursor-pointer
+          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${over ? "bg-parchment" : "bg-warm hover:bg-parchment"}`}
+        style={{ border: "1px dashed var(--border-soft)" }}
       >
-        <Plus size={14} className="text-ink-tertiary" aria-hidden />
-        {over ? (
-          <span>Drop to add</span>
-        ) : (
-          <span>
-            <span className="font-medium">Add {role === "document" ? "documents" : "supporting files"}</span>
-            <span className="text-ink-tertiary"> or drop them here</span>
-          </span>
-        )}
+        <Upload size={14} className="shrink-0 text-ink-tertiary" aria-hidden />
+        <span className="shrink-0 font-medium text-ink-secondary">
+          {over ? "Drop to add" : listed.length ? "Add supporting files" : "Add a document or files"}
+        </span>
+        {!over && <span className="min-w-0 truncate text-ink-tertiary">or drop them here</span>}
       </button>
       <input
         ref={input}
         type="file"
-        accept={accept}
         multiple
         tabIndex={-1}
-        aria-label={`Choose ${role === "document" ? "documents" : "supporting files"}`}
+        aria-label="Choose files"
         className="sr-only"
         onChange={(e) => {
           const picked = Array.from(e.target.files ?? []).map((file) => ({ file }));
           // Cleared, so choosing the same file again still reports it.
           e.target.value = "";
-          if (picked.length) onAdd(picked);
+          if (picked.length) add(picked);
         }}
       />
+      <p className="text-xs text-ink-tertiary">
+        {listed.length ? "Files upload after the entity is saved." : "A PDF becomes the primary document and proposes the title."}
+      </p>
+      {/* Always mounted at two lines' height, so no message moves anything:
+          it names at most two files and counts the rest. */}
+      <p role="status" aria-live="polite" className="h-8 line-clamp-2 text-xs text-ink-secondary">
+        {status}
+      </p>
     </div>
   );
 }

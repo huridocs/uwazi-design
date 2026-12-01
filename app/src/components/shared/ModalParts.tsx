@@ -125,7 +125,7 @@ export function ModalTypeDot({ color }: { color?: string }) {
 }
 
 const ROW =
-  "bleed w-full flex items-center gap-2 h-9 text-start text-xs transition-colors " +
+  "bleed w-full flex items-center gap-2 h-9 max-md:h-11 text-start text-xs transition-colors " +
   "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-carbon/40";
 
 /** One row of a picker or list: a leading mark (a type dot, a radio, an

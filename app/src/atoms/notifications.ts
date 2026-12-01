@@ -32,14 +32,18 @@ export interface Notification {
    *  holding closures owned by a component is how the Copy From preview came
    *  to set state on an unmounted form. */
   action?: NotificationAction;
+  /** More than one action, in the order drawn ("Created …": Open, Undo).
+   *  Read in place of `action`. */
+  actions?: NotificationAction[];
 }
 
 export interface NotificationAction {
   label: string;
   /** `undo`: the Library's change layer (`undoAtom`). `settings-undo`: a
    *  child removed in an open Settings editor (`atoms/settingsUndo.ts`).
-   *  `uploads`: shows an upload's failed files (`ref` is its queue id). */
-  kind: "undo" | "settings-undo" | "uploads";
+   *  `uploads`: shows an upload's failed files (`ref` is its queue id).
+   *  `open`: opens an entity (`ref` is its id). */
+  kind: "undo" | "settings-undo" | "uploads" | "open";
   ref: string;
 }
 
@@ -89,5 +93,6 @@ export interface Toast {
   type: "success" | "error" | "info";
   detail?: string;
   action?: NotificationAction;
+  actions?: NotificationAction[];
 }
 export const toastsAtom = atom<Toast[]>([]);
