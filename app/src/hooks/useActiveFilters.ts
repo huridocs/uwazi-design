@@ -162,7 +162,9 @@ export function useActiveFilters(): ActiveFilter[] {
           id: `status-${id}`,
           group: "Status",
           label: id.startsWith("batch:")
-            ? (batches.find((b) => b.id === id.slice(6))?.label ?? "Batch")
+            ? // A saved view can name a batch that was undone since (or ran in
+              // an earlier session): it filters to nothing, and says so.
+              (batches.find((b) => b.id === id.slice(6))?.label ?? "Batch (undone)")
             : id === "published"
               ? "Published"
               : id === "incomplete"
