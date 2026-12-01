@@ -438,6 +438,7 @@ export const commitRowsAtom = atom(
       batchId,
       size,
       rows,
+      rowIds,
     }: {
       corpus: Corpus;
       language: Language;
@@ -450,6 +451,9 @@ export const commitRowsAtom = atom(
        *  (the grid): such a cell links to the entity that row becomes, which
        *  the caller has put in `go`. */
       rows?: BatchRow[];
+      /** The entity each of `rows` becomes, decided before it is written (a
+       *  background import, whose rows link across chunks). */
+      rowIds?: Map<string, string>;
     },
   ): CommitOut => {
     const lookups = () =>
@@ -474,7 +478,7 @@ export const commitRowsAtom = atom(
     for (const { row } of go) {
       const update = checks.get(row.key)!.update;
       if (update) updates.set(row.key, update.id);
-      ids.set(row.key, update?.id ?? newEntityId());
+      ids.set(row.key, update?.id ?? rowIds?.get(row.key) ?? newEntityId());
     }
 
     // 1. The thesaurus values the rows name that their thesauri lack.
@@ -515,7 +519,7 @@ export const commitRowsAtom = atom(
       const get_ = valueOf(row);
       const relationIds = (col: BatchColumn & { kind: "relation" }) =>
         relationParts(row, col, get_(col.id), L, false)
-          .map((p) => p.id ?? (p.rowKey ? ids.get(p.rowKey) : undefined) ?? relatedId.get(`${col.targetTypeId}|${foldLabel(p.text)}`))
+          .map((p) => p.id ?? (p.rowKey ? (ids.get(p.rowKey) ?? rowIds?.get(p.rowKey)) : undefined) ?? relatedId.get(`${col.targetTypeId}|${foldLabel(p.text)}`))
           .filter((x): x is string => !!x);
       const anyByLang = rowFields(row, grid, get_, L, relationIds);
       const fieldsByLang = anyByLang as Record<Language, MetadataField[]>;

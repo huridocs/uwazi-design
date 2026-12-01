@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { useAtomValue, useStore } from "jotai";
 import { Checkbox } from "../shared/Checkbox";
 import { ColumnMapping, type MappingColumn } from "../shared/ColumnMapping";
@@ -13,7 +13,7 @@ import { breakpointAtom } from "../../atoms/viewport";
 import { templatesAtom } from "../../atoms/templates";
 import { thesauriAtom, thesaurusBindingsAtom } from "../../atoms/thesauri";
 import type { ImportPayload } from "../../atoms/csvImportRun";
-import { gridLookups, plural, templateGrid, TITLE, UPDATE_ID } from "../../utils/batchGrid";
+import { gridLookups, plural, templateGrid, TITLE, UPDATE_ID, type BatchRow } from "../../utils/batchGrid";
 import {
   analyseImport,
   autoMap,
@@ -84,8 +84,12 @@ export function ImportMappingModal({
   const [includeIncomplete, setIncludeIncomplete] = useState(true);
 
   const typeName = useMemo(() => (id: string) => templates.find((t) => t.id === id)?.name ?? "entity", [templates]);
+  // The file's own rows: a title in a relationship cell that is another
+  // row's title is that row, not a new related entity (the grid and the
+  // background import resolve it the same way).
+  const ownRows = useRef<BatchRow[]>([]);
   const L = useMemo(
-    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: NO_FILES, typeName }),
+    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: NO_FILES, typeName, rows: () => ownRows.current }),
     [corpus, language, thesauri, bindings, entities, typeName],
   );
   const targets = useMemo(() => importTargets(grid, zip), [grid, zip]);
@@ -97,7 +101,10 @@ export function ImportMappingModal({
   const total = file.csv.rows.length;
   const phone = useAtomValue(breakpointAtom) === "mobile";
   const job = zip || total > IMPORT_GRID_ROWS || phone;
-  const { reports, dry } = useMemo(() => analyseImport({ file, mapping: shown, rows, grid, L, addNew, includeIncomplete, job }), [file, shown, rows, grid, L, addNew, includeIncomplete, job]);
+  const { reports, dry } = useMemo(() => {
+    ownRows.current = rows;
+    return analyseImport({ file, mapping: shown, rows, grid, L, addNew, includeIncomplete, job });
+  }, [file, shown, rows, grid, L, addNew, includeIncomplete, job]);
 
   const changeTemplate = (id: string) => {
     setTypeId(id);

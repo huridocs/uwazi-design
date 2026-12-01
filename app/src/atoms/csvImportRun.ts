@@ -3,14 +3,14 @@ import type { Language } from "./language";
 import { appendActivityAtom } from "./activityLog";
 import { batchRecordsAtom, commitRowsAtom, openBatchAtom, type BatchRecord } from "./batchEntry";
 import { corpusEntitiesAtom, dataSourceAtom, type DataSource } from "./dataSource";
-import { createEntityAtom, leadRecents, newBatchId, recordCreatedUndoAtom } from "./entityChanges";
+import { createEntityAtom, leadRecents, newBatchId, newEntityId, recordCreatedUndoAtom } from "./entityChanges";
 import { stageUploadsAtom, stagedStatesAtom } from "./fileUploads";
 import { switchDataSourceAtom } from "./library";
 import { notificationsAtom } from "./notifications";
 import { addThesaurusValueAtom, thesauriAtom, thesaurusBindingsAtom } from "./thesauri";
 import type { Corpus } from "../data/entityChanges";
 import { templateMirror } from "../data/templates/mirror";
-import { byTemplateText, checkRow, gridLookups, plural, templateGrid, type BatchFileRef, type BatchRow } from "../utils/batchGrid";
+import { byTemplateText, checkRow, gridLookups, plural, relationParts, templateGrid, TITLE, UPDATE_ID, type BatchColumn, type BatchFileRef, type BatchRow } from "../utils/batchGrid";
 import { fileKindOf } from "../utils/createEntity";
 import { foldLabel } from "../utils/createRules";
 import { failedRowsFile, importStop, rowProblem, zipNames, type RowProblem } from "../utils/csvImport";
@@ -57,12 +57,18 @@ interface Running extends ImportPayload {
   busy: boolean;
   /** Cancel was pressed: a chunk reading files drops what it read. */
   cancelled: boolean;
+  /** The entity each row becomes, decided up front: a row may link to a row
+   *  of a later chunk (`rowIdsOf`). */
+  rowIds?: Map<string, string>;
+  /** Rows written, and rows a written row links to, by row key. */
+  written: Set<string>;
+  linked: Set<string>;
 }
 
 const running = new Map<string, Running>();
 
 export const holdImport = (id: string, p: ImportPayload) =>
-  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: [], incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false, cancelled: false });
+  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: [], incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false, cancelled: false, written: new Set(), linked: new Set() });
 /** Whether the page still has the import's rows (false after a reload, and
  *  for the Sample's seeded imports, which never had a file). */
 export const hasImportRows = (id: string) => running.has(id);
@@ -77,8 +83,12 @@ export const cancelImportRun = (id: string) => {
 const typeNameOf = (corpus: Corpus) => (typeId: string) => templateMirror(corpus, typeId)?.name ?? "entity";
 
 type Getter = <T>(a: import("jotai").Atom<T>) => T;
+/** A title in a relationship cell that is another row's title resolves to
+ *  that row, as in the grid: the row's entity is linked, never a second
+ *  title-only one. */
 const lookupsOf = (get: Getter, p: ImportPayload) =>
   gridLookups({
+    rows: p.rows,
     corpus: p.corpus,
     language: p.language,
     thesauri: get(thesauriAtom(p.corpus)),
@@ -88,6 +98,19 @@ const lookupsOf = (get: Getter, p: ImportPayload) =>
     staged: get(stagedStatesAtom),
     typeName: typeNameOf(p.corpus),
   });
+
+/** The entity every row becomes: the one its `id` names, else a new id. */
+function rowIdsOf(get: Getter, p: Running): Map<string, string> {
+  if (p.rowIds) return p.rowIds;
+  const L = lookupsOf(get, p);
+  p.rowIds = new Map(
+    p.rows.map((r) => {
+      const e = r.cells[UPDATE_ID]?.trim() ? L.entity(r.cells[UPDATE_ID].trim()) : undefined;
+      return [r.key, e?.typeId === r.typeId ? e.id : newEntityId()];
+    }),
+  );
+  return p.rowIds;
+}
 
 /** "Creating thesauri" / "Creating relationships": add what the rows that
  *  will be written name and the collection lacks. Returns how many. */
@@ -209,7 +232,16 @@ export const importChunkAtom = atom(null, async (get, set, { id, from, to }: { i
         valueOf: (row) => (c) => row.cells[c] ?? "",
         batchId: p.batchId,
         size: p.rows.length,
+        rows: p.rows,
+        rowIds: rowIdsOf(get, p),
       });
+      // Which rows of the file these rows link to: a row never written (it
+      // failed, or the job ended first) is made title-only at the end.
+      const relations = grid.columns.filter((c): c is BatchColumn & { kind: "relation" } => c.kind === "relation");
+      for (const { row } of rows) {
+        p.written.add(row.key);
+        for (const c of relations) for (const part of relationParts(row, c, row.cells[c.id] ?? "", L, false)) if (part.rowKey) p.linked.add(part.rowKey);
+      }
       p.created.push(...out.created);
       p.related.push(...out.related);
       p.values.push(...out.values);
@@ -228,9 +260,24 @@ export const importChunkAtom = atom(null, async (get, set, { id, from, to }: { i
 /** The import ended (completed, cancelled, or stopped): what it created
  *  becomes one batch, with the grid's notification (Show them, Undo), and
  *  the log keeps its failed rows. */
-export const importFinishAtom = atom(null, (_get, set, { id, outcome }: { id: string; outcome: "completed" | "cancelled" | "failed" }) => {
+export const importFinishAtom = atom(null, (get, set, { id, outcome }: { id: string; outcome: "completed" | "cancelled" | "failed" }) => {
   const p = running.get(id);
   if (!p) return;
+  // A row other rows link to that was never written (it failed, or the job
+  // stopped or was cancelled first): its entity is made from its title, with
+  // the id the links carry, as a related entity.
+  const ids = p.rowIds;
+  const have = new Set(get(corpusEntitiesAtom(p.corpus)).map((e) => e.id));
+  for (const key of p.linked) {
+    const eid = ids?.get(key);
+    const row = p.rows.find((r) => r.key === key);
+    if (p.written.has(key) || !eid || !row || have.has(eid)) continue;
+    const title = row.cells[TITLE]?.trim() ?? "";
+    set(createEntityAtom, { id: eid, corpus: p.corpus, typeId: row.typeId, title, source: { kind: "import", filename: p.filename, row: row.src?.row ?? 0 }, batch: { id: p.batchId, size: p.rows.length } });
+    p.created.push(eid);
+    p.related.push({ id: eid, title, typeName: typeNameOf(p.corpus)(row.typeId) });
+  }
+  p.linked.clear();
   const typeName = typeNameOf(p.corpus)(p.typeId);
   const rows = p.created.length - p.related.length;
   const failed = p.failed.length;

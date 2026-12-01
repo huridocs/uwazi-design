@@ -891,9 +891,18 @@ export const createEntityAtom = atom(
       title,
       source,
       batch,
-    }: { corpus: Corpus; typeId: string; title: string; source: IntakeSource; /** The run it was created in. */ batch?: EntityIntake["batch"] },
+      id = newEntityId(),
+    }: {
+      corpus: Corpus;
+      typeId: string;
+      title: string;
+      source: IntakeSource;
+      /** The run it was created in. */
+      batch?: EntityIntake["batch"];
+      /** An id other entities already link to (an import's row). */
+      id?: string;
+    },
   ): { id: string; ref: string } => {
-    const id = newEntityId();
     const entity: Entity = { id, title, typeId, createdAt: today(), published: false, intake: intakeNow(get, source, batch) };
     if (corpus !== "mock") {
       entity.fields = [];

@@ -516,12 +516,15 @@ export function analyseImport({
     const unknown = new Set<string>();
     const added = new Set<string>();
     const fresh = new Set<string>();
+    const own = new Set<string>();
     rows.forEach((row, i) => {
       const info = checks[i].infos[col.id];
       if (!info) return;
       const v = (row.cells[col.id] ?? "").trim();
       if (info.missing) missing++;
       for (const item of info.news ?? []) (item.kind === "value" ? added : fresh).add(item.label);
+      if (col.kind === "relation" && v)
+        for (const x of splitValues(v)) if (L.rowTargets(col.targetTypeId).some((r) => r.key !== row.key && r.fold === foldLabel(x))) own.add(x);
       if (!info.blocks) return;
       if (col.kind === "field" && (col.field.type === "select" || col.field.type === "multiselect") && v) {
         for (const x of col.field.type === "multiselect" ? splitValues(v) : [v]) if (!L.option(row.typeId, col.field, x)) unknown.add(x);
@@ -547,7 +550,9 @@ export function analyseImport({
       const target = L.typeName(col.targetTypeId);
       if (twins.size) return { tone: "warn", text: `${quoted([...twins])} ${twins.size === 1 ? "is" : "are"} the title of more than one ${target}${job ? ": those rows are not imported" : "; choose which in the grid"}.` };
       if (ambiguous.size) return { tone: "warn", text: `${quoted([...ambiguous])} ${ambiguous.size === 1 ? "is" : "are"} only part of a ${target}'s title. Write the whole title${job ? "" : ", or settle it in the grid"}.` };
-      if (fresh.size) return { tone: "new", text: `${plural(fresh.size, `new ${target}`, `new ${target} entities`)} will be created: ${quoted([...fresh])}.` };
+      const rowsLine = own.size ? ` ${quoted([...own])} ${own.size === 1 ? "is a row" : "are rows"} of this file: ${own.size === 1 ? "it links" : "they link"} to the ${own.size === 1 ? "entity that row becomes" : "entities those rows become"}.` : "";
+      if (fresh.size) return { tone: "new", text: `${plural(fresh.size, `new ${target}`, `new ${target} entities`)} will be created: ${quoted([...fresh])}.${rowsLine}` };
+      if (own.size) return { tone: "ok", text: rowsLine.trim() };
       return { tone: "ok", text: filled ? `Every title is an existing ${target}.` : "No values." };
     }
     if (col.kind !== "field") return { tone: "skip", text: "Not imported." };
