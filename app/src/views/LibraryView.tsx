@@ -11,7 +11,8 @@ import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom, cejilReadyAtom, 
 import { discardDraftAtom, draftEntityIdAtom, recentTemplatesAtom, startDraftAtom } from "../atoms/entityChanges";
 import { NewImportModal } from "../components/import-csv/NewImportModal";
 import { useRegisterCsvImport } from "../hooks/useRegisterCsvImport";
-import { editSessionOpenAtom } from "../atoms/dirtyGuard";
+import { editSessionOpenAtom, guardDraftReplaceAtom } from "../atoms/dirtyGuard";
+import { closeEntityInEveryPane } from "../atoms/librarySplit";
 import { CreateEntityDialog } from "../components/library/CreateEntityDialog";
 import { CreateMenu } from "../components/library/CreateMenu";
 import { BatchEntryModal } from "../components/library/BatchEntryModal";
@@ -502,14 +503,26 @@ export function LibraryView() {
     templateChoice ? run(templateChoice) : setAskTemplate({ title, run });
   const [phoneActionsOpen, setPhoneActionsOpen] = useState(false);
   /** Create entity: the chosen template opens as a draft in the drawer, on its
-   *  edit form. Guarded — the drawer may be holding another entity's edit. */
+   *  edit form. Guarded — the drawer may be holding another entity's edit, and
+   *  the one draft there is may be open in Split's other pane, which this
+   *  closes first. */
   const recentTemplates = useAtomValue(recentTemplatesAtom);
+  const guardDraftReplace = useSetAtom(guardDraftReplaceAtom);
   const handleCreate = (typeId: string) => {
     setCreateOpen(false);
     // From the phone's Actions sheet the template list is a layer on it: the
     // choice closes both.
     setPhoneActionsOpen(false);
-    guard(() => setSelectedId(startDraft({ typeId, corpus: dataSource })));
+    guardDraftReplace({
+      draftId,
+      run: () => {
+        if (draftId) {
+          closeEntityInEveryPane([draftId]);
+          discardDraft(draftId);
+        }
+        setSelectedId(startDraft({ typeId, corpus: dataSource }));
+      },
+    });
   };
   /** Upload: any files, as many as are picked, queued at once and sent in the
    *  background (`atoms/fileUploads.ts`). Each becomes an entity in the

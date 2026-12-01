@@ -13,6 +13,8 @@ export interface DirtyForm {
   prompt?: string;
   /** With `prompt`: what exactly is lost, as the confirm's message. */
   message?: string;
+  /** The draft this form creates, when it is a new entity's form. */
+  draftId?: string;
 }
 
 type Side = "left" | "right";
@@ -39,7 +41,7 @@ export const registerDirtyFormAtom = atom(null, (get, set, form: DirtyForm) => {
   const existing = forms.find((f) => f.id === form.id && f.pane === pane);
   if (!existing) {
     set(dirtyFormsAtom, [...forms, entry]);
-  } else if (existing.isDirty !== form.isDirty || existing.label !== form.label || existing.prompt !== form.prompt || existing.message !== form.message) {
+  } else if (existing.isDirty !== form.isDirty || existing.label !== form.label || existing.prompt !== form.prompt || existing.message !== form.message || existing.draftId !== form.draftId) {
     set(
       dirtyFormsAtom,
       forms.map((f) => (f === existing ? entry : f)),
@@ -99,6 +101,15 @@ export const guardNavigationAtom = atom(null, (get, set, run: () => void) => {
  *  form is the left pane's, so it asks about all of them. */
 export const guardPaneNavigationAtom = atom(null, (get, set, run: () => void) => {
   guard(get, set, paneForms(get), run);
+});
+
+/** {@link guardPaneNavigationAtom} for starting a new draft: there is one
+ *  draft at a time, so the write replaces `draftId` in whichever Split pane
+ *  shows it. It asks about this pane's forms and that draft's form. */
+export const guardDraftReplaceAtom = atom(null, (get, set, { draftId, run }: { draftId: string | null; run: () => void }) => {
+  const side = get(libraryPaneSideAtom);
+  const forms = get(dirtyFormsAtom).filter((f) => f.pane === side || (draftId !== null && f.draftId === draftId));
+  guard(get, set, forms, run);
 });
 
 function guard(get: Getter, set: Setter, forms: PaneForm[], run: () => void) {

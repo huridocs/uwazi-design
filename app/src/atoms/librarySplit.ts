@@ -1,4 +1,4 @@
-import type { PrimitiveAtom, useStore } from "jotai";
+import { getDefaultStore, type PrimitiveAtom, type useStore } from "jotai";
 import { createScope } from "jotai-scope";
 import { dataSourceAtom } from "./dataSource";
 import {
@@ -6,6 +6,7 @@ import {
   enterSyncedMapAreaAtom,
   leaveSyncedMapAreaAtom,
   libraryFilterSetAtoms,
+  libraryOpenEntityIdAtom,
   libraryOwnMapAreaAtom,
   libraryPaneScopedAtoms,
   libraryPaneSideAtom,
@@ -180,6 +181,19 @@ export function rightPaneStore(parent: Store): ScopeStore {
 }
 
 registerSettingsReset(() => rightPane?.store.set(resetLibraryPaneAtom));
+
+/** Close `ids` wherever a Library pane shows one: the left pane (the root
+ *  store) and the right pane's scope, mounted or not. For an entity that
+ *  stops existing (an Undo of its creation, a replaced or discarded draft),
+ *  which a pane would otherwise show as "Unknown entity". */
+export function closeEntityInEveryPane(ids: readonly string[]) {
+  const root = getDefaultStore();
+  const stores: SyncStore[] = [root, ...(rightPane ? [rightPane.store] : [])];
+  for (const s of stores) {
+    const open = s.get(libraryOpenEntityIdAtom);
+    if (open && ids.includes(open)) s.set(libraryOpenEntityIdAtom, null);
+  }
+}
 
 /* Sync filters. While it is on, a write to any filter atom in one pane's store
    is copied into the other's, so the two keep one filter set while each keeps

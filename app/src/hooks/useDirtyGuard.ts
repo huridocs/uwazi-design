@@ -23,11 +23,11 @@ export function useDirtyGuard() {
 /** Call from an edit-session component: registers the form while mounted,
  *  keeps its `isDirty` current, and unregisters on unmount — so save/cancel
  *  need no explicit teardown, closing the session is enough. */
-export function useRegisterDirtyForm(id: string, label: string, isDirty: boolean, prompt?: string, message?: string) {
+export function useRegisterDirtyForm(id: string, label: string, isDirty: boolean, prompt?: string, message?: string, draftId?: string) {
   const register = useSetAtom(registerDirtyFormAtom);
   const unregister = useSetAtom(unregisterDirtyFormAtom);
   useEffect(() => {
-    register({ id, label, isDirty, ...(prompt ? { prompt, message } : {}) });
-  }, [register, id, label, isDirty, prompt, message]);
+    register({ id, label, isDirty, ...(prompt ? { prompt, message } : {}), ...(draftId ? { draftId } : {}) });
+  }, [register, id, label, isDirty, prompt, message, draftId]);
   useEffect(() => () => unregister(id), [unregister, id]);
 }

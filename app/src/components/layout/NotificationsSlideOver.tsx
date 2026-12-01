@@ -35,7 +35,7 @@ import { cancelUploadsOfAtom, uploadQueueAtom } from "../../atoms/fileUploads";
 import { useStore } from "jotai";
 import { ExternalLink } from "lucide-react";
 import { libraryEntitiesAtom } from "../../atoms/dataSource";
-import { libraryOpenEntityIdAtom } from "../../atoms/library";
+import { closeEntityInEveryPane } from "../../atoms/librarySplit";
 import { focusedEntityIdAtom, openEntityAtom } from "../../atoms/focusedEntity";
 import { appViewAtom } from "../../atoms/navigation";
 
@@ -610,7 +610,8 @@ function UndoAction({ action }: { action: NotificationAction }) {
     // A Batch entry run: its thesaurus values go and its rows return to the
     // draft.
     if (batch) store.set(batchUndoneAtom, batch);
-    if (created.includes(store.get(libraryOpenEntityIdAtom) ?? "")) store.set(libraryOpenEntityIdAtom, null);
+    // Both Split panes: the right pane's preview is in its own scope.
+    closeEntityInEveryPane(created);
     if (store.get(appViewAtom) === "entity" && created.includes(store.get(focusedEntityIdAtom))) store.set(appViewAtom, "library");
   };
   // Why it is off, on hover AND focus (a `title` never shows on focus).

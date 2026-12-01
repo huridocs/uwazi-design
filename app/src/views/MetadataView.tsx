@@ -959,7 +959,7 @@ function EntityEditBody({
         files: orderDraftFiles(draftFiles).map((f) => f.file.name),
       })
     : undefined;
-  useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage);
+  useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage, draft ? focusedId : undefined);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const cancel = () => {
     if (saving) return;
