@@ -1,4 +1,4 @@
-import { batchDraftSummaryAtom, batchRecordsAtom, batchUndoneAtom, discardBatchAtom, resumeBatchAtom, showBatchAtom } from "../../atoms/batchEntry";
+import { batchDraftsAtom, batchRecordsAtom, batchUndoneAtom, discardBatchAtom, resumeBatchAtom, showBatchAtom } from "../../atoms/batchEntry";
 import { useEffect, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
@@ -34,7 +34,7 @@ import { UploadTaskCard } from "./UploadTaskCard";
 import { cancelUploadsOfAtom, uploadQueueAtom } from "../../atoms/fileUploads";
 import { useStore } from "jotai";
 import { ExternalLink } from "lucide-react";
-import { libraryEntitiesAtom } from "../../atoms/dataSource";
+import { dataSourceAtom, libraryEntitiesAtom } from "../../atoms/dataSource";
 import { closeEntityInEveryPane } from "../../atoms/librarySplit";
 import { focusedEntityIdAtom, openEntityAtom } from "../../atoms/focusedEntity";
 import { appViewAtom } from "../../atoms/navigation";
@@ -487,11 +487,16 @@ function NotifAction({ action }: { action: NotificationAction }) {
 
 /** A Batch entry notification's actions (`atoms/batchEntry.ts`). "Show them"
  *  filters the Library to the run; it stays mounted, disabled, once the run
- *  was undone. Resume and Discard act on the kept draft and go disabled when
+ *  was undone. Resume and Discard act on the kept draft of the collection
+ *  they name (`ref`; Resume switches the Library to it) and go disabled when
  *  there is none. */
 function BatchAction({ action }: { action: NotificationAction }) {
   const records = useAtomValue(batchRecordsAtom);
-  const draft = useAtomValue(batchDraftSummaryAtom);
+  const drafts = useAtomValue(batchDraftsAtom);
+  const current = useAtomValue(dataSourceAtom);
+  // A note from before drafts were per collection names "draft".
+  const corpus = (action.ref in drafts ? action.ref : current) as keyof typeof drafts;
+  const draft = drafts[corpus]?.rows.some((r) => !!r.doc || !!r.files?.length || Object.values(r.cells).some((v) => v.trim()));
   const show = useSetAtom(showBatchAtom);
   const resume = useSetAtom(resumeBatchAtom);
   const discard = useSetAtom(discardBatchAtom);
@@ -511,8 +516,8 @@ function BatchAction({ action }: { action: NotificationAction }) {
             e.stopPropagation();
             if (!live) return;
             if (isShow) show(action.ref);
-            else if (action.kind === "batch-resume") void resume();
-            else discard();
+            else if (action.kind === "batch-resume") void resume(corpus);
+            else discard(corpus);
           }}
           className={`touch-target flex items-center gap-1 px-2 h-6 text-meta font-medium text-ink-secondary bg-paper/70 border border-border-soft rounded-md transition-colors ${
             live ? "hover:bg-paper cursor-pointer" : "opacity-50 cursor-not-allowed"

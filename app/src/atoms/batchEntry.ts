@@ -1,7 +1,7 @@
 import { atom } from "jotai";
 import type { Language } from "./language";
 import { appendActivityAtom } from "./activityLog";
-import { dataSourceAtom, libraryEntitiesAtom } from "./dataSource";
+import { dataSourceAtom, libraryEntitiesAtom, type DataSource } from "./dataSource";
 import {
   createEntitiesAtom,
   createEntityAtom,
@@ -14,7 +14,7 @@ import {
   undoOpAtom,
 } from "./entityChanges";
 import { bindStagedAtom, discardStagedAtom, pruneStagedAtom, resumeStagedAtom, stagedStatesAtom } from "./fileUploads";
-import { clearLibraryFiltersAtom, libraryStatusFiltersAtom } from "./library";
+import { clearLibraryFiltersAtom, libraryStatusFiltersAtom, switchDataSourceAtom } from "./library";
 import { appViewAtom } from "./navigation";
 import { beaconOpenAtom, notificationsAtom, type Notification } from "./notifications";
 import { registerSettingsReset } from "./settingsReset";
@@ -43,8 +43,9 @@ import { foldLabel } from "../utils/createRules";
 
 /** Batch entry's draft, its runs and their records.
  *
- *  One draft per session: the rows of the grid (or of the phone's list
- *  sheet), in sessionStorage. Its files are staged uploads
+ *  One draft per collection, for the session: the rows of the grid (or of
+ *  the phone's list sheet), in sessionStorage. Batch entry in another
+ *  collection opens that collection's draft and leaves this one as it is. Its files are staged uploads
  *  (`atoms/fileUploads.ts`): the bytes go up while the rows are reviewed, and
  *  the queue's IndexedDB manifest keeps their handles, so a draft resumed
  *  after a reload gets its files back after one permission prompt. Closing
@@ -80,34 +81,65 @@ export interface BatchDraft {
   list?: boolean;
 }
 
-const KEY = "uwazi:batch:draft";
-function load(): BatchDraft | null {
+type Drafts = Partial<Record<Corpus, BatchDraft>>;
+const KEY = "uwazi:batch:drafts";
+/** Before drafts were per collection: one draft. */
+const OLD_KEY = "uwazi:batch:draft";
+const isDraft = (raw: unknown): raw is BatchDraft => {
+  const d = raw as Partial<BatchDraft> | null;
+  return !!d && Array.isArray(d.rows) && Array.isArray(d.tabs) && typeof d.active === "string" && typeof d.corpus === "string";
+};
+function load(): Drafts {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
-    return raw && Array.isArray(raw.rows) && Array.isArray(raw.tabs) && typeof raw.active === "string" ? (raw as BatchDraft) : null;
+    const raw = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Record<string, unknown> | null;
+    if (raw && typeof raw === "object") return Object.fromEntries(Object.entries(raw).filter(([, d]) => isDraft(d))) as Drafts;
+    const old = JSON.parse(sessionStorage.getItem(OLD_KEY) ?? "null");
+    return isDraft(old) ? { [old.corpus]: old } : {};
   } catch {
-    return null;
+    return {};
   }
 }
-const draftBase = atom<BatchDraft | null>(load());
+const draftsBase = atom<Drafts>(load());
 let writeTimer: number | undefined;
-export const batchDraftAtom = atom(
-  (get) => get(draftBase),
-  (get, set, next: BatchDraft | null | ((prev: BatchDraft | null) => BatchDraft | null)) => {
-    const value = typeof next === "function" ? next(get(draftBase)) : next;
-    set(draftBase, value);
+/** Every collection's draft. */
+export const batchDraftsAtom = atom(
+  (get) => get(draftsBase),
+  (get, set, next: Drafts | ((prev: Drafts) => Drafts)) => {
+    const value = typeof next === "function" ? next(get(draftsBase)) : next;
+    set(draftsBase, value);
     // Typing writes a cell per keystroke: storage follows a moment later.
     window.clearTimeout(writeTimer);
     writeTimer = window.setTimeout(() => {
       try {
-        if (value) sessionStorage.setItem(KEY, JSON.stringify(value));
-        else sessionStorage.removeItem(KEY);
+        sessionStorage.setItem(KEY, JSON.stringify(value));
+        sessionStorage.removeItem(OLD_KEY);
       } catch {
-        // Storage blocked or full: the draft lasts as long as the page.
+        // Storage blocked or full: the drafts last as long as the page.
       }
     }, 300);
   },
 );
+/** One collection's draft: written where `corpus` names. */
+export const batchDraftForAtom = atom(null, (_get, set, { corpus, draft }: { corpus: Corpus; draft: BatchDraft | null }) =>
+  set(batchDraftsAtom, (prev) => {
+    const next = { ...prev };
+    if (draft) next[corpus] = draft;
+    else delete next[corpus];
+    return next;
+  }),
+);
+/** The draft of the collection shown: what the grid edits. */
+export const batchDraftAtom = atom(
+  (get) => get(batchDraftsAtom)[get(dataSourceAtom)] ?? null,
+  (get, set, next: BatchDraft | null | ((prev: BatchDraft | null) => BatchDraft | null)) => {
+    const corpus = get(dataSourceAtom);
+    const prev = get(batchDraftsAtom)[corpus] ?? null;
+    const value = typeof next === "function" ? next(prev) : next;
+    set(batchDraftForAtom, { corpus: value?.corpus ?? corpus, draft: value });
+  },
+);
+/** The staged files every draft names: what pruning keeps. */
+const allDraftKeys = (drafts: Drafts) => Object.values(drafts).flatMap((d) => (d ? fileKeys(d.rows) : []));
 /** Whether the grid (the list sheet on phones) is open on the draft. */
 export const batchOpenAtom = atom(false);
 /** A resumed draft's files are being read back. */
@@ -153,13 +185,13 @@ export const openBatchAtom = atom(
     { typeId, rows, source, list }: { typeId: string; rows?: (BatchSeedRow & Pick<BatchRow, "doc" | "files">)[]; source?: BatchSource; list?: boolean },
   ) => {
     const corpus = get(dataSourceAtom);
+    // This collection's draft; another collection's stays as it is.
     const kept = get(batchDraftAtom);
-    if (kept && kept.corpus === corpus && kept.rows.some(rowHasContent) && !rows?.length) {
+    const keptRows = kept?.rows.filter(rowHasContent) ?? [];
+    if (keptRows.length && !rows?.length) {
       set(resumeBatchAtom);
       return;
     }
-    // A draft of another collection, or an empty one, is replaced.
-    if (kept) set(discardStagedAtom, fileKeys(kept.rows));
     const seeded = (rows ?? []).slice(0, BATCH_MAX_ROWS).map((r) =>
       newBatchRow(r.typeId ?? typeId, {
         origin: r.origin ?? (r.doc ? "file" : "import"),
@@ -168,6 +200,22 @@ export const openBatchAtom = atom(
         ...(r.files?.length ? { files: r.files } : {}),
       }),
     );
+    set(notificationsAtom, (prev) => prev.filter((n) => n.id !== draftNote(corpus)));
+    if (kept && keptRows.length) {
+      // Rows handed in (Upload, an import) join the kept draft after its
+      // rows: nothing typed is replaced.
+      set(batchDraftAtom, {
+        ...kept,
+        rows: [...keptRows, ...seeded].slice(0, BATCH_MAX_ROWS),
+        tabs: [...new Set([...kept.tabs, typeId, ...seeded.map((r) => r.typeId)])],
+        active: typeId,
+        ...(list ? { list: true } : {}),
+      });
+      set(batchOpenAtom, true);
+      return;
+    }
+    // An empty draft is replaced.
+    if (kept) set(discardStagedAtom, fileKeys(kept.rows));
     const tabs = [...new Set([typeId, ...seeded.map((r) => r.typeId)])];
     set(batchDraftAtom, {
       corpus,
@@ -181,19 +229,26 @@ export const openBatchAtom = atom(
       startedAt: Date.now(),
       ...(list ? { list: true } : {}),
     });
-    set(notificationsAtom, (prev) => prev.filter((n) => n.id !== DRAFT_NOTE));
     set(batchOpenAtom, true);
   },
 );
 
-const DRAFT_NOTE = "n-batch-draft";
+/** The kept-draft notification of a collection. Its actions' `ref` is the
+ *  collection. */
+const draftNote = (corpus: Corpus) => `n-batch-draft:${corpus}`;
 
-/** Resume the kept draft: the grid opens at once and its files are read back
+/** Resume a kept draft (`corpus`: another collection's, which the Library
+ *  switches to first): the grid opens at once and its files are read back
  *  (after a reload, one permission prompt; the ones the browser cannot give
  *  back read "File missing" in their cells). */
-export const resumeBatchAtom = atom(null, async (get, set) => {
-  if (!get(batchDraftAtom)) return;
-  set(notificationsAtom, (prev) => prev.filter((n) => n.id !== DRAFT_NOTE));
+export const resumeBatchAtom = atom(null, async (get, set, corpus?: Corpus) => {
+  if (corpus && corpus !== get(dataSourceAtom)) {
+    if (!get(batchDraftsAtom)[corpus]) return;
+    set(switchDataSourceAtom, corpus as DataSource);
+  }
+  const d = get(batchDraftAtom);
+  if (!d) return;
+  set(notificationsAtom, (prev) => prev.filter((n) => n.id !== draftNote(d.corpus)));
   set(beaconOpenAtom, false);
   set(appViewAtom, "library");
   set(batchOpenAtom, true);
@@ -219,14 +274,14 @@ export const closeBatchAtom = atom(null, (get, set, { quiet = false }: { quiet?:
     set(batchDraftAtom, null);
     return;
   }
-  set(pruneStagedAtom, fileKeys(d.rows));
+  set(pruneStagedAtom, allDraftKeys(get(batchDraftsAtom)));
   if (quiet) return;
   const staged = get(stagedStatesAtom);
   const keys = fileKeys(rows);
   const sending = keys.filter((k) => ["queued", "uploading"].includes(staged.get(k)?.state ?? "")).length;
   const held = `${plural(rows.length, "row")}${keys.length ? ` and ${plural(keys.length, "file")}` : ""}`;
   const note: Notification = {
-    id: DRAFT_NOTE,
+    id: draftNote(d.corpus),
     kind: "info",
     title: d.list ? "Upload kept as a draft" : "Batch entry kept as a draft",
     detail: `${held} stay for this session.${sending ? ` ${plural(sending, "file")} ${sending === 1 ? "keeps" : "keep"} uploading.` : ""}`,
@@ -234,25 +289,27 @@ export const closeBatchAtom = atom(null, (get, set, { quiet = false }: { quiet?:
     time: Date.now(),
     read: false,
     actions: [
-      { label: "Resume", kind: "batch-resume", ref: "draft" },
-      { label: "Discard", kind: "batch-discard", ref: "draft" },
+      { label: "Resume", kind: "batch-resume", ref: d.corpus },
+      { label: "Discard", kind: "batch-discard", ref: d.corpus },
     ],
   };
-  set(notificationsAtom, (prev) => [note, ...prev.filter((n) => n.id !== DRAFT_NOTE)]);
+  set(notificationsAtom, (prev) => [note, ...prev.filter((n) => n.id !== draftNote(d.corpus))]);
 });
 
-/** Discard the draft: its rows go and its uploads are dropped. */
-export const discardBatchAtom = atom(null, (get, set) => {
-  const d = get(batchDraftAtom);
-  set(batchOpenAtom, false);
+/** Discard a draft (the shown collection's, or `corpus`'s): its rows go and
+ *  its uploads are dropped. */
+export const discardBatchAtom = atom(null, (get, set, corpus?: Corpus) => {
+  const c = corpus ?? get(dataSourceAtom);
+  const d = get(batchDraftsAtom)[c] ?? null;
+  if (c === get(dataSourceAtom)) set(batchOpenAtom, false);
   if (!d) return;
   const rows = d.rows.filter(rowHasContent);
   const keys = fileKeys(d.rows);
   set(discardStagedAtom, keys);
-  set(batchDraftAtom, null);
+  set(batchDraftForAtom, { corpus: c, draft: null });
   set(notificationsAtom, (prev) =>
     prev.map((n) =>
-      n.id === DRAFT_NOTE
+      n.id === draftNote(c)
         ? {
             id: `n-batch-discarded-${Date.now()}`,
             kind: "info" as const,
@@ -267,7 +324,7 @@ export const discardBatchAtom = atom(null, (get, set) => {
 });
 registerSettingsReset((set) => {
   set(batchOpenAtom, false);
-  set(batchDraftAtom, null);
+  set(batchDraftsAtom, {});
   set(batchRecordsAtom, []);
 });
 
@@ -572,12 +629,13 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
     },
   });
 
-  set(pruneStagedAtom, fileKeys(kept));
+  const others = Object.fromEntries(Object.entries(get(batchDraftsAtom)).filter(([c]) => c !== corpus)) as Drafts;
+  set(pruneStagedAtom, [...fileKeys(kept), ...allDraftKeys(others)]);
   // The rows created leave the draft; a tab with none left goes.
   const tabs = d.tabs.filter((t) => t === d.active || kept.some((r) => r.typeId === t && rowHasContent(r)));
   if (!left) {
     set(batchDraftAtom, null);
-    set(notificationsAtom, (prev) => prev.filter((x) => x.id !== DRAFT_NOTE));
+    set(notificationsAtom, (prev) => prev.filter((x) => x.id !== draftNote(corpus)));
   } else set(batchDraftAtom, { ...d, rows: kept, tabs, batchId });
   return {
     ok: true,
@@ -619,11 +677,20 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
     if (t) set(saveThesaurusAtom, { corpus, id, name: t.name, values: t.values.filter((v) => !gone.has(v.id)) });
   }
   set(batchRecordsAtom, (prev) => prev.map((r) => (r.id === batchId ? { ...r, undone: Date.now() } : r)));
-  const d = get(batchDraftAtom);
+  // The rows return to their own collection's draft, before what it holds.
+  const d = get(batchDraftsAtom)[corpus] ?? null;
   const rows = record.rows.map((r) => ({ ...r, refused: undefined }));
-  if (d && d.corpus === corpus) set(batchDraftAtom, { ...d, rows: [...rows, ...d.rows].slice(0, BATCH_MAX_ROWS), tabs: [...new Set([...d.tabs, ...rows.map((r) => r.typeId)])], batchId: undefined });
-  else if (!d)
-    set(batchDraftAtom, {
+  const held = d ? d.rows.filter(rowHasContent) : [];
+  const back = Math.max(0, Math.min(rows.length, BATCH_MAX_ROWS - held.length));
+  if (d)
+    set(batchDraftForAtom, {
+      corpus,
+      draft: { ...d, rows: [...rows.slice(0, back), ...held], tabs: [...new Set([...d.tabs, ...rows.map((r) => r.typeId)])], batchId: undefined },
+    });
+  else
+    set(batchDraftForAtom, {
+      corpus,
+      draft: {
       corpus,
       rows,
       tabs: [...new Set(rows.map((r) => r.typeId))],
@@ -633,6 +700,7 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
       preview: false,
       source: record.source,
       startedAt: Date.now(),
+      },
     });
   set(libraryStatusFiltersAtom, (prev) => {
     if (!prev[`batch:${batchId}`]) return prev;
@@ -665,10 +733,15 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
                   } outside the batch.`
                 : ""
             }`,
-            note: "Its rows are back in batch entry.",
+            note:
+              back === rows.length
+                ? "Its rows are back in batch entry."
+                : back
+                  ? `${plural(back, "row")} of ${rows.length.toLocaleString()} ${back === 1 ? "is" : "are"} back in batch entry; the draft holds ${BATCH_MAX_ROWS.toLocaleString()} rows at most.`
+                  : `Its rows could not return: the draft already holds ${BATCH_MAX_ROWS.toLocaleString()} rows.`,
             time: x.time,
             read: true,
-            actions: [{ label: "Resume", kind: "batch-resume" as const, ref: "draft" }],
+            actions: back ? [{ label: "Resume", kind: "batch-resume" as const, ref: corpus }] : [],
           }
         : x,
     ),
