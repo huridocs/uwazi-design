@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { SettingsEditor } from "../SettingsEditor";
 import { SettingsSection } from "../SettingsSection";
@@ -13,12 +13,13 @@ import {
 } from "../../../atoms/relationTypes";
 import { LastSavedLine } from "../../shared/LastSavedLine";
 import { MissingRecord } from "../../shared/MissingRecord";
+import { Checkbox } from "../../shared/Checkbox";
 import { noStrayWords } from "../../../utils/typography";
 
 /** Relationship-type detail/editor — opened from the list (list → detail).
  *  A type is a name and, in the prototype only, its name from the other end
- *  (Uwazi stores one `type` per relationship, with no inverse label:
- *  handoff/DATA-SEAMS.md). Saves go to the registry by id, so a rename reaches
+ *  and whether it is generic (Uwazi stores one `type` per relationship, with
+ *  neither: handoff/DATA-SEAMS.md). Saves go to the registry by id, so a rename reaches
  *  every reference and field. */
 export function RelationTypeEditor({ typeId, onClose }: { typeId: string | "new"; onClose: () => void }) {
   const { record } = useSettingsNotify();
@@ -31,11 +32,13 @@ export function RelationTypeEditor({ typeId, onClose }: { typeId: string | "new"
   const { draft, setField, dirty } = useSettingsDraft({
     id: `relation-type:${typeId}`,
     label: "Relationship type edits",
-    saved: { name: base?.label ?? "", inverse: base?.inverseLabel ?? "" },
+    saved: { name: base?.label ?? "", inverse: base?.inverseLabel ?? "", generic: !!base?.generic },
   });
-  const { name, inverse } = draft;
+  const { name, inverse, generic } = draft;
   const setName = setField("name");
   const setInverse = setField("inverse");
+  const setGeneric = setField("generic");
+  const genericHelpId = useId();
   // Uwazi validates on Save (`mode: 'onSubmit'`); after a refused Save the
   // message follows the input.
   const [attempted, setAttempted] = useState(false);
@@ -44,7 +47,7 @@ export function RelationTypeEditor({ typeId, onClose }: { typeId: string | "new"
   const save = () => {
     setAttempted(true);
     if (issue || missing) return;
-    const id = saveType({ id: isNew ? null : typeId, name, inverse });
+    const id = saveType({ id: isNew ? null : typeId, name, inverse, generic });
     if (!id) return;
     record({
       method: isNew ? "CREATE" : "UPDATE",
@@ -86,6 +89,17 @@ export function RelationTypeEditor({ typeId, onClose }: { typeId: string | "new"
           >
             <TextInput id="relationship-type-inverse" value={inverse} onChange={(e) => setInverse(e.target.value)} />
           </SettingsField>
+          <label data-part="generic" className="mt-3 flex items-start gap-3 cursor-pointer">
+            <span className="pt-0.5">
+              <Checkbox checked={generic} onChange={(e) => setGeneric(e.target.checked)} ariaLabel="Generic" describedBy={genericHelpId} />
+            </span>
+            <span className="min-w-0 flex flex-col gap-1">
+              <span className="text-sm font-medium text-ink">Generic: says nothing about the role</span>
+              <span id={genericHelpId} className="text-xs text-ink-tertiary text-pretty">
+                {noStrayWords("As “Cites” or “Relates to”. Relationships lists these links after the others, both ends in one group.")}
+              </span>
+            </span>
+          </label>
         </div>
         {base && <UsageLine id={base.id} />}
       </SettingsSection>

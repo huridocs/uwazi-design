@@ -6,7 +6,7 @@ import { getEntityProfile } from "../../data/entityProfiles";
 import type { RelationshipMetadataField } from "../../data/metadata";
 import { templatesMirror } from "../../data/templates/mirror";
 import { referencesFor } from "../../atoms/references";
-import { relationInverseLabel, relationTypeIdOf } from "../../atoms/relationTypes";
+import { relationInverseLabel, relationIsGeneric, relationTypeIdOf } from "../../atoms/relationTypes";
 import { languageAtom } from "../../atoms/language";
 import { relationDisplayLabel } from "../../utils/inheritance";
 import { isContested } from "../../utils/refEvidence";
@@ -30,6 +30,7 @@ export function outlineContextFor(focusedId: string, all: Reference[], ownRefs?:
     typeIdOf: (type) => relationTypeIdOf(corpus, type),
     typeLabel: (type) => relationDisplayLabel(type),
     inverseLabel: (type) => relationInverseLabel(corpus, type),
+    isGeneric: (type) => relationIsGeneric(corpus, type),
     // CEJIL's adapter writes "related" for a relationship stored with no type
     // (`cejilReferencesFor`); its registry has no such type.
     isUntyped: (type) => type === NO_LABEL_RELATION_TYPE || (corpus === "cejil" && type === "related"),

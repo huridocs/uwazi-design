@@ -5,7 +5,7 @@
  *  imports: it is read while the module graph is loading. */
 
 export interface SavedSampleRegistry {
-  types: { id: string; label: string; inverseLabel?: string }[];
+  types: { id: string; label: string; inverseLabel?: string; generic?: boolean }[];
   moved: Record<string, string>;
   /** The seed's type ids when this was saved: a seed type added since is not
    *  one the session deleted, and joins the list. */

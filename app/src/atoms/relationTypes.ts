@@ -21,7 +21,7 @@ import {
   unregisterRelationType,
 } from "../data/references";
 import { cejilRelationTypes } from "../data/cejil/relationTypes";
-import { RELATION_TYPE_INVERSES } from "../data/relationTypeInverses";
+import { RELATION_TYPE_GENERIC, RELATION_TYPE_INVERSES } from "../data/relationTypeInverses";
 import { dataSourceAtom } from "./dataSource";
 import {
   referencesAtom,
@@ -59,7 +59,8 @@ const importedStore = createSettingsCollection<RelationTypeDef>({
   seedOf: (scope) =>
     (DUMP_TYPES[scope as Corpus] ?? []).map((r) => {
       const inverseLabel = RELATION_TYPE_INVERSES[scope as Corpus]?.[r._id];
-      return { id: r._id, label: r.name, ...(inverseLabel ? { inverseLabel } : {}) };
+      const generic = RELATION_TYPE_GENERIC[scope as Corpus]?.includes(r._id);
+      return { id: r._id, label: r.name, ...(inverseLabel ? { inverseLabel } : {}), ...(generic ? { generic } : {}) };
     }),
   corpusScoped: true,
   isRecord: (r) => hasId(r) && typeof (r as Partial<RelationTypeDef>).label === "string",
@@ -106,14 +107,23 @@ registerRelationLabelReader((type) => {
  *  collection's registry; undefined when the type has none. Read where a
  *  record's incoming links are named (the Relationships outline). */
 export function relationInverseLabel(corpus: Corpus, type: string): string | undefined {
+  return registryDef(corpus, type)?.inverseLabel?.trim() || undefined;
+}
+
+/** Whether a reference's type says nothing about the role ("Cites"), in the
+ *  collection's registry. */
+export function relationIsGeneric(corpus: Corpus, type: string): boolean {
+  return !!registryDef(corpus, type)?.generic;
+}
+
+function registryDef(corpus: Corpus, type: string): RelationTypeDef | undefined {
   const c = relationTypesCorpus(corpus);
   const id = relationTypeIdOf(c, type);
   if (!id) return undefined;
   const store = getDefaultStore();
-  const def = isImported(c)
+  return isImported(c)
     ? store.get(importedStore.listOfAtom(c)).find((t) => t.id === id)
     : store.get(relationTypesAtom).find((t) => t.id === id);
-  return def?.inverseLabel?.trim() || undefined;
 }
 
 /** The types Settings lists, for the collection it shows. */
@@ -134,20 +144,29 @@ export function relationTypeNameIssue(list: RelationTypeDef[], id: string | null
 
 /** Create (`id` null) or rename a type in the shown collection's registry,
  *  with its name from the other end (`inverse`; empty clears it, omitted
- *  keeps it). Returns its id, or null when the name is refused. The id never
+ *  keeps it) and whether it is generic (omitted keeps it). Returns its id, or null when the name is refused. The id never
  *  changes on rename, so references and template fields keep pointing at it. */
 export const saveRelationTypeAtom = atom(
   null,
   (
     get,
     set,
-    { id, name, inverse, corpus: given }: { id: string | null; name: string; inverse?: string; corpus?: Corpus },
+    {
+      id,
+      name,
+      inverse,
+      generic,
+      corpus: given,
+    }: { id: string | null; name: string; inverse?: string; generic?: boolean; corpus?: Corpus },
   ): string | null => {
   const corpus = given ?? relationTypesCorpus(get(dataSourceAtom));
   const list = get(relationTypesOfAtom(corpus));
   if (relationTypeNameIssue(list, id, name)) return null;
   const label = name.trim();
-  const inv = inverse === undefined ? {} : { inverseLabel: inverse.trim() };
+  const inv = {
+    ...(inverse === undefined ? {} : { inverseLabel: inverse.trim() }),
+    ...(generic === undefined ? {} : { generic }),
+  };
   if (isImported(corpus)) {
     if (!id) return set(importedStore.createAtom, { value: { label, ...inv }, corpus });
     set(importedStore.patchAtom, { id, patch: { label, ...inv }, corpus });

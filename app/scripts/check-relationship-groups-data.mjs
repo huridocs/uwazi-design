@@ -11,14 +11,22 @@ import { readFileSync } from "node:fs";
  *    resolve to their Sentencia or Resolución), and "Firmó" is one group with
  *    a sub-group per template (N2).
  *  - CEJIL, Corte IDH: the Mecanismo links of five templates are one group
- *    ("Documentos del mecanismo", N2); the links whose role the import lost
- *    are last, "Role not recorded" (N4).
+ *    ("Documentos de este mecanismo", N2); the links whose role the import
+ *    lost are last, "Role not recorded" (N4), 1,066 records no other group
+ *    lists (R1). In the view, sub-groups past the first two open closed
+ *    (R7), a sub-group header prints its date range, and on Argentina's
+ *    second hop "+N" follows the last title (R5).
  *  - Sample, Case 11.137 (La Tablada): People involved, Rights invoked and
  *    Related cases hold exactly Metadata's records (N3), Role is no group of
- *    its own, and every field group is above every type group.
+ *    its own, and every field group is above every type group. Cites,
+ *    Mentions, Refers to and Relates to are generic (R2): one group each,
+ *    both ends, after every specific group, rows from the other end marked.
  *  - Vegas, Volley 5: "Captured in" one level, one row per recording (42)
- *    holding the 44 references.
- *  - All six: no group is called "Listed as …", and no two print one name.
+ *    holding the 44 references. In the view, a row whose title carries its
+ *    time prints no time (R4).
+ *  - Phones, Nieto Navia: a long row title wraps to two lines (R6).
+ *  - All six: no group is called "Listed as …", no two print one name, and
+ *    "Role not recorded" lists no record another group lists (R1).
  *  Then the view itself on Oli: the outline renders as a tree, arrow keys
  *  move through it, and axe finds no violation in it with two rows open.
  *  Usage: PORT=1435 node scripts/check-relationship-groups-data.mjs
@@ -91,6 +99,8 @@ async function outlineOf(page, corpus, title, { open = false } = {}) {
         sub: g.subGroups ? g.subGroups.map((x) => [x.label, x.rows.length]) : null,
         ids: g.rows.map((r) => r.entityId),
         rows: g.rows.map((r) => [E.getEntity(r.entityId)?.title ?? r.entityId, E.getEntity(r.entityId)?.typeId ?? "", !!r.hub && r.hub.rule === "none"]),
+        generic: !!g.generic,
+        marked: g.rows.filter((r) => r.direction).length,
       }));
       return { groups: out, metadata };
     },
@@ -98,8 +108,10 @@ async function outlineOf(page, corpus, title, { open = false } = {}) {
   );
 }
 
-async function page() {
-  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+async function page(phone = false) {
+  const ctx = await b.newContext(
+    phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } },
+  );
   const p = await ctx.newPage();
   await p.goto(BASE);
   await p.waitForTimeout(2500);
@@ -113,6 +125,10 @@ function common(where, g) {
   const names = g.map((x) => `${x.label} ${x.context}`.trim().toLowerCase());
   const dup = names.filter((n, i) => names.indexOf(n) !== i);
   check(where, dup.length === 0, dup.length ? `two groups named ${dup.join(", ")}` : "every group name is unique");
+  const lost = g.find((x) => x.kind === "role-lost");
+  const elsewhere = new Set(g.filter((x) => x !== lost).flatMap((x) => x.ids));
+  const twice = lost ? lost.ids.filter((id) => elsewhere.has(id)) : [];
+  check(where, twice.length === 0 && (!lost || lost.ids.length > 0), lost ? `Role not recorded: ${lost.ids.length} records, ${twice.length} listed elsewhere too` : "no Role not recorded group");
 }
 /** N3: the group holds exactly the records Metadata's field holds. */
 function parity(where, g, metadata, label) {
@@ -176,10 +192,30 @@ function parity(where, g, metadata, label) {
   const p = await page();
   const { groups: g } = await outlineOf(p, "cejil", "Corte Interamericana de Derechos Humanos");
   common("Corte IDH", g);
-  const docs = g.find((x) => x.label === "Documentos del mecanismo");
-  check("Corte IDH", (docs?.sub?.length ?? 0) === 5, `Documentos del mecanismo: ${docs?.rows.length} rows, ${docs?.sub?.map(([l, n]) => `${l} ${n}`).join(", ")}`);
+  const docs = g.find((x) => x.label === "Documentos de este mecanismo");
+  check("Corte IDH", (docs?.sub?.length ?? 0) === 5, `Documentos de este mecanismo: ${docs?.rows.length} rows, ${docs?.sub?.map(([l, n]) => `${l} ${n}`).join(", ")}`);
   const last = g[g.length - 1];
-  check("Corte IDH", last?.kind === "role-lost" && last.label === "Role not recorded" && last.refs === 1066, `last group ${last?.label} with ${last?.refs} references`);
+  check("Corte IDH", last?.kind === "role-lost" && last.label === "Role not recorded" && last.rows.length === 1066, `last group ${last?.label} with ${last?.rows.length} records`);
+  await outlineOf(p, "cejil", "Corte Interamericana de Derechos Humanos", { open: true });
+  await p.waitForSelector('[data-component="OutlineView"]');
+  // R7: a group past 100 rows opens its first two template sub-groups.
+  const subs = await p.locator('[data-part="rows"] > [role="treeitem"][aria-level="2"]:has(> [data-part="subgroup-header"])').evaluateAll((els) =>
+    els.map((el) => [el.querySelector("[data-part=subgroup-header] .truncate")?.textContent, el.getAttribute("aria-expanded"), el.querySelector("[data-part=subgroup-span]")?.textContent ?? ""]),
+  );
+  const docSubs = subs.slice(0, 5);
+  check("Corte IDH view", docSubs.map(([, e]) => e).join(",") === "true,true,false,false,false", `sub-groups open: ${docSubs.map(([l, e]) => `${l} ${e}`).join(", ")}`);
+  check("Corte IDH view", docSubs[0]?.[2] === "1988–2021", `Resolución de la CorteIDH spans ${docSubs[0]?.[2]}`);
+  // R5: on Argentina's second hop, "+N" follows the last title.
+  await p.locator('[data-part="row"]:has-text("Argentina") [data-toggle-for]').first().click();
+  await p.waitForSelector('[data-part="opened"]');
+  const gaps = await p.locator('[data-part="opened"] [data-line]:has(button[aria-label^="Show "])').evaluateAll((lines) =>
+    lines.map((line) => {
+      const more = line.querySelector('button[aria-label^="Show "]').getBoundingClientRect();
+      const titles = [...line.querySelectorAll('button[aria-label^="Open "]')].map((t) => t.getBoundingClientRect());
+      return Math.round(more.left - titles[titles.length - 1].right);
+    }),
+  );
+  check("Corte IDH view", gaps.length > 0 && gaps.every((x) => x >= 0 && x <= 8), `"+N" sits ${gaps.join(", ")} px after the last title`);
   await p.context().close();
 }
 {
@@ -191,6 +227,13 @@ function parity(where, g, metadata, label) {
   const lastField = g.map((x) => x.kind).lastIndexOf("field");
   const firstType = g.findIndex((x) => x.kind === "type");
   check("La Tablada", lastField >= 0 && firstType > lastField, `fields end at ${lastField}, types start at ${firstType}`);
+  const generic = g.filter((x) => x.generic).map((x) => x.label);
+  check("La Tablada", generic.join(", ") === "Cites, Mentions, Refers to, Relates to", `generic groups: ${generic.join(", ")}`);
+  const firstGeneric = g.findIndex((x) => x.generic);
+  const lastSpecific = g.map((x) => !x.generic && (x.kind === "field" || x.kind === "listed" || x.kind === "type")).lastIndexOf(true);
+  check("La Tablada", firstGeneric > lastSpecific, `specific groups end at ${lastSpecific}, generic start at ${firstGeneric}`);
+  const inverses = g.filter((x) => ["Mentioned in", "Related to", "Referred to by"].includes(x.label));
+  check("La Tablada", inverses.length === 0 && g.filter((x) => x.generic).every((x) => x.marked > 0), `generic inverses merged; marked rows ${g.filter((x) => x.generic).map((x) => x.marked).join(", ")}`);
   await p.context().close();
 }
 {
@@ -200,6 +243,20 @@ function parity(where, g, metadata, label) {
   const cap = g.find((x) => x.label === "Captured in" && !x.context);
   check("Volley 5", !!cap && cap.rows.length === 42 && cap.refs === 44 && !cap.sub && !cap.rows.some(([, , hub]) => hub), `captured in ${cap?.rows.length} rows, ${cap?.refs} references`);
   check("Volley 5", !!g.find((x) => x.label === "Preceded by"), "Followed by read from the other end: Preceded by");
+  await outlineOf(p, "vegas", "Volley 5 · 22:09:47", { open: true });
+  await p.waitForSelector('[data-component="OutlineView"]');
+  const facts = await p.locator('[data-part="row"]:has-text("Taxi dash video") [data-part="facts"]').first().innerText();
+  check("Volley 5 view", !facts.includes("22:09:50"), `Taxi dash video · 22:09:50 prints "${facts.replace(/\n/g, " ")}"`);
+  await p.context().close();
+}
+{
+  const p = await page(true);
+  await outlineOf(p, "cejil", "Rafael Nieto Navia", { open: true });
+  await p.waitForSelector('[data-component="OutlineView"]');
+  const lines = await p.locator('[data-part="row-title"]').evaluateAll((els) =>
+    els.map((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))),
+  );
+  check("Nieto Navia phone", lines.some((n) => n === 2) && lines.every((n) => n <= 2), `row titles take ${[...new Set(lines)].join(" or ")} lines`);
   await p.context().close();
 }
 

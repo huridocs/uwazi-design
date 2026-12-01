@@ -183,6 +183,7 @@ back in. Porting plan: keep the resolver and UI contracts, replace
 | Gap | Status | If you need it |
 |---|---|---|
 | Inverse relation labels ("source rel type vs target rel type") | prototype only: a relationship type may carry an optional `inverseLabel`, "Name from the other end" in Settings › Relationship types (`atoms/relationTypes.ts`, seeds in `data/relationTypeInverses.ts`). The Relationships outline (preview) names a record's incoming groups with it ("Succeeded by"); without one, the source template and the field ("Casualty record · via Event"). The stored reference still has one `type`, like v2 | needs Uwazi: a field on the relation type (`relationtypes` collection), its form in Settings, and the translation context for it |
+| Generic relation types ("Cites", "Relacionado a") | prototype only: a relationship type may carry `generic: true`, "Generic: says nothing about the role" in Settings › Relationship types (seeds in `data/relationTypeInverses.ts`). The outline lists a generic type's links after every specific group, both ends in one group under the type's name, rows from the other end marked ← | needs Uwazi: a boolean on the relation type and its checkbox in Settings |
 | `createdBy` / `sourceKind` (manual vs IX-suggested) / confidence | not on `Reference` | data layer grows first, then filters |
 | Jump-to-target-passage navigation | target quotes render; navigation doesn't | open UX work |
 | Grouping/filtering by target-side text | not implemented | open |

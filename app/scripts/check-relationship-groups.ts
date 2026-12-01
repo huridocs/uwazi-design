@@ -52,6 +52,7 @@ interface WorldOpts {
   inverses?: Record<string, string>;
   fields?: Record<string, OutlineField[]>;
   roleLost?: boolean;
+  generic?: string[];
 }
 function world(edges: Edge[], o: WorldOpts = {}) {
   let n = 0;
@@ -85,6 +86,7 @@ function world(edges: Edge[], o: WorldOpts = {}) {
     ...(o.inverses ? { inverseLabel: (t: string) => o.inverses![t] } : {}),
     ...(o.fields ? { fieldsOf: (id: string) => o.fields![id] } : {}),
     ...(o.roleLost ? { roleLost: (r: Reference) => !!r.hubId, roleLostNote: "Not kept" } : {}),
+    ...(o.generic ? { isGeneric: (t: string) => o.generic!.includes(t) } : {}),
   });
   return (focusedId: string) => outlineGroups(refsOf(focusedId), ctx(focusedId));
 }
@@ -194,6 +196,58 @@ test("an untyped link whose role the import lost goes last, under its own name",
   )("oli");
   assert.deepEqual(summary(r), ["Member of: uml", "Without a relationship type: b", "Role not recorded: a"]);
   assert.equal(r.groups[2].note, "Not kept");
+});
+
+test("Role not recorded holds only records no other group lists, and is not drawn when empty", () => {
+  const r = world(
+    [
+      { from: "oli", to: "a", type: "no_label", hub: "h1" },
+      { from: "oli", to: "uml", type: "no_label", hub: "h2" },
+      { from: "oli", to: "uml", type: "member_of" },
+    ],
+    { roleLost: true },
+  )("oli");
+  assert.deepEqual(summary(r), ["Member of: uml", "Role not recorded: a"]);
+  const lost = r.groups[1];
+  assert.equal(lost.count, 1);
+  assert.equal(lost.refs.length, 1);
+  const none = world(
+    [
+      { from: "oli", to: "uml", type: "no_label", hub: "h2" },
+      { from: "oli", to: "uml", type: "member_of" },
+    ],
+    { roleLost: true },
+  )("oli");
+  assert.deepEqual(summary(none), ["Member of: uml"]);
+});
+
+test("a generic type's two ends are one group, after every specific group, rows from the other end marked", () => {
+  const r = world(
+    [
+      { from: "oli", to: "a", type: "cites" },
+      { from: "b", to: "oli", type: "cites" },
+      { from: "oli", to: "c", type: "cites" },
+      { from: "c", to: "oli", type: "cites" },
+      { from: "ev1", to: "oli", type: "mentions" },
+      { from: "oli", to: "uml", type: "zeal" },
+      { from: "oli", to: "dahal", type: "no_label" },
+    ],
+    { generic: ["cites"], inverses: { cites: "cited by" } },
+  )("oli");
+  assert.deepEqual(summary(r), [
+    // Specific types first, by name: Mentions, then Zeal.
+    "Event · via Mentions: ev1",
+    "Zeal: uml",
+    "Cites: c,a,b",
+    "Without a relationship type: dahal",
+  ]);
+  const cites = r.groups[2];
+  assert.equal(cites.generic, true);
+  assert.equal(cites.inverse, "Cited by");
+  assert.deepEqual(
+    cites.rows.map((row) => [row.entityId, row.direction ?? "outgoing"]),
+    [["c", "both"], ["a", "outgoing"], ["b", "incoming"]],
+  );
 });
 
 test("two groups that still share a name get their template", () => {

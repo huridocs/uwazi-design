@@ -9,7 +9,7 @@ import {
   unregisterRelationType,
 } from "../data/references";
 import { readSampleRegistry } from "../data/sampleRelationTypesStore";
-import { RELATION_TYPE_INVERSES } from "../data/relationTypeInverses";
+import { RELATION_TYPE_GENERIC, RELATION_TYPE_INVERSES } from "../data/relationTypeInverses";
 import { focusedEntityIdAtom } from "./focusedEntity";
 import { isCejilEntity, cejilReferencesFor } from "../data/cejil/profile";
 import { isTravesiaEntity, travesiaReferencesFor } from "../data/travesia/profile";
@@ -22,8 +22,12 @@ import { isVegasEntity, vegasReferencesFor } from "../data/vegas/profile";
    seed list, in the atom and in the static mirror, and references a delete
    moved carry their new type. The seed is kept for Reset demo data. */
 const SAMPLE_INVERSES = RELATION_TYPE_INVERSES.mock ?? {};
-const withSeedInverse = (t: { id: RelationType; label: string }): RelationTypeDef =>
-  SAMPLE_INVERSES[t.id] ? { ...t, inverseLabel: SAMPLE_INVERSES[t.id] } : { ...t };
+const SAMPLE_GENERIC = new Set(RELATION_TYPE_GENERIC.mock ?? []);
+const withSeedInverse = (t: { id: RelationType; label: string }): RelationTypeDef => ({
+  ...t,
+  ...(SAMPLE_INVERSES[t.id] ? { inverseLabel: SAMPLE_INVERSES[t.id] } : {}),
+  ...(SAMPLE_GENERIC.has(t.id) ? { generic: true } : {}),
+});
 export const SEED_RELATION_TYPES: RelationTypeDef[] = initialRelationTypes.map(withSeedInverse);
 export const SEED_REFERENCE_TYPES = new Map(initialRefs.map((r) => [r.id, r.relationType]));
 const savedRegistry = (() => {
@@ -32,9 +36,16 @@ const savedRegistry = (() => {
   // Seed types added in a later build than the save are new, not deleted:
   // they join the saved list at their seed position.
   const known = new Set(saved.seedIds);
-  // A save from before inverse labels existed has no `inverseLabel` key: the
-  // seed's applies. A cleared one is saved as "".
-  const types: RelationTypeDef[] = saved.types.map((t) => ("inverseLabel" in t ? { ...t } : withSeedInverse(t)));
+  // A save from before inverse labels (or the generic flag) existed has no
+  // such key: the seed's applies. A cleared one is saved as "" (or false).
+  const types: RelationTypeDef[] = saved.types.map((t) => {
+    const seed = withSeedInverse(t);
+    return {
+      ...t,
+      ...("inverseLabel" in t ? {} : seed.inverseLabel ? { inverseLabel: seed.inverseLabel } : {}),
+      ...("generic" in t ? {} : seed.generic ? { generic: true } : {}),
+    };
+  });
   initialRelationTypes.forEach((t, i) => {
     if (!known.has(t.id) && !types.some((x) => x.id === t.id)) types.splice(Math.min(i, types.length), 0, withSeedInverse(t));
   });
@@ -153,6 +164,9 @@ export interface RelationTypeDef {
   /** The name from the other end ("Succeeded by" for "Succeeded"): what an
    *  incoming group is called. Prototype only; Uwazi stores one `type`. */
   inverseLabel?: string;
+  /** The name says nothing about the role ("Cites", "Relacionado a"): the
+   *  outline lists these links last, both ends in one group. Prototype only. */
+  generic?: boolean;
 }
 export const relationTypesAtom = atom<RelationTypeDef[]>(
   savedRegistry ? savedRegistry.types.map((t) => ({ ...t })) : SEED_RELATION_TYPES.map((t) => ({ ...t })),
