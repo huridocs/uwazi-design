@@ -122,10 +122,28 @@ export function referencesFor(id: string, all: Reference[]): Reference[] {
   return scopedSession(id, all);
 }
 
+/** `all`'s references by the records at either end, built once per corpus
+ *  array: an outline reads hundreds of records' references in one pass. */
+const byEntity = new WeakMap<Reference[], Map<string, Reference[]>>();
+function endsIndex(all: Reference[]): Map<string, Reference[]> {
+  let index = byEntity.get(all);
+  if (!index) {
+    index = new Map();
+    for (const r of all)
+      for (const id of r.sourceEntityId === r.targetEntityId ? [r.sourceEntityId] : [r.sourceEntityId, r.targetEntityId]) {
+        const list = index.get(id);
+        if (list) list.push(r);
+        else index.set(id, [r]);
+      }
+    byEntity.set(all, index);
+  }
+  return index;
+}
+
 /** `id`'s references in `all`, from its side. */
 function scopedSession(id: string, all: Reference[]): Reference[] {
-  return all
-    .filter((r) => involvesEntity(r, id) && !(r.sourceEntityId === id && r.targetEntityId === id))
+  return (endsIndex(all).get(id) ?? [])
+    .filter((r) => !(r.sourceEntityId === id && r.targetEntityId === id))
     .map((r) => fromPerspective(r, id));
 }
 
