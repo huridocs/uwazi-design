@@ -866,6 +866,10 @@ export const createEntityAtom = atom(
     const record = buildRecord({ id, typeId, fieldsByLang: templateFields(typeId, corpus, { newEntity: true }) });
     set(createEntitiesAtom, { corpus, entries: [{ entity, record }] });
     leadRecents(set, corpus, typeId);
+    // Inside a Batch entry run the run's Undo owns it (`recordCreatedUndoAtom`
+    // joins on the batch): an Undo of its own would replace the run's, and a
+    // second run would no longer find the first to join.
+    if (batch) return { id, ref: "" };
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
     set(undoOpAtom, { ref, kind: "uncreate", corpus, ids: [id] });
