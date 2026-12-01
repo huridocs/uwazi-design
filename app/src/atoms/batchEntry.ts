@@ -6,6 +6,7 @@ import {
   createEntitiesAtom,
   createEntityAtom,
   intakeNow,
+  libraryEntityOverlayAtom,
   leadRecents,
   newBatchId,
   newEntityId,
@@ -597,8 +598,22 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
   const record = get(batchRecordsAtom).find((r) => r.id === batchId);
   if (!record || record.undone) return;
   const corpus = record.corpus;
+  // A value an entity outside the batch now holds stays: removing it would
+  // leave that entity pointing at nothing. Only the session's records can
+  // hold a value the run added.
+  const layer = get(libraryEntityOverlayAtom)[corpus];
+  const batchIds = new Set(record.ids);
+  const gone = new Set(layer.deleted);
+  const used = new Set<string>();
+  for (const [id, rec] of Object.entries(layer.records)) {
+    if (batchIds.has(id) || gone.has(id)) continue;
+    for (const fields of Object.values(rec.metadata ?? {}))
+      for (const f of fields ?? []) if (f.type !== "relationship") for (const v of (f as MetadataField).valueIds ?? []) used.add(v);
+  }
+  const keptValues = record.values.filter((v) => used.has(v.valueId));
+  const removedValues = record.values.filter((v) => !used.has(v.valueId));
   const byThesaurus = new Map<string, Set<string>>();
-  for (const v of record.values) byThesaurus.set(v.thesaurusId, (byThesaurus.get(v.thesaurusId) ?? new Set()).add(v.valueId));
+  for (const v of removedValues) byThesaurus.set(v.thesaurusId, (byThesaurus.get(v.thesaurusId) ?? new Set()).add(v.valueId));
   for (const [id, gone] of byThesaurus) {
     const t = get(thesauriAtom(corpus)).find((x) => x.id === id);
     if (t) set(saveThesaurusAtom, { corpus, id, name: t.name, values: t.values.filter((v) => !gone.has(v.id)) });
@@ -635,13 +650,19 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
             kind: "info" as const,
             title: "Batch undone",
             detail: `${what} ${n === 1 ? "was" : "were"} removed${record.files ? `, with ${record.files === 1 ? "its file" : `their ${record.files.toLocaleString()} files`}` : ""}.${
-              record.related.length || record.values.length
+              record.related.length || removedValues.length
                 ? ` Also removed: ${[
                     record.related.length ? plural(record.related.length, "related entity", "related entities") : "",
-                    record.values.length ? plural(record.values.length, "thesaurus value") : "",
+                    removedValues.length ? plural(removedValues.length, "thesaurus value") : "",
                   ]
                     .filter(Boolean)
                     .join(" and ")}.`
+                : ""
+            }${
+              keptValues.length
+                ? ` Kept: ${plural(keptValues.length, "thesaurus value")} (${keptValues.map((v) => v.label).join(", ")}), used by ${
+                    keptValues.length === 1 ? "an entity" : "entities"
+                  } outside the batch.`
                 : ""
             }`,
             note: "Its rows are back in batch entry.",
