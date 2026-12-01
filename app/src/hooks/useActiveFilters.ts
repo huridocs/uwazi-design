@@ -159,7 +159,7 @@ export function useActiveFilters(): ActiveFilter[] {
         out.push({
           id: `status-${id}`,
           group: "Status",
-          label: id === "published" ? "Published" : "Restricted",
+          label: id === "published" ? "Published" : id === "incomplete" ? "Incomplete" : "Restricted",
           remove: drop(setStatusFilters, id),
           facetKey: "status",
         });

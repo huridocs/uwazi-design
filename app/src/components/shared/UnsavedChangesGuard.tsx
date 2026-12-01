@@ -30,9 +30,10 @@ export function UnsavedChangesGuard() {
   return (
     <ConfirmDialog
       open={pending !== null}
-      // Uwazi's wording for every unsaved form.
-      title="Discard changes?"
-      message="You have unsaved changes. Do you want to continue?"
+      // Uwazi's wording for every unsaved form, unless the form names what
+      // discarding it loses (a new entity that does not exist yet).
+      title={pending?.prompt ?? "Discard changes?"}
+      message={pending?.prompt ? "Nothing of it has been saved." : "You have unsaved changes. Do you want to continue?"}
       confirmLabel="Discard changes"
       cancelLabel="Cancel"
       variant="danger"

@@ -81,6 +81,10 @@ export interface Entity {
    *  the Library has a natural, type-mixed order when sorted by date. Optional
    *  so runtime-created entities (CreateRelationship flow) don't need it. */
   createdAt?: string;
+  /** How a record created in this session came in: read-only facts written
+   *  once, at creation (Berkeley Protocol's intake fields). Seed records have
+   *  none. */
+  intake?: EntityIntake;
   /** How precisely `createdAt` is known, for a corpus whose dates are the
    *  records' own (Nepal). Absent: the List prints the year, as before. */
   datePrecision?: "day" | "month" | "year";
@@ -175,6 +179,25 @@ export interface Entity {
 }
 
 export type PreviewKind = "document" | "image" | "video" | "audio";
+
+/** Where a new record came from: the form, a row of Batch entry's grid, an
+ *  uploaded file, or the relationship picker's "New entity". */
+export type IntakeSource =
+  | { kind: "form" }
+  | { kind: "batch"; row: number }
+  | { kind: "upload"; filename: string }
+  | { kind: "reference"; fromEntityId: string };
+
+export interface EntityIntake {
+  /** The username of whoever created it. */
+  createdBy: string;
+  /** ISO timestamp, to the second (`Entity.createdAt` keeps the day). */
+  createdAt: string;
+  /** Created with others in one run (Batch entry, an upload of several
+   *  files): the run's id and how many it created. */
+  batch?: { id: string; size: number };
+  source: IntakeSource;
+}
 
 /** An image's own deep-focus key — the property it came from, plus the ASSET.
  *

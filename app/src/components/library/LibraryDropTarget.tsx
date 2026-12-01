@@ -1,25 +1,24 @@
 import { useRef, useState, type DragEvent } from "react";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useAtomValue } from "jotai";
 import { Upload } from "lucide-react";
 import { dataSourceAtom } from "../../atoms/dataSource";
-import { uploadFilesAtom } from "../../atoms/fileUploads";
+import { templateChoiceAtom } from "../../atoms/templateChoice";
 import { templateMirror } from "../../data/templates/mirror";
-import { uploadTemplateId } from "../../utils/createEntity";
-import { dragHasFiles, droppedFiles } from "../../utils/pickFiles";
+import { dragHasFiles, droppedFiles, type PickedFile } from "../../utils/pickFiles";
 
 /** Files dragged over the Library pane: the whole pane becomes the drop
- *  target. Every file of the drop is taken, folders walked, and queued as
- *  Upload does (Uwazi's dropzone takes only the first).
+ *  target. Every file of the drop is taken, folders walked, and handed to
+ *  `onFiles`, which uploads them as Upload does (Uwazi's dropzone takes only
+ *  the first), asking for a template first when the rule settles on none.
  *
  *  The handlers go on the pane's root, which must be `relative`; the overlay
  *  is drawn inside it. Drags that carry no files (text, a card) pass, and so
  *  do drags over a `data-drop-owner` box, which handles its own drop. */
-export function useLibraryDrop() {
+export function useLibraryDrop(onFiles: (picked: PickedFile[]) => void) {
   const [over, setOver] = useState(false);
   // enter/leave fire for every child crossed; the pane is left when the
   // count is back to zero.
   const depth = useRef(0);
-  const upload = useSetAtom(uploadFilesAtom);
   const handlers = {
     onDragEnter: (e: DragEvent) => {
       if (!dragHasFiles(e.dataTransfer)) return;
@@ -49,7 +48,7 @@ export function useLibraryDrop() {
       e.preventDefault();
       depth.current = 0;
       setOver(false);
-      void droppedFiles(e.dataTransfer).then((picked) => picked.length && upload(picked));
+      void droppedFiles(e.dataTransfer).then((picked) => picked.length && onFiles(picked));
     },
   };
   return { handlers, overlay: over ? <DropOverlay /> : null };
@@ -57,7 +56,8 @@ export function useLibraryDrop() {
 
 function DropOverlay() {
   const corpus = useAtomValue(dataSourceAtom);
-  const template = templateMirror(corpus, uploadTemplateId(corpus))?.name;
+  const choice = useAtomValue(templateChoiceAtom);
+  const template = choice ? templateMirror(corpus, choice)?.name : undefined;
   return (
     <div
       data-component="LibraryDropTarget"
@@ -70,8 +70,11 @@ function DropOverlay() {
         <Upload size={24} className="text-ink-tertiary" aria-hidden />
         <p className="text-sm font-semibold text-ink">Drop to upload</p>
         <p className="text-xs text-ink-tertiary text-pretty max-w-[28rem]">
-          Files and folders of any type. Each file becomes an entity{template ? <> in {template}</> : null}, titled from its
-          filename.
+          {template ? (
+            <>Files and folders of any type. Each file becomes an entity in {template}, titled from its&nbsp;filename.</>
+          ) : (
+            <>Files and folders of any type. Each file becomes an entity, titled from its filename. You choose the template after the&nbsp;drop.</>
+          )}
         </p>
       </div>
     </div>

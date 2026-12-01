@@ -8,6 +8,9 @@ export interface DirtyForm {
   id: string;
   label: string;
   isDirty: boolean;
+  /** What discarding it loses, as the confirm's question ("Discard the new
+   *  Diligencia and its 2 files?"). Used when it is the one dirty form. */
+  prompt?: string;
 }
 
 type Side = "left" | "right";
@@ -34,7 +37,7 @@ export const registerDirtyFormAtom = atom(null, (get, set, form: DirtyForm) => {
   const existing = forms.find((f) => f.id === form.id && f.pane === pane);
   if (!existing) {
     set(dirtyFormsAtom, [...forms, entry]);
-  } else if (existing.isDirty !== form.isDirty || existing.label !== form.label) {
+  } else if (existing.isDirty !== form.isDirty || existing.label !== form.label || existing.prompt !== form.prompt) {
     set(
       dirtyFormsAtom,
       forms.map((f) => (f === existing ? entry : f)),
@@ -70,7 +73,7 @@ export const bulkEditDirtyAtom = atom((get) =>
 
 /** A navigation held back by the guard, waiting on the user's verdict.
  *  Non-null = the confirm dialog is open. */
-export const pendingNavigationAtom = atom<{ label: string; run: () => void } | null>(null);
+export const pendingNavigationAtom = atom<{ label: string; prompt?: string; run: () => void } | null>(null);
 
 /** True only while a discarded navigation is replaying. Guarded setters
  *  compose (Navbar's openSettings runs through App's guarded handleNavigate),
@@ -99,7 +102,12 @@ export const guardPaneNavigationAtom = atom(null, (get, set, run: () => void) =>
 function guard(get: Getter, set: Setter, forms: PaneForm[], run: () => void) {
   const dirty = forms.filter((f) => f.isDirty);
   if (!dirty.length || get(guardBypassAtom)) run();
-  else set(pendingNavigationAtom, { label: joinLabels(dirty.map((f) => f.label)), run });
+  else
+    set(pendingNavigationAtom, {
+      label: joinLabels(dirty.map((f) => f.label)),
+      ...(dirty.length === 1 && dirty[0].prompt ? { prompt: dirty[0].prompt } : {}),
+      run,
+    });
 }
 
 /** Every dirty form, named: a page with two drafts (Account's profile and

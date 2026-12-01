@@ -1,4 +1,6 @@
 import { RestrictedMark } from "./RestrictedMark";
+import { IncompleteMark } from "./IncompleteMark";
+import { missingRequired } from "../../utils/createRules";
 import type { MouseEvent, ReactNode } from "react";
 import { UploadStateMark } from "./UploadStateMark";
 import { HighlightedText } from "../shared/HighlightedText";
@@ -116,6 +118,7 @@ export const LIST_COLUMNS: ListColumnSpec[] = [
           <HighlightedText text={e.title} query={ctx.query} fieldKey="title" />
         </span>
         <span className="shrink-0 flex items-center gap-2">
+          <IncompleteMark missing={missingRequired(e)} />
           <RestrictedMark entity={e} />
           <UploadStateMark entityId={e.id} />
         </span>

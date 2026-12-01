@@ -519,7 +519,9 @@ function UndoAction({ action }: { action: NotificationAction }) {
     ? "The editor closed or a later removal replaced this undo"
     : !current
       ? "A later change replaced this undo"
-      : `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} changed since; undoing would overwrite that`;
+      : op?.kind === "uncreate"
+        ? `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} edited, linked or published since`
+        : `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} changed since; undoing would overwrite that`;
   return (
     <Hint text={live ? action.label : reason} describe={!live}>
       {(hint) => (

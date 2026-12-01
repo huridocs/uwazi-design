@@ -3,7 +3,6 @@ import type { Entity } from "../data/entities";
 import type { MetadataField } from "../data/metadata";
 import type { DocumentGroup, FileEntry, FileKind } from "../data/files";
 import type { Corpus, EntityRecord } from "../data/entityChanges";
-import { ARTWORK_TYPE_ID } from "../data/artworks/typesAdapter";
 import { templateMirror, templatesMirror } from "../data/templates/mirror";
 import { blankFieldsFor, generatedId } from "./templateProjection";
 
@@ -60,14 +59,6 @@ export function defaultTemplateId(corpus: Corpus): string | undefined {
   return templatesMirror(corpus).find((t) => t.isDefault)?.id;
 }
 
-/** The template an uploaded document gets. Uwazi gives an upload the template
- *  flagged `default`; the Sample's is its Document type. The artworks corpus
- *  has no document template, so an upload there is an artwork carrying a PDF. */
-export function uploadTemplateId(corpus: Corpus): string {
-  if (corpus === "artworks") return ARTWORK_TYPE_ID;
-  return defaultTemplateId(corpus) ?? templatesMirror(corpus)[0]?.id ?? "document";
-}
-
 /** The attached file, as the record and the viewer read it. `url` is absent
  *  while an upload interrupted by a reload waits for its file to be chosen
  *  again. */
@@ -80,6 +71,8 @@ export interface AttachedFile {
   /** Default true: the primary document. False lists it as the entity's
    *  first supporting file (an attachment). */
   primary?: boolean;
+  /** Hex SHA-256 of its bytes, once computed (`utils/fileHash.ts`). */
+  sha256?: string;
 }
 
 /** What an uploaded file is, by its extension or MIME type. Only a PDF is
@@ -142,6 +135,7 @@ export function recordFileOf({
       size: kb(file.size),
       modified: today(),
       url: file.url,
+      ...(file.sha256 ? { sha256: file.sha256 } : {}),
     },
   };
 }

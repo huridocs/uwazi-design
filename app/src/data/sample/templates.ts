@@ -146,7 +146,8 @@ export const sampleTemplateDefs = (): TemplateDef[] => (built ??= entityTypes.ma
   id: t.id,
   name: t.name,
   color: t.color,
-  // The Sample's uploads take Document (createEntity's `uploadTemplateId`).
+  // Document is the Sample's default: listed first and tagged in the template
+  // list. Nothing takes it in silence (`templateChoiceAtom`).
   isDefault: t.id === "document",
   // Person opens in the published view (`TemplateDef.publishedView`).
   ...(t.id === "person" ? { publishedView: true } : {}),

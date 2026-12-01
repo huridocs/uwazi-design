@@ -8,9 +8,10 @@ import { useFooterFold } from "./footerFold";
 /** The Library footer's Create entity, as a split button.
  *
  *  The main half creates AT ONCE: the draft opens in the drawer on the template
- *  the host presets (the one the Library is filtered to, else the last used in
- *  this corpus, else the corpus default). The template is chosen and changed
- *  in the form itself, as its first field — there is no dialog step.
+ *  `templateChoiceAtom` settles on (the one the Library is filtered to, else
+ *  the last used in this corpus). With none, it opens the template list
+ *  (`onAll`) first. The template can still be changed in the form, as its
+ *  first field.
  *
  *  The chevron opens the recent templates, for readers who switch between two
  *  or three, and "All templates…" for the searchable list. When the preset
@@ -24,8 +25,8 @@ export function CreateEntityButton({
   onAll,
   extra,
 }: {
-  /** The template the main half creates. */
-  preset: string;
+  /** The template the main half creates; null asks with the list. */
+  preset: string | null;
   /** Name the template on the button (the Library is filtered to it). */
   named: boolean;
   /** Recently used template ids, newest first. */
@@ -41,7 +42,7 @@ export function CreateEntityButton({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const typeOf = (id: string) => types.find((t) => t.id === id);
-  const presetName = typeOf(preset)?.name ?? "entity";
+  const presetName = (preset && typeOf(preset)?.name) || "entity";
   const label = named ? `Create ${presetName}` : "Create entity";
   const listed = recent.filter((id) => typeOf(id));
   // Folded bar (`footerFold.tsx`): the plus alone, named, with its label as
@@ -69,12 +70,12 @@ export function CreateEntityButton({
 
   return (
     <div ref={wrapRef} data-component="CreateEntityButton" className="relative hidden sm:flex shrink-0 items-center">
-      <Hint text={iconOnly ? label : `New ${presetName}`} describe={false} muted={named && !iconOnly}>
+      <Hint text={iconOnly ? label : preset ? `New ${presetName}` : "Choose a template"} describe={false} muted={named && !iconOnly}>
       {(hint) => (
       <button
         {...hint}
         type="button"
-        onClick={() => onCreate(preset)}
+        onClick={() => (preset ? onCreate(preset) : onAll())}
         aria-label={label}
         className={`flex items-center gap-1.5 ${iconOnly ? "ps-2.5" : "ps-3"} pe-1.5 py-1.5 text-xs font-medium ${BAR_LEAD} rounded-s-md transition-colors cursor-pointer`}
       >

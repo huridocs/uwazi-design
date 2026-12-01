@@ -20,6 +20,7 @@ import { StyleGuide } from "../components/catalog/StyleGuide";
 // `*Demo` helper). Everything that needs scoped atom state or stateful
 // interaction lives in `./catalog/demos.tsx` and is imported lower down.
 import { EntityPill } from "../components/shared/EntityPill";
+import { IncompleteMark } from "../components/library/IncompleteMark";
 import { ProvenanceLine } from "../components/shared/ProvenanceLine";
 import { ThesaurusValueLabel } from "../components/shared/ThesaurusValueLabel";
 import { FieldMessage, issueBorderClass } from "../components/shared/FieldMessage";
@@ -1774,6 +1775,23 @@ sendFill(selection.text);                                    // commits, then di
                     <ProvenanceLine label="copied from">
                       <EntityPill typeId="country" label="Argentina" />
                     </ProvenanceLine>
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-incomplete-mark" ref={reg("sh-incomplete-mark")}>
+                <CatalogEntry
+                  name="IncompleteMark"
+                  description="An entity missing a value its template requires (the Required flag in Settings › Templates, plus Title), derived by `missingRequired` in utils/createRules.ts. `icon` sits in a Library card's footer and the List's title cell beside the restricted padlock, the missing properties named in its tooltip and to screen readers; `line` opens the record and names them. The Status facet's Incomplete value finds these entities. Draws nothing for a complete entity."
+                  code={`<IncompleteMark missing={missingRequired(entity)} />
+<IncompleteMark variant="line" missing={missingRequired(entity)} />`}
+                >
+                  <div className="w-full max-w-md space-y-3">
+                    <div className="flex items-center gap-2 text-xs text-ink-secondary">
+                      <span>Card footer</span>
+                      <IncompleteMark missing={["Fecha", "Tipo de diligencia"]} />
+                    </div>
+                    <IncompleteMark variant="line" missing={["Fecha", "Tipo de diligencia"]} />
                   </div>
                 </CatalogEntry>
               </div>

@@ -15,7 +15,8 @@ import {
 } from "../../utils/entityContent";
 import { templatesAtom } from "../../atoms/templates";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { Play, Search, Lock, Globe, X, ChevronRight, Link2, Plus, type LucideIcon } from "lucide-react";
+import { Play, Search, Lock, Globe, X, ChevronRight, Link2, Plus, CircleDashed, type LucideIcon } from "lucide-react";
+import { isIncomplete } from "../../utils/createRules";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom } from "../../atoms/dataSource";
 import { libraryTemplateFacetsAtom } from "../../atoms/settingsSingletons";
 import { getEntityType } from "../../data/entities";
@@ -265,6 +266,7 @@ export function LibraryFilters() {
       hasDocOnly,
       wantPublished: !!statusFilters.published,
       wantRestricted: !!statusFilters.restricted,
+      wantIncomplete: !!statusFilters.incomplete,
       countries: on(countryFilters),
       countryMode,
       countryCarriers: countryCarriersOf(entities, dataSource, language),
@@ -351,6 +353,7 @@ export function LibraryFilters() {
   );
   const publishedCount = useMemo(() => statusBase.filter((e) => e.published).length, [statusBase]);
   const restrictedCount = statusBase.length - publishedCount;
+  const incompleteCount = useMemo(() => statusBase.filter(isIncomplete).length, [statusBase]);
   // Each keyword facet's value counts, and how many records that can carry
   // the value have none (what `missing` would keep), over the records passing
   // every other facet.
@@ -651,6 +654,16 @@ export function LibraryFilters() {
             label="Published"
             icon={Globe}
             count={publishedCount}
+            bold
+          />
+          {/* Missing a value the template requires. Always listed, at 0 when
+              none is, so the card keeps its shape. */}
+          <FacetRow
+            checked={!!statusFilters.incomplete}
+            onToggle={() => toggleStatus("incomplete")}
+            label="Incomplete"
+            icon={CircleDashed}
+            count={incompleteCount}
             bold
           />
         </FacetCard>

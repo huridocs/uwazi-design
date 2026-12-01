@@ -1,0 +1,165 @@
+import type { Language } from "../atoms/language";
+import type { AnyMetadataField, MetadataField } from "../data/metadata";
+import type { TemplateDef } from "../data/templates/types";
+import type { Entity } from "../data/entities";
+import { templatesMirror } from "../data/templates/mirror";
+import { entityCorpusOf } from "../data/entities";
+import { getEntityProfile } from "../data/entityProfiles";
+import { overlayRecord } from "../data/entityChanges";
+import { validateValue, type ValidationIssue, type ValueKind } from "./validation";
+
+/** The rules every way of creating an entity shares: the single form, Batch
+ *  entry's grid, Upload, Import and the relationship picker's "New entity".
+ *
+ *  - Required comes from the template: a property whose Required flag is
+ *    ticked in Settings › Templates, plus Title, which every entity needs.
+ *    Nothing else is required (Description no longer is, decision 4 of the
+ *    entity creation proposal, 2026-11-30).
+ *  - A value is checked by its property type: a date parses, a number is a
+ *    number, a link is a URL (`validateValue`).
+ *  - A select or multiselect value must be one its thesaurus holds, matched
+ *    case- and accent-blind.
+ *
+ *  An entity missing a required value is Incomplete (`missingRequired`). The
+ *  single form and typed grid rows block on it; Upload and Import may create
+ *  such entities, which the Library then marks (`IncompleteMark`). */
+
+const TITLE = "title";
+
+/* ── Required ───────────────────────────────────────────────────────────── */
+
+const requiredCache = new WeakMap<TemplateDef, ReadonlySet<string>>();
+/** The property names a template requires, Title included. */
+export function requiredNames(template: TemplateDef | undefined): ReadonlySet<string> {
+  if (!template) return new Set([TITLE]);
+  const hit = requiredCache.get(template);
+  if (hit) return hit;
+  const out = new Set([TITLE, ...template.properties.filter((p) => p.required).map((p) => p.name)]);
+  requiredCache.set(template, out);
+  return out;
+}
+
+export const isRequired = (template: TemplateDef | undefined, name: string): boolean =>
+  requiredNames(template).has(name);
+
+/** A form label for a field: "Fecha*" when its template requires it. */
+export const requiredLabel = (label: string, required: boolean) => (required ? `${label}*` : label);
+
+/** Whether a field holds a value, whatever its type keeps it in. */
+export function hasValue(f: AnyMetadataField): boolean {
+  if (f.type === "relationship") return f.connectedEntityIds.length > 0;
+  if (f.values?.length) return true;
+  if (f.dates?.some((d) => d.trim())) return true;
+  if (f.ranges?.some((r) => r.from.trim() || r.to.trim())) return true;
+  if (f.link?.url.trim()) return true;
+  return !!f.value?.trim();
+}
+
+/* ── Type checks ────────────────────────────────────────────────────────── */
+
+/** Which check a field's value gets. A list type (multidate, daterange) holds
+ *  display text, not one date, so it is checked as text. */
+export function valueKindOf(f: Pick<MetadataField, "type" | "propertyType" | "list">): ValueKind {
+  if (f.propertyType === "numeric") return "numeric";
+  if (f.type === "date" && !f.list) return "date";
+  if (f.type === "link") return "link";
+  if (f.type === "multiline") return "multiline";
+  return "text";
+}
+
+/** One field's most pressing problem, or null: required and empty, else the
+ *  type check. `value` is what the form holds now (its text box). */
+export function fieldIssue(
+  f: Pick<MetadataField, "type" | "propertyType" | "list" | "label">,
+  value: string,
+  { required = false, filled }: { required?: boolean; filled?: boolean } = {},
+): ValidationIssue | null {
+  // Values a text box does not hold (a multiselect's set, a range's ends):
+  // the caller says whether there is one.
+  if (filled !== undefined && !value.trim()) {
+    return required && !filled ? { severity: "error", message: `${f.label} is required.` } : null;
+  }
+  return validateValue(valueKindOf(f), value, { required, label: f.label });
+}
+
+/* ── Thesauri ───────────────────────────────────────────────────────────── */
+
+/** Case- and accent-blind, trimmed: how a typed or pasted label is matched
+ *  against a thesaurus. */
+export const foldLabel = (s: string) =>
+  s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+
+/** The thesaurus value a label names, or null when the thesaurus does not
+ *  hold it. */
+export function thesaurusValueFor<V extends { id: string; label: string }>(options: V[], label: string): V | null {
+  const key = foldLabel(label);
+  return options.find((v) => foldLabel(v.label) === key) ?? null;
+}
+
+/* ── Incomplete ─────────────────────────────────────────────────────────── */
+
+/** The required properties a set of values leaves empty, as the template
+ *  labels them, Title first. A value in any language counts. */
+export function missingFrom(
+  template: TemplateDef | undefined,
+  title: string,
+  fieldsByLang: Partial<Record<Language, AnyMetadataField[]>>,
+): string[] {
+  const names = requiredNames(template);
+  const out: string[] = [];
+  if (!title.trim()) out.push(template?.commonProperties.find((p) => p.name === TITLE)?.label || "Title");
+  if (names.size === 1) return out;
+  const lists = Object.values(fieldsByLang).filter((l): l is AnyMetadataField[] => !!l);
+  for (const p of template?.properties ?? []) {
+    if (!p.required) continue;
+    const filled = lists.some((l) =>
+      l.some((f) => (f.id === p.name || (f.type === "relationship" && f.keyAliases?.includes(p.name))) && hasValue(f)),
+    );
+    if (!filled) out.push(p.label);
+  }
+  return out;
+}
+
+const NONE: readonly string[] = [];
+const missingCache = new WeakMap<Entity, { templates: TemplateDef[]; record: unknown; missing: readonly string[] }>();
+/** An entity's missing required values (template labels), or an empty list
+ *  when it is complete. Derived, never stored: it follows the template, so
+ *  ticking Required in Settings marks the entities that lack the value.
+ *  Cached per entity object, record and template list, all immutable. */
+export function missingRequired(entity: Entity): readonly string[] {
+  const corpus = entityCorpusOf(entity.id);
+  const templates = templatesMirror(corpus);
+  const record = overlayRecord(entity.id);
+  const hit = missingCache.get(entity);
+  if (hit && hit.templates === templates && hit.record === record) return hit.missing;
+  const template = templates.find((t) => t.id === entity.typeId);
+  // Most templates require Title only, and every entity has one: no profile
+  // is read for them.
+  const missing =
+    requiredNames(template).size === 1
+      ? entity.title.trim()
+        ? NONE
+        : missingFrom(template, entity.title, {})
+      : missingFrom(template, entity.title, getEntityProfile(entity.id).metadata);
+  const out = missing.length ? missing : NONE;
+  missingCache.set(entity, { templates, record, missing: out });
+  return out;
+}
+
+export const isIncomplete = (entity: Entity) => missingRequired(entity).length > 0;
+
+/* ── Guard copy ─────────────────────────────────────────────────────────── */
+
+const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** What discarding an unsaved new entity loses, as the guard's question:
+ *  "Discard the new Diligencia and its 2 files?" */
+export function discardNewEntityPrompt(templateName: string | undefined, files: number): string {
+  const what = `the new ${templateName ?? "entity"}`;
+  return files ? `Discard ${what} and its ${count(files, "file")}?` : `Discard ${what}?`;
+}
+
+/** The same for Batch entry's grid: "Discard the 4 Diligencia rows?" */
+export function discardBatchPrompt(templateName: string | undefined, rows: number): string {
+  return `Discard the ${rows === 1 ? "" : `${rows.toLocaleString()} `}${templateName ?? "new"} ${rows === 1 ? "row" : "rows"}?`;
+}

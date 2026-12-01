@@ -16,6 +16,10 @@ export interface FileEntry {
   /** Stub URL for the viewer — every seeded file points at a real IACtHR judgment in /docs/ so the
    *  prototype can demo file-switching without juggling real assets. */
   url?: string;
+  /** SHA-256 of the bytes as they were uploaded, hex, computed in the
+   *  browser at intake (`utils/fileHash.ts`). Absent on seed files and on a
+   *  file too large to hash in the browser. */
+  sha256?: string;
 }
 
 export interface DocumentGroup {

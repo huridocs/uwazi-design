@@ -19,6 +19,9 @@ import {
 import { notificationsAtom } from "../../atoms/notifications";
 import { libraryOpenEntityIdAtom, selectIdsAtom, clearSelectionAtom } from "../../atoms/library";
 import { templateFields } from "../../utils/createEntity";
+import { discardBatchPrompt, fieldIssue, foldLabel, requiredNames, thesaurusValueFor, valueKindOf } from "../../utils/createRules";
+import { templateMirror } from "../../data/templates/mirror";
+import { useRegisterDirtyForm } from "../../hooks/useDirtyGuard";
 import { parseDateValue } from "../../utils/dateValue";
 import { Modal, MODAL_BUTTON, MODAL_COMMIT, MODAL_COMMIT_DISABLED } from "../shared/Modal";
 import { MODAL_LABEL } from "../shared/ModalParts";
@@ -52,8 +55,8 @@ let rowSeq = 0;
 const newRow = (cells: Cells = {}): Row => ({ key: `r${++rowSeq}`, cells });
 const blankRows = (n: number) => Array.from({ length: n }, () => newRow());
 
-/** Case- and accent-insensitive. */
-const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+/** Case- and accent-insensitive (`createRules`). */
+const fold = foldLabel;
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Edit distance, capped: enough to rank "Merito" near "Méritos". */
@@ -99,13 +102,18 @@ interface PasteDraft {
  *    header, from the cell it was pasted into), every mapping can be changed
  *    or skipped, and the first rows show with their problems before anything
  *    is written.
- *  - Every cell is checked as it is read (a date must parse, a thesaurus value
- *    must be one the thesaurus holds, a row with anything in it needs a
- *    title). The focused cell's problem is spelled out in the always-mounted
+ *  - Every cell is checked as it is read, by the rules every creation path
+ *    shares (`utils/createRules.ts`): a row with anything in it needs a title
+ *    and every property its template marks Required; a date must parse, a
+ *    number be a number, a link a URL; a thesaurus value must be one the
+ *    thesaurus holds. A required property the grid has no column for does not
+ *    block: the entity is created and the Library marks it Incomplete. The focused cell's problem is spelled out in the always-mounted
  *    line above the footer, with near matches to use or "Add to <thesaurus>"
  *    for an unknown value; the footer counts ready and to-fix rows.
  *  - "Review" shows what will be created before it is; after Create the new
- *    entities are SELECTED in the Library and the notification offers Undo. */
+ *    entities are SELECTED in the Library and the notification offers Undo.
+ *  - Escape, × and Cancel ask before a grid with content is discarded, and the
+ *    grid registers with the dirty guard, which asks the same question. */
 export function BatchEntryModal({
   corpus,
   types,
@@ -142,6 +150,16 @@ export function BatchEntryModal({
   const fields = useMemo(() => fieldsOf(typeId), [typeId, corpus, language]); // eslint-disable-line react-hooks/exhaustive-deps
   const columns = fields.filter((f) => GRID_TYPES.has(f.type) && !f.list);
   const left = fields.filter((f) => !columns.includes(f));
+  const required = requiredNames(templateMirror(corpus, typeId));
+  /** Required properties the grid cannot hold: created empty, so Incomplete. */
+  const requiredLeft = left.filter((f) => required.has(f.id));
+  const leftNote = left.length
+    ? `Not in the grid, add from each entity's form: ${left.map((f) => f.label).join(", ")}${
+        requiredLeft.length
+          ? `. ${requiredLeft.map((f) => f.label).join(", ")} ${requiredLeft.length === 1 ? "is" : "are"} required, so the entities are created as Incomplete`
+          : ""
+      }`
+    : "";
   const colIds = ["title", ...columns.map((f) => f.id)];
   const colLabel = (id: string) => (id === "title" ? "Title" : (columns.find((f) => f.id === id)?.label ?? id));
   const typeName = types.find((t) => t.id === typeId)?.name ?? "entities";
@@ -170,8 +188,7 @@ export function BatchEntryModal({
     const t = thesaurusOf(f);
     return t ? flat(localizeValues(t.values, corpus, language)) : [];
   };
-  const keyFor = (f: MetadataField, label: string) =>
-    optionsOf(f).find((v) => fold(v.label) === fold(label))?.id ?? null;
+  const keyFor = (f: MetadataField, label: string) => thesaurusValueFor(optionsOf(f), label)?.id ?? null;
   const suggest = (f: MetadataField, label: string) => {
     const q = fold(label);
     return optionsOf(f)
@@ -193,11 +210,9 @@ export function BatchEntryModal({
   const issueOf = (r: number, id: string): Issue | null => {
     if (id === "title") return rowFilled(r) && !cell(r, "title").trim() ? { message: "Every entity needs a title." } : null;
     const f = columns.find((x) => x.id === id);
-    if (!f) return null;
+    if (!f || !rowFilled(r)) return null;
     const v = cell(r, id).trim();
-    if (!v || !rowFilled(r)) return null;
-    if (f.type === "date")
-      return parseDateValue(v) ? null : { message: `“${v}” is not a date. Write it as dd/mm/yyyy.` };
+    if (!v) return required.has(id) ? { message: `${f.label} is required.` } : null;
     if (f.type === "select" || f.type === "multiselect") {
       const parts = f.type === "select" ? [v] : v.split(";").map((x) => x.trim()).filter(Boolean);
       const bad = parts.find((x) => !keyFor(f, x));
@@ -208,7 +223,10 @@ export function BatchEntryModal({
         unknown: { label: bad, suggestions: suggest(f, bad), thesaurusId: t?.id ?? null, thesaurusName: t?.name },
       };
     }
-    return null;
+    // Warnings (a far-off date, an http link) do not hold a row back.
+    const issue = fieldIssue(f, v);
+    if (issue?.severity !== "error") return null;
+    return valueKindOf(f) === "date" ? { message: `“${v}” is not a date. Write it as dd/mm/yyyy.` } : { message: issue.message };
   };
   const rowIssues = (r: number) => colIds.map((id) => issueOf(r, id)).filter(Boolean).length;
   const filledRows = rows.map((_, r) => r).filter(rowFilled);
@@ -357,6 +375,13 @@ export function BatchEntryModal({
     setView("grid");
   };
 
+  /* ── Closing ── A grid holding anything asks first, naming what goes. */
+  const [confirmClose, setConfirmClose] = useState(false);
+  const hasContent = filledRows.length > 0 || !!paste;
+  const closePrompt = discardBatchPrompt(typeName === "entities" ? undefined : typeName, Math.max(1, filledRows.length));
+  useRegisterDirtyForm("batch-entry", "Batch entry", hasContent, closePrompt);
+  const requestClose = () => (hasContent ? setConfirmClose(true) : onClose());
+
   /* ── Create ── */
   const create = () => {
     if (!readyRows.length) return;
@@ -393,7 +418,7 @@ export function BatchEntryModal({
           }
         }
       }
-      return { title: cell(r, "title").trim(), fieldsByLang: byLang };
+      return { title: cell(r, "title").trim(), fieldsByLang: byLang, row: r + 1 };
     });
     const { ids, ref } = createBatch({ corpus, typeId, rows: out, language });
     // The new entities, selected: the selection bar is what to do next with
@@ -499,7 +524,7 @@ export function BatchEntryModal({
             </>
           )}
         </span>
-        <button type="button" onClick={onClose} className={`${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}>
+        <button type="button" onClick={requestClose} className={`${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}>
           Cancel
         </button>
         <button
@@ -518,7 +543,7 @@ export function BatchEntryModal({
       component="BatchEntryModal"
       size="grid"
       height="md:h-[min(44rem,100%)]"
-      onClose={onClose}
+      onClose={requestClose}
       dismissOnScrim={false}
       title="Batch entry"
       subtitle={
@@ -538,11 +563,8 @@ export function BatchEntryModal({
         <div className={`w-[15rem] shrink-0 ${view === "grid" ? "" : "pointer-events-none opacity-60"}`}>
           <TemplateSelect value={typeId} onChange={requestType} types={types} />
         </div>
-        <p
-          className="min-w-0 flex-1 truncate text-meta text-ink-tertiary"
-          title={left.map((f) => f.label).join(", ")}
-        >
-          {left.length > 0 ? `Not in the grid, add from each entity's form: ${left.map((f) => f.label).join(", ")}` : ""}
+        <p className="min-w-0 flex-1 truncate text-meta text-ink-tertiary" title={leftNote}>
+          {leftNote}
         </p>
         <button
           type="button"
@@ -694,7 +716,7 @@ export function BatchEntryModal({
                         <span className="flex items-center gap-2 min-w-0">
                           <span className="truncate" title={colLabel(id)}>
                             {colLabel(id)}
-                            {id === "title" ? "*" : ""}
+                            {required.has(id) ? "*" : ""}
                           </span>
                           {id !== "title" && (
                             <label className="ms-auto inline-flex items-center gap-1 text-meta font-normal text-ink-tertiary whitespace-nowrap cursor-pointer">
@@ -874,6 +896,19 @@ export function BatchEntryModal({
           </div>
         </>
       )}
+      <ConfirmDialog
+        open={confirmClose}
+        title={closePrompt}
+        message="Nothing in the grid has been created yet."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        variant="danger"
+        onConfirm={() => {
+          setConfirmClose(false);
+          onClose();
+        }}
+        onCancel={() => setConfirmClose(false)}
+      />
       <ConfirmDialog
         open={!!pendingType}
         title={`Change to ${types.find((t) => t.id === pendingType?.typeId)?.name ?? "this template"}?`}

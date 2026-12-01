@@ -1,14 +1,16 @@
 import { useEffect } from "react";
 import { atom, useStore, type Getter, type Setter } from "jotai";
 import { notificationsAtom, tasksAtom, toastsAtom, type Task } from "./notifications";
-import { addUploadedDocumentsAtom, deleteEntitiesAtom, newEntityId, patchEntitiesAtom } from "./entityChanges";
+import { addUploadedDocumentsAtom, deleteEntitiesAtom, intakeNow, newBatchId, newEntityId, patchEntitiesAtom } from "./entityChanges";
 import { dataSourceAtom } from "./dataSource";
 import { focusedEntityIdAtom } from "./focusedEntity";
 import { documentGroupsAtom, filesAtom } from "./files";
 import { registerSettingsReset } from "./settingsReset";
 import { overlayRecord, type Corpus } from "../data/entityChanges";
 import type { DocumentGroup, FileEntry, FileKind } from "../data/files";
-import { buildRecord, fileKindOf, recordFileOf, templateFields, titleFromFilename, uploadTemplateId, type DraftFile } from "../utils/createEntity";
+import { buildRecord, fileKindOf, recordFileOf, templateFields, titleFromFilename, type DraftFile } from "../utils/createEntity";
+import { sha256Of } from "../utils/fileHash";
+import type { EntityIntake } from "../data/entities";
 import { loadManifest, saveManifest } from "../utils/uploadManifest";
 import { inputPick, type PickedFile } from "../utils/pickFiles";
 
@@ -16,8 +18,9 @@ import { inputPick, type PickedFile } from "../utils/pickFiles";
  *
  *  One queue for the session, run by `useFileUploadRunner` (mounted by `App`),
  *  so navigation, a view change or a collection switch does not stop it.
- *  Every file becomes an entity the moment it is queued, in the collection's
- *  upload template, titled from its filename without the extension: a PDF as
+ *  Every file becomes an entity the moment it is queued, in the template the
+ *  caller chose (`templateChoiceAtom`, or the reader's pick when it has
+ *  none), titled from its filename without the extension: a PDF as
  *  its primary document, any other file as its first supporting file, with no
  *  preview. Uwazi creates entities from PDFs only; the rest needs a server
  *  change, which the task's card says once. The entity is clickable at once
@@ -94,6 +97,11 @@ export interface UploadItem {
   /** A file attached to an entity that already exists (a saved draft's), at
    *  this record file id. Without it the file made its own entity. */
   attach?: { fileId: string };
+  /** The entity's intake facts, written when the file was queued (files that
+   *  made their own entity only). */
+  intake?: EntityIntake;
+  /** Hex SHA-256 of the file, once the browser has computed it. */
+  sha256?: string;
 }
 
 export interface UploadQueue {
@@ -187,7 +195,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 const say = (set: Setter, message: string, detail?: string) =>
   set(toastsAtom, (p) => [...p, { id: `upload-${Date.now()}-${++seq}`, message, type: "info", ...(detail ? { detail } : {}) }]);
 
-const fileOf = (i: UploadItem, url?: string) => ({ name: i.name, size: i.size, url, kind: i.kind, primary: i.kind === "pdf" });
+const fileOf = (i: UploadItem, url?: string) => ({ name: i.name, size: i.size, url, kind: i.kind, primary: i.kind === "pdf", sha256: i.sha256 });
 
 /** Queue files into `corpus`. A file matching an interrupted item continues
  *  that item at its offset. A second file with the same name and size as one
@@ -203,12 +211,15 @@ export const enqueueUploadsAtom = atom(
       picked,
       resumeOnly = false,
       attachTo,
+      typeId: chosen,
     }: {
       corpus: Corpus;
       picked: (PickedFile & { role?: DraftFile["role"] })[];
       resumeOnly?: boolean;
       /** The entity the files belong to; without it each file makes one. */
       attachTo?: string;
+      /** The template of the entities the files make (not with `attachTo`). */
+      typeId?: string;
     },
   ) => {
     const q = get(uploadQueueAtom);
@@ -224,7 +235,7 @@ export const enqueueUploadsAtom = atom(
     const added: UploadItem[] = [];
     const unmatched: string[] = [];
     let duplicates = 0;
-    const typeId = attachTo ? (overlayRecord(attachTo)?.typeId ?? uploadTemplateId(corpus)) : uploadTemplateId(corpus);
+    const typeId = attachTo ? (overlayRecord(attachTo)?.typeId ?? "") : (chosen ?? "");
     for (const { file: f, handle, role } of picked) {
       const fp = fingerprintOf(f);
       const match = waiting.get(fp);
@@ -271,6 +282,12 @@ export const enqueueUploadsAtom = atom(
       say(set, `${plural(duplicates, "file")} left out`, `${duplicates === 1 ? "It has" : "They have"} the same name and size as a file already in the upload.`);
     // A file refused before sending gets no entity: there is nothing to keep.
     const sending = added.filter((i) => i.state === "queued");
+    // Intake facts for the entities the files make; several files queued
+    // together are one batch.
+    if (!attachTo && sending.length) {
+      const batch = sending.length > 1 ? { id: newBatchId(), size: sending.length } : undefined;
+      for (const i of sending) i.intake = intakeNow(get, { kind: "upload", filename: i.name }, batch);
+    }
     if (attachTo) {
       const roles = new Map(picked.map((p) => [p.file, p.role ?? (fileKindOf(p.file.name, p.file.type) === "pdf" ? "document" : "supporting")]));
       attachToRecord(get, set, corpus, attachTo, sending.map((i) => ({ i, role: roles.get(files.get(i.key)!) ?? "supporting" })));
@@ -278,8 +295,11 @@ export const enqueueUploadsAtom = atom(
       set(addUploadedDocumentsAtom, {
         corpus,
         typeId,
-        uploads: sending.map((i) => ({ id: i.entityId, title: i.title, file: fileOf(i, URL.createObjectURL(files.get(i.key)!)) })),
+        uploads: sending.map((i) => ({ id: i.entityId, title: i.title, intake: i.intake, file: fileOf(i, URL.createObjectURL(files.get(i.key)!)) })),
       });
+    // A file continued after a reload is hashed now if it was not before.
+    for (const i of [...sending, ...resumed.filter((x) => !x.sha256)])
+      void sha256Of(files.get(i.key)!).then((hex) => hex && writeHash(set, i, hex));
     for (const i of resumed) attachUrl(set, i, URL.createObjectURL(files.get(i.key)!));
     if (!resumed.length && !added.length) return unmatched;
     const resumedKeys = new Set(resumed.map((i) => i.key));
@@ -312,7 +332,7 @@ function attachToRecord(get: Getter, set: Setter, corpus: Corpus, entityId: stri
     const { group, entry } = recordFileOf({
       fileId,
       groupId: `${fileId}-g`,
-      file: { name: i.name, size: i.size, kind: i.kind, url: URL.createObjectURL(files.get(i.key)!), primary: role === "document" },
+      file: { name: i.name, size: i.size, kind: i.kind, url: URL.createObjectURL(files.get(i.key)!), primary: role === "document", sha256: i.sha256 },
       order: order++,
     });
     groups.push(group);
@@ -336,6 +356,19 @@ function reseedIfFocused(get: Getter, set: Setter, entityId: string, groups: Doc
   set(documentGroupsAtom, groups);
 }
 
+/** A file's hash, once computed: on its upload item (so a record rebuilt
+ *  after a reload keeps it) and on its record's file entry. */
+function writeHash(set: Setter, i: UploadItem, hex: string) {
+  set(uploadQueueAtom, (q) => q && { ...q, items: q.items.map((x) => (x.key === i.key ? { ...x, sha256: hex } : x)) });
+  const record = overlayRecord(i.entityId);
+  const fileId = i.attach ? i.attach.fileId : `${i.entityId}-f`;
+  if (!record?.files?.some((f) => f.id === fileId)) return;
+  set(patchEntitiesAtom, {
+    corpus: i.corpus,
+    records: { [i.entityId]: { ...record, files: record.files.map((f) => (f.id === fileId ? { ...f, sha256: hex } : f)) } },
+  });
+}
+
 /** A resumed file's entity gets its file back; its metadata stays as it is
  *  (the reader may have edited it while the upload waited). */
 function attachUrl(set: Setter, i: UploadItem, url: string | undefined) {
@@ -351,9 +384,9 @@ export const attachUploadsAtom = atom(null, (_get, set, { corpus, entityId, file
   set(enqueueUploadsAtom, { corpus, attachTo: entityId, picked: list.map(({ file, handle, role }) => ({ file, handle, role })) });
 });
 
-/** Queue files into the collection shown. */
-export const uploadFilesAtom = atom(null, (get, set, picked: PickedFile[]) =>
-  set(enqueueUploadsAtom, { corpus: get(dataSourceAtom), picked }),
+/** Queue files into the collection shown, each an entity of `typeId`. */
+export const uploadFilesAtom = atom(null, (get, set, { picked, typeId }: { picked: PickedFile[]; typeId: string }) =>
+  set(enqueueUploadsAtom, { corpus: get(dataSourceAtom), picked, typeId }),
 );
 
 /** Continue after a reload: files with a handle are read back after the
@@ -641,7 +674,7 @@ export function useFileUploadRunner() {
         store.set(addUploadedDocumentsAtom, {
           corpus: list[0].corpus,
           typeId: list[0].typeId,
-          uploads: list.map((i) => ({ id: i.entityId, title: i.title, file: fileOf(i) })),
+          uploads: list.map((i) => ({ id: i.entityId, title: i.title, intake: i.intake, file: fileOf(i) })),
         });
       const earlier = [...(m.earlier ?? []), ...m.items.filter((i) => i.state === "ready").map((i) => i.fingerprint)];
       store.set(uploadQueueAtom, {

@@ -1,11 +1,13 @@
-import { Fragment, useId, useState, useMemo } from "react";
+import { Fragment, useEffect, useId, useRef, useState, useMemo } from "react";
 import { Plus } from "lucide-react";
 import { useAtom, useSetAtom, useAtomValue } from "jotai";
 import { entityPickerOpenAtom, textSelectionAtom } from "../../atoms/selection";
 import { scopedReferencesAtom, relationTypesAtom } from "../../atoms/references";
-import { entitiesAtom, entityTypesAtom } from "../../atoms/entities";
+import { entitiesAtom } from "../../atoms/entities";
 import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
-import { getEntityType, Entity, entities as seedEntities } from "../../data/entities";
+import { templateTypesAtom } from "../../atoms/templates";
+import { createEntityAtom } from "../../atoms/entityChanges";
+import { getEntityType, entityCorpusOf, getEntity, type Entity } from "../../data/entities";
 import { RelationType } from "../../data/references";
 import { EntityPill } from "../shared/EntityPill";
 import { t } from "../../utils/i18n";
@@ -21,24 +23,29 @@ import {
   ModalStatus,
   ModalTypeDot,
 } from "../shared/ModalParts";
-import { toastsAtom } from "../../atoms/notifications";
+import { notificationsAtom, toastsAtom } from "../../atoms/notifications";
 
 type Step = "entity" | "new-entity" | "relation";
 
 /** Three-step create-relationship flow: pick (or create) the target entity,
  *  then pick the relation type. The new-entity path pre-fills the title with
- *  the source selection text so the user keeps that context — Uwazi calls
- *  this "copy property from this entity"; we scope it to title only since
- *  the prototype's Entity model has no description field. */
+ *  the source selection text, selected whole: a quote is rarely the name, so
+ *  typing replaces it and the arrow keys keep it. The entity is created like
+ *  any other (`createEntityAtom`): its template's empty record, intake facts,
+ *  the collection's recents and an Undo, in the focused entity's collection. */
 export function CreateRelationshipModal() {
   const [open, setOpen] = useAtom(entityPickerOpenAtom);
   const [selection, setSelection] = useAtom(textSelectionAtom);
-  const [entities, setEntities] = useAtom(entitiesAtom);
-  const entityTypes = useAtomValue(entityTypesAtom);
+  const entities = useAtomValue(entitiesAtom);
+  const createEntity = useSetAtom(createEntityAtom);
+  const setNotifications = useSetAtom(notificationsAtom);
   const relationTypes = useAtomValue(relationTypesAtom);
   const setReferences = useSetAtom(scopedReferencesAtom);
   const setToasts = useSetAtom(toastsAtom);
   const focusedId = useAtomValue(focusedEntityIdAtom);
+  // The new entity belongs to the collection of the entity it is linked from.
+  const corpus = entityCorpusOf(focusedId);
+  const entityTypes = useAtomValue(templateTypesAtom(corpus));
   const [search, setSearch] = useState("");
   const [selectedEntity, setSelectedEntity] = useState<Entity | null>(null);
   const [selectedRelation, setSelectedRelation] = useState<RelationType>("relates_to");
@@ -48,7 +55,13 @@ export function CreateRelationshipModal() {
   const [newEntityTitle, setNewEntityTitle] = useState("");
   const titleId = useId();
   const typeLabelId = useId();
-  const [newEntityTypeId, setNewEntityTypeId] = useState(entityTypes[0]?.id ?? "person");
+  const [pickedTypeId, setNewEntityTypeId] = useState<string | null>(null);
+  const newEntityTypeId = pickedTypeId && entityTypes.some((t) => t.id === pickedTypeId) ? pickedTypeId : (entityTypes[0]?.id ?? "");
+  const titleRef = useRef<HTMLInputElement>(null);
+  // The prefilled title opens selected whole.
+  useEffect(() => {
+    if (step === "new-entity") titleRef.current?.select();
+  }, [step]);
 
   const filtered = useMemo(() => {
     if (!search) return entities;
@@ -89,17 +102,28 @@ export function CreateRelationshipModal() {
   };
 
   const handleConfirmNewEntity = () => {
-    if (!newEntityTitle.trim()) return;
-    const newEntity: Entity = {
-      id: `e-new-${Date.now()}`,
-      title: newEntityTitle.trim(),
+    const title = newEntityTitle.trim();
+    if (!title || !newEntityTypeId) return;
+    const { id, ref } = createEntity({
+      corpus,
       typeId: newEntityTypeId,
-    };
-    // Mirror into the seed array so getEntity() resolves the new id everywhere
-    // (RelationshipRow, EntityPreviewSlideOver, RefMinimap, etc. all read through it).
-    seedEntities.push(newEntity);
-    setEntities((prev) => [...prev, newEntity]);
-    setSelectedEntity(newEntity);
+      title,
+      source: { kind: "reference", fromEntityId: focusedId },
+    });
+    const typeName = entityTypes.find((t) => t.id === newEntityTypeId)?.name ?? "entity";
+    setNotifications((prev) => [
+      {
+        id: `n-create-${Date.now()}`,
+        kind: "success",
+        title: `Created “${title}” as ${typeName}.`,
+        detail: "Undo removes it until it is edited, linked or published.",
+        time: Date.now(),
+        read: false,
+        action: { label: "Undo", kind: "undo" as const, ref },
+      },
+      ...prev,
+    ]);
+    setSelectedEntity(getEntity(id) ?? { id, title, typeId: newEntityTypeId });
     setStep("relation");
   };
 
@@ -282,6 +306,7 @@ export function CreateRelationshipModal() {
             hint={t("System", "Pre-filled from your selection. Edit as needed.")}
           >
             <input
+              ref={titleRef}
               id={titleId}
               type="text"
               value={newEntityTitle}

@@ -8,6 +8,7 @@ import { MODAL_LABEL, ModalSearchField } from "../shared/ModalParts";
 import { FieldMessage } from "../shared/FieldMessage";
 import { dataSourceAtom } from "../../atoms/dataSource";
 import { templatesAtom } from "../../atoms/templates";
+import { templateChoiceAtom } from "../../atoms/templateChoice";
 import { consumeFailureAtom } from "../../atoms/devSwitches";
 import { useSettingsNotify } from "../../hooks/useSettingsNotify";
 
@@ -32,7 +33,10 @@ export function NewImportModal({ open, onClose, onImport }: NewImportModalProps)
 }
 
 /** Mounted only while open, so Cancel discards the file and the template
- *  starts at the first one again. */
+ *  starts over. It starts on the template every creation path takes
+ *  (`templateChoiceAtom`: the Library's one filtered template, else the last
+ *  used); with none it starts empty and Accept waits for a choice, as Uwazi's
+ *  "Select template…" does (huridocs/uwazi issue 9729). */
 function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
   const corpus = useAtomValue(dataSourceAtom);
   const templates = useAtomValue(templatesAtom(corpus));
@@ -40,7 +44,8 @@ function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
   const { fail } = useSettingsNotify();
   const [file, setFile] = useState<File | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  const [templateId, setTemplateId] = useState<string>(templates[0]?.id ?? "");
+  const choice = useAtomValue(templateChoiceAtom);
+  const [templateId, setTemplateId] = useState<string>(() => choice ?? "");
   const [listOpen, setListOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [upload, setUpload] = useState<number | null>(null);
@@ -169,7 +174,9 @@ function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
           onClick={() => setListOpen((o) => !o)}
           className="flex items-center justify-between w-full h-8 px-2.5 rounded-md border border-border bg-paper text-xs text-ink transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-carbon/20 focus:border-carbon/40"
         >
-          <span id="import-modal-template-value">{template?.name ?? "No templates"}</span>
+          <span id="import-modal-template-value" className={template ? undefined : "text-ink-tertiary"}>
+            {template?.name ?? (templates.length ? "Select template…" : "No templates")}
+          </span>
           <ChevronDown size={14} aria-hidden className={`text-ink-tertiary transition-transform ${listOpen ? "rotate-180" : ""}`} />
         </button>
 

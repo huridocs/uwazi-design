@@ -3,6 +3,7 @@ import { entityInRange } from "./timeline";
 import { EMPTY_CONTENT, entityContent, hasContentSelection, matchesContent, registerContentProvider, type ContentSelection } from "./entityContent";
 import type { Language } from "../atoms/language";
 import { typeHasDocument } from "../data/entityProfiles";
+import { isIncomplete } from "./createRules";
 import { chains, valueAt, type ChainGraph, type ChainSegment } from "./chainTraversal";
 import {
   entityFullTextBlob,
@@ -246,6 +247,11 @@ export interface LibraryFilterState {
   hasDocOnly: boolean;
   wantPublished: boolean;
   wantRestricted: boolean;
+  /** The Status facet's "Incomplete": records missing a value their template
+   *  requires (`utils/createRules.ts`). ANDed with Published / Restricted,
+   *  which are one OR between them: "Restricted" and "Incomplete" ticked
+   *  keeps restricted records that are incomplete. */
+  wantIncomplete?: boolean;
   countries: string[];
   countryMode: LibraryMatch;
   /** Types that carry a country; read by `none` and `missing`. */
@@ -434,6 +440,7 @@ function withDefaults(s: LibraryFilterState | null | undefined): LibraryFilterSt
     hasDocOnly: s.hasDocOnly ?? false,
     wantPublished: s.wantPublished ?? false,
     wantRestricted: s.wantRestricted ?? false,
+    wantIncomplete: s.wantIncomplete ?? false,
     countries: s.countries ?? [],
     countryMode: s.countryMode ?? "any",
     countryCarriers: s.countryCarriers,
@@ -502,6 +509,8 @@ function compile(s: LibraryFilterState): FilterNode[] {
   if (s.hasDocOnly) leaf("doc", (e) => entityIsDoc(e, s.source));
   if (s.wantPublished || s.wantRestricted)
     leaf("status", (e) => (s.wantPublished && e.published) || (s.wantRestricted && !e.published));
+  // Same key: the Status card's counts skip both nodes.
+  if (s.wantIncomplete) leaf("status", isIncomplete);
   if (facetActive(s.countryMode, s.countries.length)) {
     const sel = new Set(s.countries);
     const carriers = s.countryCarriers;

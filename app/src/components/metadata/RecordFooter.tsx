@@ -1,7 +1,10 @@
 import { useAtomValue } from "jotai";
 import { languageAtom } from "../../atoms/language";
-import { getEntity } from "../../data/entities";
+import { getEntity, type EntityIntake } from "../../data/entities";
+import { getEntityProfile } from "../../data/entityProfiles";
 import { formatRecordDate } from "../../utils/dates";
+import { shortHash } from "../../utils/fileHash";
+import { ProvenanceLine } from "../shared/ProvenanceLine";
 
 /** The line that closes a record: when it was created, and when it was last
  *  edited if it ever was.
@@ -19,7 +22,12 @@ import { formatRecordDate } from "../../utils/dates";
  *
  *  "Edited" appears only when there IS an edit date and it differs from the
  *  created one. A record created and never touched says so by saying less; a
- *  record whose two dates are the same day was not edited, it was made. */
+ *  record whose two dates are the same day was not edited, it was made.
+ *
+ *  A record created in this session also carries its intake facts
+ *  (`Entity.intake`): who created it, and on a `ProvenanceLine` where it came
+ *  from (the uploaded file and its SHA-256, the row of a batch, the record a
+ *  reference was made from). */
 export function RecordFooter({ entityId }: { entityId: string }) {
   const language = useAtomValue(languageAtom);
   const entity = getEntity(entityId);
@@ -27,20 +35,66 @@ export function RecordFooter({ entityId }: { entityId: string }) {
   if (!created) return null;
   const edited =
     entity?.updatedAt && entity.updatedAt !== created ? entity.updatedAt : undefined;
+  const intake = entity?.intake;
 
   return (
-    <footer data-component="RecordFooter" className="text-meta text-ink-tertiary pt-1">
-      <span data-part="created">
-        Created <time dateTime={created}>{formatRecordDate(created, language)}</time>
-      </span>
-      {edited && (
-        <>
-          {" · "}
-          <span data-part="edited">
-            Edited <time dateTime={edited}>{formatRecordDate(edited, language)}</time>
-          </span>
-        </>
-      )}
+    <footer data-component="RecordFooter" className="text-meta text-ink-tertiary pt-1 space-y-0.5">
+      <p>
+        <span data-part="created">
+          Created <time dateTime={intake?.createdAt ?? created}>{formatRecordDate(created, language)}</time>
+          {intake && <> by {intake.createdBy}</>}
+        </span>
+        {edited && (
+          <>
+            {" · "}
+            <span data-part="edited">
+              Edited <time dateTime={edited}>{formatRecordDate(edited, language)}</time>
+            </span>
+          </>
+        )}
+      </p>
+      {intake && <IntakeSourceLine entityId={entityId} intake={intake} />}
     </footer>
+  );
+}
+
+const others = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
+
+/** Where a new record came from, as one `↳ from …` line. A record made on
+ *  the form has none: the line under "Created … by …" says all there is. */
+function IntakeSourceLine({ entityId, intake }: { entityId: string; intake: EntityIntake }) {
+  const { source, batch } = intake;
+  if (source.kind === "form") return null;
+  if (source.kind === "batch")
+    return (
+      <ProvenanceLine label="from" className="flex-wrap">
+        <span data-part="source">
+          Batch entry, row {source.row}
+          {batch ? ` of ${batch.size.toLocaleString()}` : ""}
+        </span>
+      </ProvenanceLine>
+    );
+  if (source.kind === "reference") {
+    const from = getEntity(source.fromEntityId);
+    return (
+      <ProvenanceLine label="from a reference in" className="flex-wrap">
+        <span data-part="source" className="min-w-0 truncate">{from?.title ?? "another entity"}</span>
+      </ProvenanceLine>
+    );
+  }
+  const file = (getEntityProfile(entityId).files ?? []).find((f) => f.name === source.filename);
+  return (
+    <>
+      <ProvenanceLine label="from" className="flex-wrap">
+        <span data-part="source" className="min-w-0 truncate">{source.filename}</span>
+        {batch && batch.size > 1 && <span>· uploaded with {others(batch.size - 1, "other file")}</span>}
+      </ProvenanceLine>
+      {/* Its own line: the hash wrapped behind the source read as a fragment. */}
+      {file?.sha256 && (
+        <p data-part="hash" title={`SHA-256 ${file.sha256}`} className="tabular-nums">
+          SHA-256 {shortHash(file.sha256)}
+        </p>
+      )}
+    </>
   );
 }

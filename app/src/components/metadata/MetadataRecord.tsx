@@ -20,6 +20,9 @@ import { SectionLabel } from "../shared/SectionLabel";
 import { imageFocusKey, type EntityImage } from "../../data/entities";
 import { MasonryGrid, MasonryItem } from "./MasonryGrid";
 import { RecordFooter } from "./RecordFooter";
+import { IncompleteMark } from "../library/IncompleteMark";
+import { missingRequired } from "../../utils/createRules";
+import { getEntity } from "../../data/entities";
 import { EntityFilesBlock, useEntityFiles } from "../files/EntityFilesBlock";
 import { ConnectionGroupCard } from "./ConnectionGroupCard";
 import { RelationshipFieldCard } from "./RelationshipFieldCard";
@@ -282,20 +285,32 @@ export function MetadataRecord({
   const hasFiles = useEntityFiles(profile).files.length > 0;
   const hasImages = images.length > 1;
 
+  // A record missing a value its template requires opens by naming it.
+  const entity = getEntity(profile.id);
+  const missing = entity ? missingRequired(entity) : [];
+  const incomplete = missing.length > 0 && (
+    <div data-part="incomplete" className="pb-2">
+      <IncompleteMark variant="line" missing={missing} />
+    </div>
+  );
+
   const empty = entries.length === 0 && !hasImages && !profile.mediaItem;
   if (empty) {
     return (
       <>
+        {incomplete}
         <div data-component="MetadataRecord" data-part="empty" className="flex items-center justify-center py-10 text-center">
           <p className="text-xs text-ink-tertiary">No metadata for this entity yet.</p>
         </div>
         {hasFiles && <EntityFilesBlock profile={profile} />}
+        <RecordFooter entityId={profile.id} />
       </>
     );
   }
 
   return (
     <>
+    {incomplete}
     <EvidenceEntityContext.Provider value={profile.id}>
     <MasonryGrid containerRef={rootRef} component="MetadataRecord">
       {profile.mediaItem && (

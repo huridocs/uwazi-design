@@ -19,8 +19,8 @@ import {
   countBySeverity,
   blockingSummary,
   type ValidationIssue,
-  type ValueKind,
 } from "../utils/validation";
+import { discardNewEntityPrompt, fieldIssue, hasValue, requiredLabel, requiredNames } from "../utils/createRules";
 import { fillTargetAtom, fillRequestAtom } from "../atoms/fillTarget";
 import { ListeningChip } from "../components/metadata/ListeningChip";
 import { MultiLanguageField } from "../components/metadata/MultiLanguageField";
@@ -393,11 +393,14 @@ function EntityEditBody({
     draft ? <PinToggle pinned={pinned.has(id)} label={label} onToggle={() => togglePin(id)} /> : undefined;
 
   /* ── Validation ──────────────────────────────────────────────────────────
-     Errors block save; warnings allow it (rules in utils/validation.ts).
-     `fields` is the scalar subset, so relationship fields are exempt. Checked
-     on blur and save; a flagged field re-checks live so a fix clears it. */
-  const kindOf = (t: MetadataField["type"]): ValueKind =>
-    t === "date" ? "date" : t === "link" ? "link" : t === "multiline" ? "multiline" : "text";
+     Errors block save; warnings allow it. The rules are the ones every
+     creation path shares (utils/createRules.ts): Title and the properties the
+     template marks Required, then each value by its type. Description is not
+     required. `fields` is the scalar subset, so relationship fields are
+     exempt. Checked on blur and save; a flagged field re-checks live so a fix
+     clears it. */
+  const template = templateMirror(entityCorpusOf(focusedId), templateId);
+  const required = requiredNames(template);
   const scalarEditable = fields.filter(
     (f) => f.id !== "description" && f.type !== "country" && f.type !== "file-list",
   );
@@ -407,11 +410,13 @@ function EntityEditBody({
   const mediaIssues = useRef<Record<string, ValidationIssue | null>>({});
   const issueFor = (id: string, value: string): ValidationIssue | null => {
     if (id === "title") return validateValue("text", value, { required: true, label: titleLabel });
-    if (id === "description")
-      return validateValue("multiline", value, { required: true, label: "Description" });
     const f = fields.find((x) => x.id === id);
-    if (f?.type === "media") return mediaIssues.current[id] ?? null;
-    return f ? validateValue(kindOf(f.type), value, { label: f.label }) : null;
+    if (!f) return null;
+    const own = f.type === "media" ? mediaIssues.current[id] : null;
+    if (own) return own;
+    const issue = fieldIssue(f, value, { required: required.has(id), filled: hasValue({ ...f, value }) });
+    // The media editor checks its own value's form; only Required is ours.
+    return f.type === "media" && issue?.severity !== "error" ? null : issue;
   };
   const [issues, setIssues] = useState<Record<string, ValidationIssue | null>>({});
   const [saveAttempted, setSaveAttempted] = useState(false);
@@ -450,13 +455,10 @@ function EntityEditBody({
 
   const handleSave = (then: "close" | "another" = "close") => {
     if (saving) return; // aria-disabled; the loader explains the ignored click
-    const next: Record<string, ValidationIssue | null> = {
-      title: issueFor("title", title),
-      description: issueFor("description", fields.find((f) => f.id === "description")?.value ?? ""),
-    };
+    const next: Record<string, ValidationIssue | null> = { title: issueFor("title", title) };
     for (const f of scalarEditable) next[f.id] = issueFor(f.id, f.value);
     setIssues(next);
-    const firstError = ["title", "description", ...scalarEditable.map((f) => f.id)].find(
+    const firstError = ["title", ...scalarEditable.map((f) => f.id)].find(
       (id) => next[id]?.severity === "error",
     );
     if (firstError) {
@@ -881,7 +883,10 @@ function EntityEditBody({
     }) ||
     copyActive ||
     draftFiles.length > 0;
-  useRegisterDirtyForm(sessionId, dirtyLabel, dirty);
+  /** A draft's guard names what goes: the new entity and its files. */
+  const discardPrompt = draft ? discardNewEntityPrompt(template?.name, draftFiles.length) : undefined;
+  useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt);
+  const [confirmCancel, setConfirmCancel] = useState(false);
 
   return (
     <>
@@ -979,7 +984,7 @@ function EntityEditBody({
 
         {/* Description */}
         <EditSection
-          label="Description*"
+          label="Description"
           htmlFor="field-description"
           listening={fillTarget?.fieldId === "description"}
           onStopListening={() => setFillTarget(null)}
@@ -1098,8 +1103,13 @@ function EntityEditBody({
                 typeId={profile.typeId}
                 language={language}
                 fresh={freshLabels}
-                onChange={(byLang, ids) => setLabels(field.id, byLang, ids)}
+                onChange={(byLang, ids) => {
+                  setLabels(field.id, byLang, ids);
+                  reflag(field.id, byLang[language].join(", "));
+                }}
                 onFresh={(labels) => setFreshLabels((prev) => new Set([...prev, ...labels]))}
+                required={required.has(field.id)}
+                messageSlot={<FieldMessage id={msgId(field.id)} issue={issues[field.id]} reserve />}
                 copySlot={<CopyFieldSlot active={copyActive} sourceId={copiedFrom[field.id]} />}
                 pinSlot={pinFor(field.id, field.label)}
               />
@@ -1108,7 +1118,7 @@ function EntityEditBody({
           return (
             <EditSection
               key={field.id}
-              label={field.label}
+              label={requiredLabel(field.label, required.has(field.id))}
               htmlFor={`field-${field.id}`}
               listening={fillTarget?.fieldId === field.id}
               onStopListening={() => setFillTarget(null)}
@@ -1244,7 +1254,11 @@ function EntityEditBody({
 
         <button
           onClick={() => {
-            if (!saving) onCancel();
+            if (saving) return;
+            // A draft with anything in it asks first; an edit's Cancel
+            // discards as it always has.
+            if (draft && dirty) setConfirmCancel(true);
+            else onCancel();
           }}
           aria-disabled={saving || undefined}
           className={`${draft && compact ? "px-3" : "px-4"} py-1.5 text-xs font-medium whitespace-nowrap text-ink-secondary rounded-md transition-colors ${
@@ -1296,6 +1310,19 @@ function EntityEditBody({
         </button>
         {menuSlot}
       </div>
+      <ConfirmDialog
+        open={confirmCancel}
+        title={discardPrompt ?? ""}
+        message="Nothing of it has been saved."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        variant="danger"
+        onConfirm={() => {
+          setConfirmCancel(false);
+          onCancel();
+        }}
+        onCancel={() => setConfirmCancel(false)}
+      />
     </>
   );
 }
@@ -1383,6 +1410,8 @@ function ThesaurusFieldEditor({
   onFresh,
   copySlot,
   pinSlot,
+  required = false,
+  messageSlot,
 }: {
   field: MetadataField;
   corpus: Corpus;
@@ -1395,6 +1424,10 @@ function ThesaurusFieldEditor({
   copySlot?: ReactNode;
   /** The draft form's pin toggle, on the label row with Clear / Add value. */
   pinSlot?: ReactNode;
+  /** The template marks it Required: its label carries the asterisk. */
+  required?: boolean;
+  /** The field's validation line, under the list. */
+  messageSlot?: ReactNode;
 }) {
   const thesauri = useAtomValue(thesauriAtom(corpus));
   const bindings = useAtomValue(thesaurusBindingsAtom(corpus));
@@ -1423,7 +1456,7 @@ function ThesaurusFieldEditor({
     "text-meta font-medium text-ink-tertiary hover:text-ink-secondary transition-colors cursor-pointer";
   return (
     <EditSection
-      label={field.label}
+      label={requiredLabel(field.label, required)}
       action={
         <span className="inline-flex items-center gap-3">
           {!multiple && chosen.length > 0 && (
@@ -1440,6 +1473,8 @@ function ThesaurusFieldEditor({
         </span>
       }
     >
+      {/* The save's first-error focus lands here (`field-<id>`), as on an input. */}
+      <div id={`field-${field.id}`} tabIndex={-1} className="focus:outline-none">
       <ThesaurusPicker
         label={field.label}
         values={shown}
@@ -1459,6 +1494,8 @@ function ThesaurusFieldEditor({
           }
         }}
       />
+      </div>
+      {messageSlot}
       {copySlot}
       {adding && thesaurus && (
         <AddThesaurusValueModal

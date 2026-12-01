@@ -1,7 +1,9 @@
-import { atom } from "jotai";
-import { entityCorpusOf, getEntity, type Entity } from "../data/entities";
+import { atom, type Getter, type Setter } from "jotai";
+import { entityCorpusOf, getEntity, type Entity, type EntityIntake, type IntakeSource } from "../data/entities";
 import { seedGroups, seedUsers } from "../data/settings";
 import { registerSettingsReset } from "./settingsReset";
+import { signedInUserAtom } from "./users";
+import { referencesAtom } from "./references";
 import { getEntityProfile } from "../data/entityProfiles";
 import { adapterPatch, changedFieldIds, mergeScalarsByLang } from "../utils/entityEdit";
 import {
@@ -62,7 +64,9 @@ export const libraryEntityOverlayAtom = atom(
    notification's Undo goes disabled, saying why. */
 export type UndoOp =
   | { ref: string; kind: "undelete"; corpus: Corpus; ids: string[] }
-  /** A batch just created (Batch entry): undo takes the entities back out. */
+  /** Entities just created (Batch entry, the relationship picker's New
+   *  entity): undo takes them back out, until one is edited, linked or
+   *  published. */
   | { ref: string; kind: "uncreate"; corpus: Corpus; ids: string[] }
   | {
       ref: string;
@@ -122,9 +126,17 @@ export const undoConflictsAtom = atom((get) => {
   const op = get(undoOpAtom);
   if (!op || op.kind === "undelete") return 0;
   if (op.kind === "uncreate") {
-    // Edited since (a record or patch now exists that the batch didn't write)?
+    // Edited or published since (a patch now exists that the creation didn't
+    // write), or linked: a reference now has it at either end, and taking
+    // the entity out would leave that reference pointing at nothing.
     const o = get(overlayValueAtom)[op.corpus];
-    return op.ids.filter((id) => !!o.patched[id]).length;
+    const ids = new Set(op.ids);
+    const linked = new Set<string>();
+    for (const r of get(referencesAtom)) {
+      if (ids.has(r.sourceEntityId)) linked.add(r.sourceEntityId);
+      if (ids.has(r.targetEntityId)) linked.add(r.targetEntityId);
+    }
+    return op.ids.filter((id) => !!o.patched[id] || linked.has(id)).length;
   }
   const o = get(overlayValueAtom)[op.corpus];
   if (op.kind === "restore")
@@ -656,6 +668,28 @@ export const recentTemplatesAtom = atom<Partial<Record<Corpus, string[]>>>({});
 export const draftPinsAtom = atom<Record<string, string[]>>({});
 export const pinKey = (corpus: Corpus, typeId: string) => `${corpus}:${typeId}`;
 
+/** The intake facts of an entity created now by the signed-in user. Also
+ *  read by the upload queue, which writes them when a file is queued. */
+export function intakeNow(get: Getter, source: IntakeSource, batch?: EntityIntake["batch"]): EntityIntake {
+  return {
+    createdBy: get(signedInUserAtom)?.username ?? "unknown",
+    createdAt: new Date().toISOString().slice(0, 19) + "Z",
+    ...(batch ? { batch } : {}),
+    source,
+  };
+}
+
+/** A new id for a run that creates several entities at once. */
+export const newBatchId = () => `batch-${Date.now().toString(36)}-${++seq}`;
+
+/** The template just used leads the corpus's recents. */
+function leadRecents(set: Setter, corpus: Corpus, typeId: string) {
+  set(recentTemplatesAtom, (prev) => ({
+    ...prev,
+    [corpus]: [typeId, ...(prev[corpus] ?? []).filter((t) => t !== typeId)].slice(0, 3),
+  }));
+}
+
 /** Save the draft: the form's values become its record, and it joins its
  *  corpus's library. `language` is the language the form was saved in — the
  *  title and the card fields are read from it. */
@@ -669,7 +703,7 @@ export const commitDraftAtom = atom(
       result.titles[language]?.trim() ||
       Object.values(result.titles).find((t) => t.trim())?.trim() ||
       "Untitled";
-    const entity: Entity = { ...hit.entity, title };
+    const entity: Entity = { ...hit.entity, title, intake: intakeNow(get, { kind: "form" }) };
     // Adapter corpora carry their card and search text on the entity; the
     // Sample corpus reads its record.
     if (hit.corpus !== "mock") {
@@ -684,11 +718,7 @@ export const commitDraftAtom = atom(
       corpus: hit.corpus,
       entries: [{ entity, record: { ...record, metadata: result.fieldsByLang } }],
     });
-    // The template just used leads the corpus's recents.
-    set(recentTemplatesAtom, (prev) => ({
-      ...prev,
-      [hit.corpus]: [entity.typeId, ...(prev[hit.corpus] ?? []).filter((t) => t !== entity.typeId)].slice(0, 3),
-    }));
+    leadRecents(set, hit.corpus, entity.typeId);
   },
 );
 
@@ -700,7 +730,7 @@ export const commitDraftAtom = atom(
 export const createBatchAtom = atom(
   null,
   (
-    _get,
+    get,
     set,
     {
       corpus,
@@ -710,13 +740,22 @@ export const createBatchAtom = atom(
     }: {
       corpus: Corpus;
       typeId: string;
-      rows: { title: string; fieldsByLang: Record<Language, MetadataField[]> }[];
+      /** `row`: the row's number in the grid, kept as its intake source. */
+      rows: { title: string; fieldsByLang: Record<Language, MetadataField[]>; row: number }[];
       language: Language;
     },
   ): { ids: string[]; ref: string | null } => {
+    const batch = { id: newBatchId(), size: rows.length };
     const entries = rows.map((row) => {
       const id = newEntityId();
-      const entity: Entity = { id, title: row.title, typeId, createdAt: today(), published: false };
+      const entity: Entity = {
+        id,
+        title: row.title,
+        typeId,
+        createdAt: today(),
+        published: false,
+        intake: intakeNow(get, { kind: "batch", row: row.row }, batch),
+      };
       if (corpus !== "mock") {
         const fields = adapterFieldsOf(row.fieldsByLang[language] ?? []);
         entity.fields = fields;
@@ -730,11 +769,35 @@ export const createBatchAtom = atom(
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
     set(undoOpAtom, { ref, kind: "uncreate", corpus, ids });
-    set(recentTemplatesAtom, (prev) => ({
-      ...prev,
-      [corpus]: [typeId, ...(prev[corpus] ?? []).filter((t) => t !== typeId)].slice(0, 3),
-    }));
+    leadRecents(set, corpus, typeId);
     return { ids, ref };
+  },
+);
+
+/** One entity made outside the form, from a title and a template (the
+ *  relationship picker's "New entity"): its template's empty record, its
+ *  intake facts, the corpus's recents, and an Undo, as every other way in.
+ *  Returns its id and the undo ref. */
+export const createEntityAtom = atom(
+  null,
+  (
+    get,
+    set,
+    { corpus, typeId, title, source }: { corpus: Corpus; typeId: string; title: string; source: IntakeSource },
+  ): { id: string; ref: string } => {
+    const id = newEntityId();
+    const entity: Entity = { id, title, typeId, createdAt: today(), published: false, intake: intakeNow(get, source) };
+    if (corpus !== "mock") {
+      entity.fields = [];
+      entity.searchFields = [];
+    }
+    const record = buildRecord({ id, typeId, fieldsByLang: templateFields(typeId, corpus, { newEntity: true }) });
+    set(createEntitiesAtom, { corpus, entries: [{ entity, record }] });
+    leadRecents(set, corpus, typeId);
+    undoSeq += 1;
+    const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
+    set(undoOpAtom, { ref, kind: "uncreate", corpus, ids: [id] });
+    return { id, ref };
   },
 );
 
@@ -758,16 +821,37 @@ export const addUploadedDocumentsAtom = atom(
   (
     _get,
     set,
-    { corpus, typeId, uploads }: { corpus: Corpus; typeId: string; uploads: { id: string; title: string; file: AttachedFile }[] },
+    {
+      corpus,
+      typeId,
+      uploads,
+    }: {
+      corpus: Corpus;
+      typeId: string;
+      /** `intake`: written when the file was queued, so an entity rebuilt
+       *  after a reload keeps who created it and when. */
+      uploads: { id: string; title: string; file: AttachedFile; intake?: EntityIntake }[];
+    },
   ): string[] => {
-    const entries = uploads.map(({ id, title, file }) => {
+    const entries = uploads.map(({ id, title, file, intake }) => {
       const document = (file.kind ?? "pdf") === "pdf" && file.primary !== false;
-      const entity: Entity = { id, title, typeId, createdAt: today(), published: false, ...(document ? { preview: "document" as const } : {}) };
+      const entity: Entity = {
+        id,
+        title,
+        typeId,
+        createdAt: intake?.createdAt.slice(0, 10) ?? today(),
+        published: false,
+        ...(intake ? { intake } : {}),
+        ...(document ? { preview: "document" as const } : {}),
+      };
       return { entity, record: buildRecord({ id, typeId, fieldsByLang: templateFields(typeId, corpus, { newEntity: true }), file }) };
     });
     // Newest first in the library, so the batch is reversed on the way in and
     // reads in the order it was picked.
     set(createEntitiesAtom, { corpus, entries: [...entries].reverse() });
+    // The template chosen for the upload is the collection's last used, as
+    // for every other way of creating (`templateChoiceAtom` reads it).
+    if (entries.length) leadRecents(set, corpus, typeId);
     return entries.map((x) => x.entity.id);
   },
 );

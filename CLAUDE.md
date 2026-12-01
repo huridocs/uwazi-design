@@ -402,6 +402,41 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   panel search drives the find stepper. A new neighbourhood remounts the canvas. No cap: CEJIL's
   Corte IDH (2,739) pans at 60 fps headless.
 
+### Creating entities
+Phase 1 of the entity creation proposal (2026-11-30, six decisions approved by Juan; later phases
+add the Create menu, the file-first form and the batch grid's file and relationship columns).
+- One rule set, `utils/createRules.ts`, for the single form (`MetadataView`), Batch entry's grid,
+  Upload and the relationship picker's New entity. Required = the template's Required flag plus
+  Title; Description is not required. Values are checked by property type (numeric, date, link),
+  and a select value must be one its thesaurus holds (`thesaurusValueFor`, case- and
+  accent-blind). Required labels carry `*` (`requiredLabel`).
+- One template rule, `templateChoiceAtom` (`atoms/templateChoice.ts`): the Library's one filtered
+  template, else the last used in this collection (`recentTemplatesAtom`; uploads count), else a
+  collection's only template, else null. Null means ask: Create entity, Batch entry and Upload
+  (button and drop) open `CreateEntityDialog` titled for the path; Import CSV starts on "Select
+  template…" and Accept waits. The template flagged default is never taken in silence.
+- Incomplete is derived, never stored: `missingRequired(entity)` (cached per entity, record and
+  template list) lists the required properties without a value in any language. `IncompleteMark`
+  draws it on the card footer and the List title cell (icon) and at the record's head (line,
+  naming the fields); the Status facet's Incomplete value (`wantIncomplete`) is ANDed with
+  Published / Restricted. The single form and typed grid rows block on it; Upload creates
+  incomplete entities, and so does Batch entry when a required property has no grid column (the
+  grid's note says so). Seed records of every collection are complete today.
+- Intake facts: `Entity.intake` (`createdBy`, an ISO `createdAt`, `batch` {id, size} for a run of
+  several, `source`: form, batch row, upload filename, reference) is written at creation by
+  `intakeNow`. Uploaded files get a SHA-256 in the browser (`utils/fileHash.ts`, files up to
+  512 MB; `crypto.subtle` has no streaming form) on `FileEntry.sha256` and the upload item, so a
+  record rebuilt after a reload keeps it. `RecordFooter` prints "Created … by …", the source on a
+  `ProvenanceLine` and the hash on a line of its own.
+- Guards name what is lost: a dirty form may register a `prompt` (`useRegisterDirtyForm`'s fourth
+  argument), which `UnsavedChangesGuard` uses as its title when it is the one dirty form. A draft's
+  Cancel with content asks "Discard the new Diligencia and its 2 files?"; Batch entry's Escape, ×
+  and Cancel ask "Discard the 4 Diligencia rows?" (`discardNewEntityPrompt`,
+  `discardBatchPrompt`).
+- Every path creates through the entity store: the relationship picker's New entity uses
+  `createEntityAtom` (template record, intake, recents, Undo). An `uncreate` Undo is refused once
+  an entity it created is edited, published (a patch) or linked (a reference at either end).
+
 ### Entity preview
 - One body, `components/entity/EntityDetailBody.tsx`, in two hosts: `EntityDrawerPreview` (Library
   drawer) and `EntityPreviewSlideOver` (slide-over, mounted by RelationshipsView, MetadataView,
@@ -709,8 +744,9 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
     `domain`). Passage folding is per page: the first record on the page owns a shared passage.
   - Snapshots carry `pageSize` as an optional key; a view saved without it opens at 30.
 - Upload (`atoms/fileUploads.ts`, run by `useFileUploadRunner` in `App`): any file type, any
-  number, in the background. Each file is an entity the moment it is queued, in the upload template
-  (`uploadTemplateId`), titled from its filename without the extension: a PDF as its primary
+  number, in the background. Each file is an entity the moment it is queued, in the template
+  `templateChoiceAtom` gives (asked first when it gives none; see "Creating entities"), titled
+  from its filename without the extension: a PDF as its primary
   document, any other file as its first supporting file with no preview (Uwazi creates entities
   from PDFs only; the task card says it needs a server change). Cards and List rows carry
   `UploadStateMark`, never a number. Three files at a time in 5 MB chunks; a failed request

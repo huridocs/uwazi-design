@@ -17,10 +17,11 @@ import { CreateEntityButton } from "../components/library/CreateEntityButton";
 import { BatchEntryModal } from "../components/library/BatchEntryModal";
 import { runCsvExport, runPanesCsvExport } from "../utils/libraryTasks";
 import { uploadFilesAtom } from "../atoms/fileUploads";
-import { pickFiles } from "../utils/pickFiles";
+import { pickFiles, type PickedFile } from "../utils/pickFiles";
 import { useLibraryDrop } from "../components/library/LibraryDropTarget";
 import { MobileActionMenu } from "../components/layout/MobileActionMenu";
 import { defaultTemplateId } from "../utils/createEntity";
+import { templateChoiceAtom, templateChoiceFilteredAtom } from "../atoms/templateChoice";
 import { loadCejilData, cejilRelsByEntity } from "../data/cejil/load";
 import { cejilDefaultEntityId } from "../data/cejil/defaultEntity";
 import { isCejilEntity } from "../data/cejil/profile";
@@ -482,7 +483,17 @@ export function LibraryView() {
     registerImport(filename, templateId);
   };
   const [createOpen, setCreateOpen] = useState(false);
-  const [batchOpen, setBatchOpen] = useState(false);
+  /** Batch entry's grid, open on this template. */
+  const [batchOpen, setBatchOpen] = useState<string | null>(null);
+  /** A creation path waiting for the reader to choose a template, because
+   *  `templateChoiceAtom` settled on none: the list's title and what runs
+   *  with the choice. */
+  const [askTemplate, setAskTemplate] = useState<{ title: string; run: (typeId: string) => void } | null>(null);
+  const templateChoice = useAtomValue(templateChoiceAtom);
+  const templateChoiceNamed = useAtomValue(templateChoiceFilteredAtom);
+  /** Run `run` with the template the rule settles on, or ask first. */
+  const withTemplate = (title: string, run: (typeId: string) => void) =>
+    templateChoice ? run(templateChoice) : setAskTemplate({ title, run });
   const [phoneActionsOpen, setPhoneActionsOpen] = useState(false);
   /** Create entity: the chosen template opens as a draft in the drawer, on its
    *  edit form. Guarded — the drawer may be holding another entity's edit. */
@@ -495,10 +506,14 @@ export function LibraryView() {
    *  background (`atoms/fileUploads.ts`). Each becomes an entity in the
    *  collection's upload template; the Beacon shows the queue. */
   const uploadFiles = useSetAtom(uploadFilesAtom);
-  const drop = useLibraryDrop();
+  const uploadPicked = (picked: PickedFile[]) =>
+    withTemplate(`Upload ${picked.length.toLocaleString()} ${picked.length === 1 ? "file" : "files"}`, (typeId) =>
+      uploadFiles({ picked, typeId }),
+    );
+  const drop = useLibraryDrop(uploadPicked);
   async function handleUpload() {
     const picked = await pickFiles();
-    if (picked?.length) uploadFiles(picked);
+    if (picked?.length) uploadPicked(picked);
   }
   const exportName = (part?: string) =>
     `uwazi-${dataSource}${part ? `-${part}` : ""}-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -711,14 +726,6 @@ export function LibraryView() {
   const activeTypeIds = Object.entries(typeFilters)
     .filter(([, on]) => on)
     .map(([id]) => id);
-  /** Create entity's preset: the one template the Library is filtered to, else
-   *  the last used in this corpus, else the corpus default. */
-  const filteredType = activeTypeIds.length === 1 && libraryTypes.some((t) => t.id === activeTypeIds[0])
-    ? activeTypeIds[0]
-    : null;
-  const lastType = (recentTemplates[dataSource] ?? []).find((id) => libraryTypes.some((t) => t.id === id));
-  const createPreset = filteredType ?? lastType ?? defaultTemplateId(dataSource) ?? libraryTypes[0]?.id ?? "";
-  const createNamed = !!filteredType;
   const activeCountries = Object.entries(countryFilters)
     .filter(([, on]) => on)
     .map(([c]) => c);
@@ -728,6 +735,7 @@ export function LibraryView() {
   const permissionFilter = usePermissionFilter();
   const wantPublished = !!statusFilters.published;
   const wantRestricted = !!statusFilters.restricted;
+  const wantIncomplete = !!statusFilters.incomplete;
   const statusActive = wantPublished || wantRestricted;
   const q = query.trim().toLowerCase();
   const hasQuery = q.length > 0;
@@ -816,6 +824,7 @@ export function LibraryView() {
       hasDocOnly,
       wantPublished,
       wantRestricted,
+      wantIncomplete,
       countries: activeCountries,
       countryMode,
       countryCarriers: countryCarriersOf(entities, dataSource, language),
@@ -847,6 +856,7 @@ export function LibraryView() {
       hasDocOnly,
       wantPublished,
       wantRestricted,
+      wantIncomplete,
       entities,
       activeCountries.join(","),
       countryMode,
@@ -879,6 +889,7 @@ export function LibraryView() {
     hasDocOnly,
     wantPublished,
     wantRestricted,
+    wantIncomplete,
     activeCountries.join(","),
     countryMode,
     activeDescriptors.join(","),
@@ -1020,7 +1031,7 @@ export function LibraryView() {
     return [...list].sort(cmp);
     // `cejilReady`: once the corpus loads, full-text blobs go empty→real, so the
     // filtered set must recompute to surface document-body-only matches.
-  }, [entities, matchTypeBase, categoriesOf, scoreOf, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, fromMs, toMs, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, sort, sortDir, countByEntity, searchIndex, cejilReady, matchTypes, searchScope, searchMatch]);
+  }, [entities, matchTypeBase, categoriesOf, scoreOf, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, fromMs, toMs, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, sort, sortDir, countByEntity, searchIndex, cejilReady, matchTypes, searchScope, searchMatch]);
   const mapBounds = useAtomValue(libraryMapBoundsAtom);
   const filtered = useMemo(
     () => (mapBounds ? unbounded.filter((e) => entityInMapBounds(e, mapBounds)) : unbounded),
@@ -1093,7 +1104,7 @@ export function LibraryView() {
             entities.filter((e) => matchesAll(e, boundedState, "date")),
           )
         : [],
-    [entities, mapBounds, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, showBrush, searchScope, searchMatch],
+    [entities, mapBounds, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, showBrush, searchScope, searchMatch],
   );
   // …and the Lanes grid drops the template facet too, so drilling into one lane
   // doesn't shrink the grid to that single lane.
@@ -1104,7 +1115,7 @@ export function LibraryView() {
             entities.filter((e) => matchesAll(e, { ...filterState, typeIds: [] }, "date")),
           )
         : [],
-    [entities, dataSource, hasDocOnly, wantPublished, wantRestricted, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, viewMode, cejilLoading, searchScope, searchMatch],
+    [entities, dataSource, hasDocOnly, wantPublished, wantRestricted, wantIncomplete, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, viewMode, cejilLoading, searchScope, searchMatch],
   );
 
   /* Thumbnail Auto reads how many of these results can draw a preview. A layout
@@ -1608,13 +1619,13 @@ export function LibraryView() {
         )}
         {!selectionActive && (
           <CreateEntityButton
-            preset={createPreset}
-            named={createNamed}
+            preset={templateChoice}
+            named={templateChoiceNamed}
             recent={recentTemplates[dataSource] ?? []}
             types={libraryTypes}
             onCreate={handleCreate}
             onAll={() => setCreateOpen(true)}
-            extra={[{ label: "Batch entry…", onSelect: () => setBatchOpen(true) }]}
+            extra={[{ label: "Batch entry…", onSelect: () => withTemplate("Batch entry", setBatchOpen) }]}
           />
         )}
         {!selectionActive && (
@@ -2197,9 +2208,22 @@ export function LibraryView() {
         <BatchEntryModal
           corpus={dataSource}
           types={libraryTypes}
-          initialTypeId={createPreset}
+          initialTypeId={batchOpen}
           language={language}
-          onClose={() => setBatchOpen(false)}
+          onClose={() => setBatchOpen(null)}
+        />
+      )}
+      {askTemplate && (
+        <CreateEntityDialog
+          types={libraryTypes}
+          defaultTypeId={defaultTemplateId(dataSource)}
+          title={askTemplate.title}
+          onChoose={(typeId) => {
+            const run = askTemplate.run;
+            setAskTemplate(null);
+            run(typeId);
+          }}
+          onClose={() => setAskTemplate(null)}
         />
       )}
       {createOpen && (
@@ -2230,7 +2254,11 @@ export function LibraryView() {
                   },
                 ]
               : []),
-            { label: "Create entity", icon: <Plus size={14} />, onClick: () => handleCreate(createPreset) },
+            {
+              label: "Create entity",
+              icon: <Plus size={14} />,
+              onClick: () => (templateChoice ? handleCreate(templateChoice) : setCreateOpen(true)),
+            },
             { label: "Upload", icon: <Upload size={14} />, onClick: () => void handleUpload() },
             ...(canImport
               ? [
