@@ -7,6 +7,7 @@ import {
   checkRow,
   langCell,
   plural,
+  relationTitles,
   splitValues,
   valueColumns,
   type BatchColumn,
@@ -267,6 +268,12 @@ function recordDate(v: string): string {
   const d = parseDateValue(`${m[1]}-${pad(+m[2])}-${pad(+m[3])}`);
   return d ? `${pad(+m[3])}/${pad(+m[2])}/${m[1]}` : v;
 }
+/** A relationship cell's titles: Uwazi separates them with "|". */
+const relationList = (v: string) =>
+  v
+    .split("|")
+    .map((x) => x.trim())
+    .filter(Boolean);
 /** "Americas::Honduras" names Honduras. */
 const leaf = (v: string) => v.split("::").pop()!.trim();
 
@@ -275,12 +282,7 @@ const leaf = (v: string) => v.split("::").pop()!.trim();
  *  "group::value" keeps its group to say which. */
 function cellText(col: BatchColumn | undefined, v: string, several: (f: MetadataField, label: string) => boolean = () => false): string {
   if (!col || !v) return v;
-  if (col.kind === "relation")
-    return v
-      .split("|")
-      .map((x) => x.trim())
-      .filter(Boolean)
-      .join("; ");
+  if (col.kind === "relation") return relationList(v).join("; ");
   if (col.kind !== "field") return v;
   const f = col.field;
   const named = (x: string) => (x.includes("::") && several(f, leaf(x)) ? x.split("::").map((p) => p.trim()).join("::") : leaf(x));
@@ -328,11 +330,18 @@ export function importRows({
   return file.csv.rows.map((raw, i) => {
     const cells: Record<string, string> = {};
     const later: [string, string][] = [];
+    // A title holding ";" would split in two from the joined cell: the list
+    // is kept as the file gave it.
+    const titles: Record<string, string[]> = {};
     mapping.forEach((m, j) => {
       const v = (raw[j] ?? "").trim();
       if (!m.target || !v) return;
       const col = cols.get(m.target);
       const text = cellText(col, v, several);
+      if (col?.kind === "relation" && (!m.lang || m.lang === language)) {
+        const list = relationList(v);
+        if (list.some((x) => x.includes(";"))) titles[m.target] = list;
+      }
       if (!m.lang || m.lang === language) cells[m.target] = text;
       else {
         // Another language's column: kept beside the grid's value, and the
@@ -342,7 +351,14 @@ export function importRows({
       }
     });
     for (const [id, text] of later) if (!cells[id]) cells[id] = text;
-    const row: BatchRow = { key: `i${stamp}-${++rowSeq}`, typeId, origin: "import", cells, src: { name: file.name, row: file.csv.line[i] } };
+    const row: BatchRow = {
+      key: `i${stamp}-${++rowSeq}`,
+      typeId,
+      origin: "import",
+      cells,
+      src: { name: file.name, row: file.csv.line[i] },
+      ...(Object.keys(titles).length ? { titles } : {}),
+    };
     for (const id of addNew) {
       const col = cols.get(id);
       const v = cells[id];
@@ -537,7 +553,7 @@ export function analyseImport({
       if (info.missing) missing++;
       for (const item of info.news ?? []) (item.kind === "value" ? added : fresh).add(item.label);
       if (col.kind === "relation" && v)
-        for (const x of splitValues(v)) if (L.rowTargets(col.targetTypeId).some((r) => r.key !== row.key && r.fold === foldLabel(x))) own.add(x);
+        for (const x of relationTitles(row, col.id, v)) if (L.rowTargets(col.targetTypeId).some((r) => r.key !== row.key && r.fold === foldLabel(x))) own.add(x);
       if (!info.blocks) return;
       if (col.kind === "field" && (col.field.type === "select" || col.field.type === "multiselect") && v) {
         for (const x of col.field.type === "multiselect" ? splitValues(v) : [v]) if (!L.option(row.typeId, col.field, x)) unknown.add(x);
@@ -545,7 +561,7 @@ export function analyseImport({
         return;
       }
       if (col.kind === "relation" && v) {
-        for (const x of splitValues(v)) {
+        for (const x of relationTitles(row, col.id, v)) {
           const same = L.titled(col.targetTypeId, foldLabel(x)).length;
           if (same > 1) twins.add(x);
           else if (!same && L.targets(col.targetTypeId).some((t) => t.fold.includes(foldLabel(x)))) ambiguous.add(x);

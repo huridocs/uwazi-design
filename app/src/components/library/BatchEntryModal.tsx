@@ -33,6 +33,7 @@ import {
   checkRow,
   gridLookups,
   plural,
+  relationTitles,
   splitValues,
   templateGrid,
   valueColumns,
@@ -756,8 +757,11 @@ function BatchGrid({
       const raw = valueOf(focusRow)(col);
       const many = focusColumn.kind === "relation" || (focusColumn.kind === "field" && focusColumn.field.type === "multiselect");
       push("Use suggestion");
-      const next = many ? splitValues(raw).map((x) => (x === a.from ? a.to! : x)).join("; ") : a.to;
+      const list = (focusColumn.kind === "relation" ? relationTitles(focusRow, col, raw) : splitValues(raw)).map((x) => (x === a.from ? a.to! : x));
+      const next = many ? list.join("; ") : a.to;
       setCell(key, col, next);
+      // An import's list of titles follows the cell.
+      if (focusColumn.kind === "relation" && focusRow.titles?.[col]) setDraft((prev) => prev && patchRow(prev, key, (r) => ({ ...r, titles: { ...r.titles, [col]: list } })));
       focusValue.current = next;
     } else if (a.kind === "as-new" && a.to) {
       const label = foldLabel(a.to);

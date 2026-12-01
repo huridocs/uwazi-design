@@ -395,6 +395,7 @@ export const fixImportRowsAtom = atom(null, async (get, set, id: string): Promis
         origin: "import" as const,
         src: f.row.src,
         asNew: f.row.asNew,
+        titles: f.row.titles,
         ...(doc ? { doc } : {}),
         ...(refs.some((r) => r !== doc) ? { files: refs.filter((r) => r !== doc) } : {}),
         ...(wanted.doc || wanted.files ? { wanted } : {}),

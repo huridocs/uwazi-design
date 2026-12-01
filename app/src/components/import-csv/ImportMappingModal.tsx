@@ -154,7 +154,7 @@ export function ImportMappingModal({
     }
     store.set(openBatchAtom, {
       typeId,
-      rows: fresh.map((r) => ({ typeId, cells: r.cells, origin: "import" as const, src: r.src, asNew: r.asNew })),
+      rows: fresh.map((r) => ({ typeId, cells: r.cells, origin: "import" as const, src: r.src, asNew: r.asNew, titles: r.titles })),
       source: { kind: "import", name: file.name },
     });
     onClose();

@@ -55,6 +55,11 @@ export interface BatchRow {
    *  Supporting files cells ask for them until one is attached or the
    *  reader goes on without it. */
   wanted?: { doc?: string; files?: string[] };
+  /** Per relationship column, the titles an import gave as a list, kept
+   *  because a title may hold ";": the cell shows them joined with "; ",
+   *  and they are read as a list while the cell still reads so
+   *  (`relationTitles`). */
+  titles?: Record<string, string[]>;
   /** An imported row's place in its file, kept for the entity's intake facts
    *  and for the import's failed rows. `row` counts the header as row 1. */
   src?: { name: string; row: number };
@@ -393,8 +398,15 @@ export interface RelationPart {
   twins?: GridTarget[];
 }
 
+/** The titles a relationship cell names: the import's list while the cell
+ *  still reads as it joins, else the text split on ";". */
+export function relationTitles(row: BatchRow, colId: string, value: string): string[] {
+  const kept = row.titles?.[colId];
+  return kept && kept.join("; ") === value.trim() ? kept : splitValues(value);
+}
+
 export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relation" }, value: string, L: GridLookups, suggest = true): RelationPart[] {
-  return splitValues(value).map((text) => {
+  return relationTitles(row, col.id, value).map((text) => {
     const q = foldLabel(text);
     // The batch's own row first: creating it as a related entity as well
     // would make it twice.
