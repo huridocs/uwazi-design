@@ -188,7 +188,9 @@ export interface GridLookups {
   /** A select's values, groups flattened, in the grid's language. */
   options: (typeId: string, field: MetadataField) => ThesaurusValue[];
   thesaurus: (typeId: string, field: MetadataField) => ThesaurusRecord | null;
-  /** The value of a select a label names, matched case- and accent-blind. */
+  /** The value of a select a label names, matched case- and accent-blind.
+   *  "Group::value" names the value inside that group, where the same label
+   *  is in several groups. */
   option: (typeId: string, field: MetadataField, label: string) => ThesaurusValue | null;
   /** The entities a relationship field may link to, by folded title. */
   targets: (typeId: string) => GridTarget[];
@@ -289,6 +291,18 @@ export function gridLookups({
             }
           }
         optionIndex.set(key, index);
+      }
+      const at = label.indexOf("::");
+      if (at >= 0) {
+        const group = foldLabel(label.slice(0, at));
+        const leaf = foldLabel(label.slice(at + 2));
+        const t = thesaurus(typeId, f);
+        const inGroup = t
+          ? localizeValues(t.values, corpus, language)
+              .find((g) => g.values && foldLabel(g.label) === group)
+              ?.values?.find((v) => foldLabel(v.label) === leaf)
+          : undefined;
+        return inGroup ?? index.get(leaf) ?? null;
       }
       return index.get(foldLabel(label)) ?? null;
     },

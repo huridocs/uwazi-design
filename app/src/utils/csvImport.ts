@@ -20,6 +20,7 @@ import { templateFields } from "./createEntity";
 import { foldLabel, valueKindOf } from "./createRules";
 import { csvText, decodeCsv, garbled, looksBinary, openZip, parseCsv, type ParsedCsv, type ZipArchive } from "./csvParse";
 import { parseDateValue } from "./dateValue";
+import type { MetadataField } from "../data/metadata";
 
 /** Import spreadsheet's rules, apart from its drawing: reading the file,
  *  matching its columns to a template, turning each row into a batch row,
@@ -269,8 +270,10 @@ function recordDate(v: string): string {
 /** "Americas::Honduras" names Honduras. */
 const leaf = (v: string) => v.split("::").pop()!.trim();
 
-/** One spreadsheet cell as the grid's cell text. */
-function cellText(col: BatchColumn | undefined, v: string): string {
+/** One spreadsheet cell as the grid's cell text. `several(label)`: the
+ *  label is a value in more than one group of the column's thesaurus, so
+ *  "group::value" keeps its group to say which. */
+function cellText(col: BatchColumn | undefined, v: string, several: (f: MetadataField, label: string) => boolean = () => false): string {
   if (!col || !v) return v;
   if (col.kind === "relation")
     return v
@@ -280,11 +283,12 @@ function cellText(col: BatchColumn | undefined, v: string): string {
       .join("; ");
   if (col.kind !== "field") return v;
   const f = col.field;
-  if (f.type === "select") return leaf(v);
+  const named = (x: string) => (x.includes("::") && several(f, leaf(x)) ? x.split("::").map((p) => p.trim()).join("::") : leaf(x));
+  if (f.type === "select") return named(v);
   if (f.type === "multiselect")
     return v
       .split(/[|;]/)
-      .map(leaf)
+      .map(named)
       .filter(Boolean)
       .join("; ");
   if (f.type === "date" && !f.list) return recordDate(v);
@@ -320,6 +324,7 @@ export function importRows({
 }): BatchRow[] {
   const cols = new Map(grid.columns.map((c) => [c.id, c]));
   const stamp = Date.now().toString(36);
+  const several = (f: MetadataField, label: string) => L.options(typeId, f).filter((o) => foldLabel(o.label) === foldLabel(label)).length > 1;
   return file.csv.rows.map((raw, i) => {
     const cells: Record<string, string> = {};
     const later: [string, string][] = [];
@@ -327,7 +332,7 @@ export function importRows({
       const v = (raw[j] ?? "").trim();
       if (!m.target || !v) return;
       const col = cols.get(m.target);
-      const text = cellText(col, v);
+      const text = cellText(col, v, several);
       if (!m.lang || m.lang === language) cells[m.target] = text;
       else {
         // Another language's column: kept beside the grid's value, and the
