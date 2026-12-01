@@ -403,9 +403,11 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   Corte IDH (2,739) pans at 60 fps headless.
 
 ### Creating entities
-Phases 1 to 4 of the entity creation proposal (2026-11-30, six decisions approved by Juan). Every
-route in ends in the single form or in Batch entry's grid; only a background import writes
-without the grid, after the same checks.
+Phases 1 to 4 of the entity creation proposal (2026-11-30, six decisions approved by Juan), with
+the fixes from Review's Phase 3 review. Every route in ends in the single form or in Batch
+entry's grid; only a background import writes without the grid, after the same checks. For the
+real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PATTERNS.md` Part 5
+(the Create menu and the grid).
 - One rule set, `utils/createRules.ts`, for the single form (`MetadataView`), Batch entry's grid,
   Upload and the relationship picker's New entity. Required = the template's Required flag plus
   Title; Description is not required. Values are checked by property type (numeric, date, link),
@@ -493,8 +495,13 @@ without the grid, after the same checks.
     field has a column where the form can edit connections (the Sample); properties that share a
     `connectionKey` are one column. A cell names existing entities by title, several with ";". A
     title that matches none is marked `NewChip` and counted; a title that is part of other titles
-    is "to fix" until the reader picks one or chooses "Create … as a new …". New related entities
-    are created only by Create, through `createEntityAtom` with a title only.
+    is "to fix" until the reader picks one or chooses "Create … as a new …". A title several
+    entities share exactly is "to fix" with one "Use the Person created 2026-11-30" per entity
+    (`BatchRow.picks`, by folded title); nothing is chosen in silence. A title that is another
+    row of the batch (`GridLookups.rowTargets`) links to the entity that row becomes, and the
+    line says which row; a row whose named row is not created in the run stays in the grid.
+    New related entities are created only by Create, through `createEntityAtom` with a title
+    only and `batch`, so they set no Undo of their own: the run's Undo owns them.
   - A thesaurus value its thesaurus lacks is "to fix" with near matches and "Add … to
     <thesaurus>". Add marks the cell new and counts it; the value is written by Create and taken
     back by the batch's Undo.
@@ -526,9 +533,17 @@ without the grid, after the same checks.
     again"; a row the server refuses stays as Not created (`window.__batch` in dev sets
     `batchFailAtom` and `batchRefuseAtom`; there is no server to refuse anything).
   - Close, Escape and × close at once and keep the draft (sessionStorage; the upload manifest in
-    IndexedDB keeps the files' handles). The Beacon gets "Batch entry kept as a draft" with
-    Resume and Discard. After a reload Resume reads the files back through their handles; the
-    ones the browser cannot give back read "File missing" with Add again.
+    IndexedDB keeps the files' handles). There is one draft per collection (`batchDraftsAtom`;
+    `batchDraftAtom` is the shown collection's, which the grid edits): Batch entry in another
+    collection opens that collection's draft and leaves this one as it is. The Beacon gets
+    "Batch entry kept as a draft" per collection (`n-batch-draft:<corpus>`) with Resume and
+    Discard; their `ref` is the collection, and Resume switches the Library to it. After a
+    reload Resume reads the files back through their handles; the ones the browser cannot give
+    back read "File missing" with Add again.
+  - Staged uploads carry their tab's id (sessionStorage): another tab's staged files are set
+    aside on load, never listed as interrupted and never pruned, and are written back into the
+    shared manifest on every save. Pruning keeps every collection's draft files. Reset demo data
+    discards every staged item and file.
   - A run is one batch record (`batchRecordsAtom`): every entity's `intake.batch.id`, one
     notification ("13 entities created", what else was created, rows left; Show them and Undo;
     `Notification.note` states Undo's scope) and one Activity log entry whose detail lists
@@ -537,16 +552,22 @@ without the grid, after the same checks.
     (`showBatchAtom`) clears the Library's filters and ticks the batch's value in the Status
     facet ("Batch · 30 Nov, 14:32", key `batch:<id>` in `libraryStatusFiltersAtom`,
     `LibraryFilterState.batchIds`). Undo (the `uncreate` op with `batch`) also removes the
-    thesaurus values, returns the rows to the draft, turns the card into "Batch undone" and
-    writes a DELETE entry (`batchUndoneAtom`).
+    thesaurus values the run added, except one an entity outside the batch now holds (the card
+    says it was kept and why); returns the rows to their own collection's draft, before what it
+    holds and up to `BATCH_MAX_ROWS` (the note says how many came back); turns the card into
+    "Batch undone"; and writes a DELETE entry (`batchUndoneAtom`). A background import keeps no
+    rows: its Undo says to import the file again. A saved view filtered to a batch that was
+    undone since shows the chip "Batch (undone)", which removes it.
   - `openBatchAtom({ typeId, rows, source, list })` accepts a prefilled row set (`BatchSeedRow`,
     with staged `doc` and `files`, an imported row's `src` and `asNew`): the way in for Upload
     (2+ files), Import and an import's failed rows. With a draft already waiting the rows are
     added after its own, on their template's tab, and that draft opens: nothing typed is
-    replaced. `batchRoomAtom` says how many more rows fit.
+    replaced. `batchRoomAtom` says how many more rows fit. "Fix N rows in the grid" switches to
+    the import's collection first.
   - One write, `commitRowsAtom`, is behind Create and behind every chunk of a background import:
     thesaurus values and related entities first, then the entities, then their files. It
-    records no undo and says nothing; the caller does.
+    records no undo and says nothing; the caller does. Create passes the draft's rows, so
+    row-to-row links resolve; an import's chunks do not.
   - Typed text a display string cannot hold is checked and written by its property type
     (`utils/batchGrid.ts`): a link as `label|url` or the address alone (`linkParts`), a
     geolocation as `lat|lon` or `lat, lon` (`geoParts`), a date range as `from:to`
@@ -565,6 +586,10 @@ without the grid, after the same checks.
   - Phones have no grid. A list draft (`list: true`) opens `BatchListSheet`: one template for
     all files, a card per file (upload, status, Title), the count line and the commit. Upload
     of two or more files opens it; an import never does (on a phone it runs in the background).
+    Its template change moves only the rows it lists, keeping the values the new template has a
+    column for. A grid draft resumed on a phone opens a sheet saying "Batch entry needs a wider
+    screen. Your draft is kept." with Close and Discard draft. A list draft that a desktop
+    Upload or import joins becomes a grid draft.
 - Every path creates through the entity store: the relationship picker's New entity uses
   `createEntityAtom` (template record, intake, recents, Undo). An `uncreate` Undo is refused once
   an entity it created is edited, published (a patch) or linked (a reference at either end).
@@ -1206,7 +1231,8 @@ without the grid, after the same checks.
     `checkRow`): several values with `|`, a multiselect also `;`; a thesaurus value as
     `group::value`; dates dd/mm/yyyy, dd-mm-yyyy or ISO; a range `from:to`; a location
     `lat|lon`; a link `label|url`; relationship values are titles (an unknown one is a new
-    entity, counted; part of a title is "to fix"); a column for another language is kept as
+    entity, counted; part of a title, or the title of several entities, is "to fix", and a
+    background import fails those rows); a column for another language is kept as
     that language's value; an entity has one title. A property with no grid column is named
     and left out.
   - Up to 1,000 rows (`IMPORT_GRID_ROWS`) go to Batch entry's grid as rows from an import

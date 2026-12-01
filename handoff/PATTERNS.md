@@ -673,6 +673,98 @@ cards. See `components/library/MatchOrigin.tsx` and `hiddenMatchOrigin`.
 
 ---
 
+## Part 5 — Creating entities
+
+Uwazi's creation paths (the side panel, Upload PDF(s) to create, Import CSV)
+share nothing: each chooses a template its own way and each applies its own
+required rule. The prototype sends every path through two surfaces, the
+single form and the batch grid, behind one menu. The rules below are what
+those surfaces need to stay one system. Data and server side:
+[`DATA-SEAMS.md`](./DATA-SEAMS.md) §10.
+
+### 5.1 One Create menu, and the button names the template
+
+The Library footer has one split button (`components/library/CreateMenu.tsx`),
+not separate Create, Upload and Import buttons.
+
+- **The main half names what it will make**: "New Diligencia". The template is
+  the one the Library is filtered to, else the last used in this collection,
+  else the collection's only template. With none of those it reads "New
+  entity…" and opens the template list. The template flagged default is never
+  taken in silence: in CEJIL that was Diligencia, and every upload became one.
+- **The chevron opens the rest in two groups**: New entity (the button's
+  template, two other recent ones, "All templates…") and Many at once (Batch
+  entry, Upload files, Import spreadsheet). A waiting batch draft adds a last
+  row, "Resume batch entry · 14 rows, 3 files"; Batch entry then opens that
+  draft too.
+- **Keyboard**: `aria-haspopup="menu"` and `aria-expanded` on the chevron;
+  `role="menu"` with two `role="group"`s; ArrowUp/Down cross both groups,
+  Home/End, Escape closes and returns focus to the chevron; the menu closes
+  when focus leaves it.
+- **Phones** have no grid. The Actions sheet keeps a Create group (New
+  <template>, Another template…, Upload files, Resume upload) and says in one
+  line that Batch entry and spreadsheet import need a wider screen, rather than
+  hiding them.
+
+### 5.2 The batch grid
+
+One grid behind Batch entry, Upload of several files, paste and Import up to
+1,000 rows (`components/library/BatchEntryModal.tsx`, rules in
+`utils/batchGrid.ts`). It shows one row per entity to be created, with every
+problem on its row, before anything is written.
+
+**Layout that never moves.** From the top: template tabs, the grid, the focused
+cell's line (fixed height, `aria-live="polite"`), the counts strip (fixed
+height), the footer. The last three are always mounted; their contents change.
+
+**The counts strip is the review.** Ready, incomplete, to fix, new related
+entities, new thesaurus values, files. "To fix" and "incomplete" go to the
+first such cell; the two "new" counts list what Create will also make. The
+commit names the number it will create ("Create 12 entities"). There is no
+separate review step.
+
+**Nothing is created in silence.**
+- A thesaurus value its thesaurus lacks is "to fix" until the reader chooses
+  "Add … to <thesaurus>" or a near match.
+- A relationship title that matches nothing is marked new and counted. One that
+  is part of several titles, or the exact title of several entities, is "to fix"
+  until the reader picks one ("Use the Person created 12/03/2026").
+- A title that is another row of the batch links to that row's entity, never to
+  a second copy.
+
+**Rows that fail stay.** Create makes the Ready rows (and Incomplete rows from
+files or an import, unless unticked) and leaves the rest in the grid with the
+reason on each. A run that fails creates nothing.
+
+**Grid semantics.** `role="grid"` with `aria-rowcount` and `aria-colcount`;
+rows carry `aria-rowindex`, cells `role="gridcell"` and `aria-colindex`; a
+cell with a problem points at the line with `aria-describedby`. Keys: Tab
+across, Enter and the arrows down and up (Enter on the last row adds one),
+Left/Right leave a cell at its text's edge, Cmd/Ctrl+D fills from above,
+Cmd/Ctrl+Z undoes the last grid edit. Row number, Status and Title are pinned.
+
+**Draw only the rows in view past 50.** With every row mounted a keystroke
+took about 150 ms at 300 rows. Past 50 rows a tab draws the rows in view,
+twelve each side and the focused row; spacer rows keep the scroll height. A
+move to a row that is not drawn scrolls to it first, then focuses it. The row
+checks are cached per row object, so a keystroke re-checks its own row and the
+rows whose relationship cells may name it.
+
+**Closing keeps the work.** Close, Escape and × close at once and keep the
+draft (one per collection) for the session, with Resume and Discard in the
+notifications. Files keep uploading while the rows are reviewed. Nothing typed
+is lost without a question.
+
+**After a run.** One notification ("13 entities created", what else was
+created, rows left) with Show them and Undo, and a line stating Undo's scope:
+until one is edited, linked or published. Undo returns the rows to the draft.
+
+**Status chips** use the semantic colours: Ready green, Incomplete vellum, "N to fix" amber,
+"new" carbon, Not created seal. A cell that blocks its row has the warning
+tint; colour is never the only signal (the chip and the line say it in words).
+
+---
+
 ## Review checklist
 
 Before merging a component onto the 2026 language:
@@ -693,4 +785,8 @@ Before merging a component onto the 2026 language:
 - [ ] Dense rows show WHERE they matched when the row can't; marker reserved by the surface, computed per row, keyboard-reachable, excerpt built lazily
 - [ ] Filter, snippet and mark all read one tokenizer
 - [ ] No raw px in layout; no hex fallbacks in `var()`; no second selected colour
+- [ ] A create control names the template it will use; none is taken from the default flag in silence
+- [ ] A bulk create shows its counts (ready, to fix, new values, new related entities, files) before the commit, keeps the rows it could not create, and gets one notification with Undo and its scope
+- [ ] Nothing is added to a thesaurus or created as a related entity without the reader choosing it
+- [ ] A grid or list past a few dozen editable rows draws only the rows in view, and keeps the focused row drawn
 - [ ] Verified in light **and** dark, and in RTL if the component has directional layout
