@@ -156,7 +156,10 @@ export const newBatchRow = (typeId: string, part: Partial<BatchRow> = {}): Batch
   ...part,
 });
 
-const rowHasContent = (r: BatchRow) => !!r.doc || !!r.files?.length || Object.values(r.cells).some((v) => v.trim());
+export const rowHasContent = (r: BatchRow) => !!r.doc || !!r.files?.length || Object.values(r.cells).some((v) => v.trim());
+/** A row the phone's list sheet shows and creates: one made from a file.
+ *  Rows typed or imported in the grid wait for a wider screen. */
+export const listedRow = (r: BatchRow) => r.origin === "file";
 const fileKeys = (rows: BatchRow[]) => rows.flatMap((r) => [...(r.doc ? [r.doc.key] : []), ...(r.files ?? []).map((f) => f.key)]);
 
 /** What a kept draft holds, for the Create menu's Resume row and the Beacon:
@@ -168,7 +171,7 @@ export const batchDraftSummaryAtom = atom((get) => {
   const rows = d.rows.filter(rowHasContent);
   if (!rows.length) return null;
   const files = fileKeys(rows).length;
-  return { rows: rows.length, files, list: !!d.list, hint: `${plural(rows.length, "row")}${files ? `, ${plural(files, "file")}` : ""}` };
+  return { rows: rows.length, files, list: !!d.list, listed: rows.filter(listedRow).length, hint: `${plural(rows.length, "row")}${files ? `, ${plural(files, "file")}` : ""}` };
 });
 
 export const BATCH_START_ROWS = 10;
@@ -554,8 +557,10 @@ export const commitRowsAtom = atom(
   },
 );
 
-/** Create what the draft's rows allow. */
-export const runBatchAtom = atom(null, (get, set, { language, typeName }: { language: Language; typeName: (typeId: string) => string }): BatchRunResult => {
+/** Create what the draft's rows allow. `only: "listed"`: the phone's list
+ *  sheet creates the file rows it lists, and every other row stays in the
+ *  draft as it is. */
+export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: { language: Language; typeName: (typeId: string) => string; only?: "listed" }): BatchRunResult => {
   const d = get(batchDraftAtom);
   if (!d) return { ok: false, error: "there is no batch to create" };
   if (get(batchFailAtom)) return { ok: false, error: "the server did not answer" };
@@ -590,6 +595,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
     const grid = gridOf(row.typeId);
     const at = (seenOf.get(row.typeId) ?? 0) + 1;
     seenOf.set(row.typeId, at);
+    if (only === "listed" && !listedRow(row)) return;
     const check = checkRow(row, grid, valueOf(row), L, false);
     if (!check.status) return;
     const n = several ? `${typeName(row.typeId)} ${at}` : String(at);

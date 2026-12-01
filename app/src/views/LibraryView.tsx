@@ -2346,9 +2346,9 @@ export function LibraryView() {
                   keepOpen: true,
                 },
                 { label: "Upload files", icon: <Upload size={14} />, hint: "one entity per file", onClick: () => void handleUpload() },
-                // A list-sheet draft that is waiting (phones have no grid, so
-                // a grid's draft is not offered here).
-                ...(batchDraft?.list
+                // A draft with file rows the list sheet can show (phones have
+                // no grid, so a draft of typed rows alone is not offered here).
+                ...(batchDraft?.listed
                   ? [{ label: "Resume upload", icon: <RotateCcw size={14} />, hint: batchDraft.hint, onClick: () => void resumeBatch() }]
                   : []),
               ],
