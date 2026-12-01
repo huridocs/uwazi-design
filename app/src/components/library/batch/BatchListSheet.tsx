@@ -5,19 +5,20 @@ import { ChevronDown, FileText, Film, Image as ImageIcon, Music, Paperclip, Plus
 import type { EntityType } from "../../../data/entities";
 import type { FileKind } from "../../../data/files";
 import type { Language } from "../../../atoms/language";
-import { BATCH_MAX_ROWS, batchDraftAtom, batchOpenAtom, closeBatchAtom, newBatchRow, runBatchAtom, type BatchDraft } from "../../../atoms/batchEntry";
+import { BATCH_MAX_ROWS, batchDraftAtom, batchOpenAtom, closeBatchAtom, discardBatchAtom, newBatchRow, runBatchAtom, type BatchDraft } from "../../../atoms/batchEntry";
 import { libraryEntitiesAtom } from "../../../atoms/dataSource";
 import { recentTemplatesAtom } from "../../../atoms/entityChanges";
 import { retryUploadsAtom, stageUploadsAtom, stagedStatesAtom } from "../../../atoms/fileUploads";
 import { thesauriAtom, thesaurusBindingsAtom } from "../../../atoms/thesauri";
 import { templateMirror } from "../../../data/templates/mirror";
-import { KIND_LABEL, TITLE, checkRow, gridLookups, plural, templateGrid, type BatchRow } from "../../../utils/batchGrid";
+import { KIND_LABEL, TITLE, checkRow, gridLookups, plural, templateGrid, valueColumns, type BatchRow } from "../../../utils/batchGrid";
+import { noStrayWords } from "../../../utils/typography";
 import { fileKindOf, proposedTitle } from "../../../utils/createEntity";
 import { pickFiles } from "../../../utils/pickFiles";
 import { MobileBottomSheet } from "../../layout/MobileBottomSheet";
 import { RowStatusChip } from "../../shared/RowStatusChip";
 import { MODAL_INPUT, MODAL_LABEL } from "../../shared/ModalParts";
-import { BAR_GHOST, COMMIT_FILL } from "../../shared/warmButton";
+import { BAR_DANGER, BAR_GHOST, COMMIT_FILL } from "../../shared/warmButton";
 import { CreateEntityDialog } from "../CreateEntityDialog";
 import { joinLabels } from "../IncompleteMark";
 
@@ -35,7 +36,42 @@ const shapeAtom = selectAtom(stagedStatesAtom, (m) => [...m].map(([k, s]) => `${
 export function BatchListSheet({ types, language }: { types: EntityType[]; language: Language }) {
   const [draft, setDraft] = useAtom(batchDraftAtom);
   if (!draft) return null;
+  // A grid's draft (typed rows, several templates) has no phone form: the
+  // sheet would show part of it and create all of it.
+  if (!draft.list) return <WiderScreenSheet />;
   return <ListSheet draft={draft} setDraft={setDraft} types={types} language={language} />;
+}
+
+/** A grid's draft resumed on a phone: kept as it is, or discarded. */
+function WiderScreenSheet() {
+  const store = useStore();
+  const close = () => store.set(closeBatchAtom);
+  return (
+    <MobileBottomSheet
+      open
+      onClose={close}
+      title="Batch entry"
+      footer={
+        <div data-part="wider-footer" className="flex items-center gap-2 px-4 pt-2 pb-3">
+          <button type="button" onClick={close} className={`me-auto min-h-11 px-4 text-xs font-medium rounded-md cursor-pointer ${BAR_GHOST}`}>
+            Close
+          </button>
+          <button
+            type="button"
+            data-part="batch-discard"
+            onClick={() => store.set(discardBatchAtom)}
+            className={`min-h-11 px-4 text-xs font-medium rounded-md cursor-pointer ${BAR_DANGER}`}
+          >
+            Discard draft
+          </button>
+        </div>
+      }
+    >
+      <p data-part="wider-screen" className="px-4 py-3 text-sm text-ink-secondary">
+        {noStrayWords("Batch entry needs a wider screen. Your draft is kept.")}
+      </p>
+    </MobileBottomSheet>
+  );
 }
 
 function ListSheet({
@@ -77,8 +113,19 @@ function ListSheet({
   const patch = (key: string, fn: (r: BatchRow) => BatchRow) => setDraft((prev) => prev && { ...prev, rows: prev.rows.map((r) => (r.key === key ? fn(r) : r)) });
   const setTemplate = (typeId: string) => {
     setPick(false);
-    // Only the title carries over: the sheet holds no other value.
-    setDraft((prev) => prev && { ...prev, active: typeId, tabs: [typeId], same: {}, rows: prev.rows.map((r) => ({ ...r, typeId, cells: { [TITLE]: r.cells[TITLE] ?? "" }, asNew: undefined })) });
+    // The rows the sheet lists move, keeping the values the new template has
+    // a column for (the grid's move rule); any other row stays as it is.
+    const keep = new Set(valueColumns(templateGrid(corpus, typeId, language)).map((c) => c.id));
+    const listed = new Set(rows.map((r) => r.key));
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const next = prev.rows.map((r) =>
+        listed.has(r.key)
+          ? { ...r, typeId, asNew: undefined, refused: undefined, cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => keep.has(k))) }
+          : r,
+      );
+      return { ...prev, active: typeId, tabs: [...new Set([typeId, ...next.filter((r) => !listed.has(r.key)).map((r) => r.typeId)])], rows: next };
+    });
   };
   const addFiles = async () => {
     const picked = await pickFiles();
