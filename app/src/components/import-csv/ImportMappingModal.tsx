@@ -266,6 +266,16 @@ export function ImportMappingModal({
           )}
         </span>
       </div>
+      {(file.encoding || file.csv.openQuote) && (
+        <div data-part="file-notes" role="note" className="bleed shrink-0 py-2 space-y-1 border-b border-border text-xs text-warning-label text-pretty">
+          {file.encoding && <p>Read as Windows (Western) encoding; save as CSV UTF-8 to avoid&nbsp;this.</p>}
+          {file.csv.openQuote && (
+            <p>
+              Row {file.csv.openQuote.toLocaleString()} opens a quote that never closes, so every row after it was read into one cell. Close the quote and choose the file&nbsp;again.
+            </p>
+          )}
+        </div>
+      )}
       <div className="bleed flex-1 min-h-0 overflow-auto py-4 space-y-3">
         <ColumnMapping columns={columns} targets={targets} onTarget={setTarget} label={`Columns of ${file.name}`} />
         <p className="text-xs text-ink-tertiary text-pretty">

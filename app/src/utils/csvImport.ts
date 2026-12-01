@@ -18,7 +18,7 @@ import {
 } from "./batchGrid";
 import { templateFields } from "./createEntity";
 import { foldLabel, valueKindOf } from "./createRules";
-import { csvText, looksBinary, openZip, parseCsv, type ParsedCsv, type ZipArchive } from "./csvParse";
+import { csvText, decodeCsv, garbled, looksBinary, openZip, parseCsv, type ParsedCsv, type ZipArchive } from "./csvParse";
 import { parseDateValue } from "./dateValue";
 
 /** Import spreadsheet's rules, apart from its drawing: reading the file,
@@ -46,6 +46,8 @@ export interface ImportFile {
   /** Files in folders inside the ZIP: Uwazi skips them, so they are counted
    *  and not used. */
   nested?: number;
+  /** The bytes were not UTF-8 and were read as Windows-1252. */
+  encoding?: "windows-1252";
 }
 
 export type ImportRead = { ok: true; file: ImportFile } | { ok: false; error: string };
@@ -53,7 +55,7 @@ export type ImportRead = { ok: true; file: ImportFile } | { ok: false; error: st
 /** Read a chosen file. Every refusal names the file and what to do. */
 export async function readImportFile(f: File): Promise<ImportRead> {
   const name = f.name;
-  let text: string;
+  let bytes: Uint8Array;
   let zip: ZipArchive | undefined;
   if (/\.zip$/i.test(name)) {
     try {
@@ -71,8 +73,9 @@ export async function readImportFile(f: File): Promise<ImportRead> {
           ? `import.csv is inside a folder in “${name}”. Put it at the root of the ZIP, beside the files.`
           : `“${name}” has no import.csv at its root. The spreadsheet must have that name.`,
       };
-    text = await csv.text();
-  } else text = await f.text();
+    bytes = new Uint8Array(await csv.arrayBuffer());
+  } else bytes = new Uint8Array(await f.arrayBuffer());
+  const { text, encoding } = decodeCsv(bytes);
   if (looksBinary(text)) return { ok: false, error: `“${zip ? "import.csv" : name}” does not read as text. Save the spreadsheet as CSV (UTF-8) and choose it again.` };
   const csv = parseCsv(text);
   if (!csv.header.some(Boolean)) return { ok: false, error: `“${name}” is empty.` };
@@ -81,7 +84,13 @@ export async function readImportFile(f: File): Promise<ImportRead> {
   const root = zip ? zip.names.filter((n) => !n.includes("/") && n.toLowerCase() !== "import.csv") : undefined;
   return {
     ok: true,
-    file: { name, size: f.size, csv, ...(zip ? { zip, zipFiles: root, nested: zip.names.filter((n) => n.includes("/")).length } : {}) },
+    file: {
+      name,
+      size: f.size,
+      csv,
+      ...(zip ? { zip, zipFiles: root, nested: zip.names.filter((n) => n.includes("/")).length } : {}),
+      ...(encoding === "windows-1252" ? { encoding } : {}),
+    },
   };
 }
 
@@ -326,7 +335,7 @@ export function importRows({
       const v = cells[id];
       if (!v || col?.kind !== "field") continue;
       const labels = col.field.type === "multiselect" ? splitValues(v) : [v];
-      const unknown = labels.filter((x) => !L.option(typeId, col.field, x)).map(foldLabel);
+      const unknown = labels.filter((x) => !L.option(typeId, col.field, x) && !garbled(x)).map(foldLabel);
       if (unknown.length) row.asNew = { ...row.asNew, [id]: unknown };
     }
     return row;
@@ -545,7 +554,21 @@ export function analyseImport({
     const f = col.field;
     if (f.type === "select" || f.type === "multiselect") {
       const t = L.thesaurus(grid.typeId, f)?.name ?? col.label;
-      if (unknown.size) return { tone: "warn", text: `${plural(unknown.size, "value")} ${unknown.size === 1 ? "is" : "are"} not in ${t}: ${quoted([...unknown])}.`, add: { colId: col.id, n: unknown.size, thesaurus: t, on: false } };
+      if (unknown.size) {
+        // A value with "�" was not read right: it is never offered.
+        const bad = [...unknown].filter(garbled);
+        const on = addNew.has(col.id);
+        const addable = on ? added.size : unknown.size - bad.length;
+        const unread = `${bad.length === 1 ? "“" + bad[0] + "” has" : `${bad.length.toLocaleString()} values have`} a character that was not read (“\uFFFD”); fix the file's encoding.`;
+        return {
+          tone: "warn",
+          text:
+            on && added.size
+              ? `${plural(added.size, "value")} will be added to ${t}: ${quoted([...added])}. ${unread}`
+              : `${plural(unknown.size, "value")} ${unknown.size === 1 ? "is" : "are"} not in ${t}: ${quoted([...unknown])}.${bad.length ? ` ${unread}` : ""}`,
+          ...(addable ? { add: { colId: col.id, n: addable, thesaurus: t, on } } : {}),
+        };
+      }
       if (added.size) return { tone: "new", text: `${plural(added.size, "value")} will be added to ${t}: ${quoted([...added])}.`, ...(addNew.has(col.id) ? { add: { colId: col.id, n: added.size, thesaurus: t, on: true } } : {}) };
     } else if (bad) {
       const kind = valueKindOf(f);

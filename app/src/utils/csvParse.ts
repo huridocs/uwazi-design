@@ -12,6 +12,9 @@ export interface ParsedCsv {
   rows: string[][];
   line: number[];
   delimiter: "," | ";" | "\t";
+  /** The row whose quote never closes: every later row was read into one
+   *  of its cells. */
+  openQuote?: number;
 }
 
 /** The delimiter of a CSV, read from its first line outside quotes: the one
@@ -39,6 +42,7 @@ export function parseCsv(input: string): ParsedCsv {
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let quoteAt = 0;
   let n = 1;
   const endRow = () => {
     row.push(cell);
@@ -62,6 +66,7 @@ export function parseCsv(input: string): ParsedCsv {
     } else if (ch === '"' && !cell.trim()) {
       cell = "";
       quoted = true;
+      quoteAt = n;
     } else if (ch === delimiter) {
       row.push(cell);
       cell = "";
@@ -78,6 +83,7 @@ export function parseCsv(input: string): ParsedCsv {
     rows: all.slice(1).map((r) => Array.from({ length: Math.max(width, r.length) }, (_, j) => (r[j] ?? "").trim())),
     line: lines.slice(1),
     delimiter,
+    ...(quoted ? { openQuote: quoteAt } : {}),
   };
 }
 
@@ -87,6 +93,22 @@ export const csvCell = (v: string | number): string => {
   return /[",;\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export const csvText = (rows: (string | number)[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+
+/** A spreadsheet's bytes as text. UTF-8 when they are valid UTF-8 (a byte
+ *  order mark is dropped); otherwise Windows-1252, what Excel's "CSV (Comma
+ *  delimited)" writes on Windows. Reading those bytes as UTF-8 would turn
+ *  every accented letter into "�". */
+export function decodeCsv(bytes: Uint8Array): { text: string; encoding: "utf-8" | "windows-1252" } {
+  try {
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding: "utf-8" };
+  } catch {
+    return { text: new TextDecoder("windows-1252").decode(bytes), encoding: "windows-1252" };
+  }
+}
+
+/** A value with a character that was not read ("�"): never a thesaurus
+ *  value. */
+export const garbled = (v: string) => v.includes("\uFFFD");
 
 /** Whether a file's bytes read as text. A PDF renamed to .csv, or anything
  *  with control characters, is not a spreadsheet. */

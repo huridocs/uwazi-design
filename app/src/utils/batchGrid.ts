@@ -607,7 +607,8 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         message: `“${bad}” is not a value of ${col.label}.`,
         actions: [
           ...(suggest ? near(options.map((o) => ({ label: o.label, fold: foldLabel(o.label) })), bad) : []).map((s) => ({ kind: "use" as const, label: `Use “${s}”`, from: bad, to: s })),
-          ...(t ? [{ kind: "as-new" as const, label: `Add “${bad}” to ${t.name}`, to: bad, adds: true }] : []),
+          // "�" is a character the file's reading lost: never a value.
+          ...(t && !bad.includes("\uFFFD") ? [{ kind: "as-new" as const, label: `Add “${bad}” to ${t.name}`, to: bad, adds: true }] : []),
         ],
       };
     return {
