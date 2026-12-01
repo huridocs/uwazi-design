@@ -506,7 +506,7 @@ export function analyseImport({
         for (const n of m.target === ZIP_FILE ? (names.doc ? [names.doc] : []) : names.attachments) if (zipFiles && !zipFiles.has(n)) gone.add(n);
       }
       if (gone.size) return { tone: "warn", text: `${plural(gone.size, "file")} ${gone.size === 1 ? "is" : "are"} not at the root of the ZIP: ${quoted([...gone])}.` };
-      return { tone: "ok", text: filled ? `All ${plural(filled, "row")} name a file in the ZIP.` : "No values." };
+      return { tone: "ok", text: filled === 1 ? "The row names a file in the ZIP." : filled ? `All ${plural(filled, "row")} name a file in the ZIP.` : "No values." };
     }
     const col = grid.columns.find((c) => c.id === m.target);
     if (!col) return { tone: "skip", text: "Not imported." };
@@ -553,7 +553,7 @@ export function analyseImport({
       first ??= { row: row.src?.row ?? i + 2, value: v };
     });
     const firstText = first ? ` First: row ${(first as { row: number }).row}, “${(first as { value: string }).value}”.` : "";
-    if (col.kind === "title") return bad ? { tone: "warn", text: `${plural(bad, "row")} ${bad === 1 ? "has" : "have"} no title. ${held(bad)}` } : { tone: "ok", text: `All ${plural(filled, "row")} have a title.` };
+    if (col.kind === "title") return bad ? { tone: "warn", text: `${plural(bad, "row")} ${bad === 1 ? "has" : "have"} no title. ${held(bad)}` } : { tone: "ok", text: filled === 1 ? "The row has a title." : `All ${plural(filled, "row")} have a title.` };
     if (col.kind === "relation") {
       const target = L.typeName(col.targetTypeId);
       if (twins.size) return { tone: "warn", text: `${quoted([...twins])} ${twins.size === 1 ? "is" : "are"} the title of more than one ${target}${job ? ": those rows are not imported" : "; choose which in the grid"}.` };
@@ -600,7 +600,7 @@ export function analyseImport({
       return { tone: "warn", text: `${what}${firstText}` };
     }
     if (missing) return { tone: "info", text: `${plural(missing, "row")} ${missing === 1 ? "has" : "have"} no value. ${col.label} is required: ${missing === 1 ? "it is" : "they are"} created as Incomplete.` };
-    return { tone: "ok", text: filled ? `All ${plural(filled, "value")} fit.` : "No values." };
+    return { tone: "ok", text: filled === 1 ? "The value fits." : filled ? `All ${plural(filled, "value")} fit.` : "No values." };
   });
   return { reports, dry, problems };
 }

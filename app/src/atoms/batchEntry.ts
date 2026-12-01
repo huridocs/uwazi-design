@@ -670,6 +670,18 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
 
   const countOf = (rows: BatchRow[]): [string, number][] => [...new Set(rows.map((r) => r.typeId))].map((t) => [typeName(t), rows.filter((r) => r.typeId === t).length]);
   const allRows = [...(joined?.rows ?? []), ...go.map((g) => g.row)];
+  // Counts are of entities created: a row that updated an entity is counted
+  // as an update, the same in the grid's line, the notification and the log.
+  const updatedIds = new Set(out.updated);
+  const made = go.filter((g) => !updatedIds.has(out.ids.get(g.row.key) ?? ""));
+  const runCounts = countOf(made.map((g) => g.row));
+  const counts = [...(joined?.counts ?? [])];
+  for (const [name, k] of runCounts) {
+    const at = counts.findIndex(([x]) => x === name);
+    if (at < 0) counts.push([name, k]);
+    else counts[at] = [name, counts[at][1] + k];
+  }
+  const updatedLine = out.updated.length ? `${plural(out.updated.length, "entity", "entities")} updated` : "";
   const record: BatchRecord = {
     id: batchId,
     corpus,
@@ -677,7 +689,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     source: d.source,
     ids: [...(joined?.ids ?? []), ...out.created],
     ...((joined?.updated ?? 0) + out.updated.length ? { updated: (joined?.updated ?? 0) + out.updated.length } : {}),
-    counts: countOf(allRows),
+    counts,
     incomplete: (joined?.incomplete ?? 0) + go.filter((g) => g.incomplete).length,
     related: [...(joined?.related ?? []), ...related],
     values: [...(joined?.values ?? []), ...values],
@@ -688,7 +700,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
 
   const n = allRows.length - (record.updated ?? 0);
   const detail = [
-    `${byTemplateText(record.counts)}, ${sourceText(record.source)}.`,
+    `${byTemplateText(record.counts) || "None created"}, ${sourceText(record.source)}.`,
     record.updated ? `${plural(record.updated, "row")} updated an existing entity.` : "",
     record.incomplete ? `${record.incomplete.toLocaleString()} ${record.incomplete === 1 ? "is" : "are"} Incomplete.` : "",
     relatedLine(record),
@@ -713,17 +725,16 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     },
     ...prev.filter((x) => x.id !== `n-${batchId}`),
   ]);
-  const runCounts = countOf(go.map((g) => g.row));
   set(appendActivityAtom, {
     method: "CREATE",
-    summary: `Batch entry: ${plural(go.length, "entity", "entities")} created ${sourceText(d.source)}`,
+    summary: `Batch entry: ${plural(made.length, "entity", "entities")} created${updatedLine ? `, ${updatedLine}` : ""} ${sourceText(d.source)}`,
     domain: "batch",
     targetId: batchId,
     scope: corpus,
     batch: {
       id: batchId,
       source: capital(sourceText(d.source).replace(/^from /, "")),
-      entities: `${byTemplateText(runCounts)}${go.some((g) => g.incomplete) ? ` (${go.filter((g) => g.incomplete).length} Incomplete)` : ""}`,
+      entities: `${byTemplateText(runCounts) || "None"}${out.updated.length ? `, ${out.updated.length.toLocaleString()} updated` : ""}${go.some((g) => g.incomplete) ? ` (${go.filter((g) => g.incomplete).length} Incomplete)` : ""}`,
       also:
         [
           related.length ? `${plural(related.length, "related entity", "related entities")}: ${related.map((r) => `${r.title} (${r.typeName})`).join(", ")}.` : "",
@@ -749,7 +760,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     created: go.length,
     batchId,
     left,
-    line: `${plural(go.length, "entity", "entities")} created as ${byTemplateText(runCounts).replace(/\d[\d,.]* /g, "")}.${left ? ` ${plural(left, "row")} ${left === 1 ? "is" : "are"} left to fix.` : ""}`,
+    line: `${[made.length ? `${plural(made.length, "entity", "entities")} created as ${byTemplateText(runCounts).replace(/\d[\d,.]* /g, "")}` : "", updatedLine].filter(Boolean).join(", ")}.${left ? ` ${plural(left, "row")} ${left === 1 ? "is" : "are"} left to fix.` : ""}`,
   };
 });
 

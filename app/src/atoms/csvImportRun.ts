@@ -294,7 +294,8 @@ export const importFinishAtom = atom(null, (get, set, { id, outcome }: { id: str
       source,
       ids: p.created,
       ...(p.updated.length ? { updated: p.updated.length } : {}),
-      counts: [[typeName, rows + p.updated.length]],
+      // Entities created: updates are counted apart, as `updated`.
+      counts: rows ? [[typeName, rows]] : [],
       incomplete: p.incomplete,
       related: p.related,
       values: p.values,
