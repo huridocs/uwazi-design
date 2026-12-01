@@ -63,6 +63,13 @@ export const libraryEntitiesAtom = atom<Entity[]>((get) => {
   return overlaid(get(corpusOverlayAtom(source)), seedFor(source, get));
 });
 
+/** One collection's entities, whatever the Library shows: for work that
+ *  belongs to a collection and outlives a switch (a background import). */
+export const corpusEntitiesAtom = atomFamily((corpus: DataSource) =>
+  // The collection shown: the Library's own list, so its caches are shared.
+  atom<Entity[]>((get) => (get(dataSourceAtom) === corpus ? get(libraryEntitiesAtom) : applyOverlay(get(corpusOverlayAtom(corpus)), seedFor(corpus, get)))),
+);
+
 /** The last overlay applied, by its inputs' identity. Split's right pane
  *  evaluates this atom in its own scope; with the same overlay and corpus it
  *  gets the same array, and every cache keyed on the array is shared. */

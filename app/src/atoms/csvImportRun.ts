@@ -2,7 +2,7 @@ import { atom } from "jotai";
 import type { Language } from "./language";
 import { appendActivityAtom } from "./activityLog";
 import { batchRecordsAtom, commitRowsAtom, openBatchAtom, type BatchRecord } from "./batchEntry";
-import { dataSourceAtom, libraryEntitiesAtom, type DataSource } from "./dataSource";
+import { corpusEntitiesAtom, dataSourceAtom, type DataSource } from "./dataSource";
 import { createEntityAtom, leadRecents, newBatchId, recordCreatedUndoAtom } from "./entityChanges";
 import { stageUploadsAtom, stagedStatesAtom } from "./fileUploads";
 import { switchDataSourceAtom } from "./library";
@@ -85,7 +85,8 @@ const lookupsOf = (get: Getter, p: ImportPayload) =>
     language: p.language,
     thesauri: get(thesauriAtom(p.corpus)),
     bindings: get(thesaurusBindingsAtom(p.corpus)),
-    entities: get(libraryEntitiesAtom),
+    // The import's own collection: the Library may show another by now.
+    entities: get(corpusEntitiesAtom(p.corpus)),
     staged: get(stagedStatesAtom),
     typeName: typeNameOf(p.corpus),
   });

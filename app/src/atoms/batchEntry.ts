@@ -1,7 +1,7 @@
 import { atom } from "jotai";
 import type { Language } from "./language";
 import { appendActivityAtom } from "./activityLog";
-import { dataSourceAtom, libraryEntitiesAtom, type DataSource } from "./dataSource";
+import { corpusEntitiesAtom, dataSourceAtom, libraryEntitiesAtom, type DataSource } from "./dataSource";
 import {
   createEntitiesAtom,
   createEntityAtom,
@@ -455,7 +455,9 @@ export const commitRowsAtom = atom(
         language,
         thesauri: get(thesauriAtom(corpus)),
         bindings: get(thesaurusBindingsAtom(corpus)),
-        entities: get(libraryEntitiesAtom),
+        // The rows' collection, which a background import's may not be the
+        // one shown.
+        entities: get(corpusEntitiesAtom(corpus)),
         staged: get(stagedStatesAtom),
         typeName,
         rows,
