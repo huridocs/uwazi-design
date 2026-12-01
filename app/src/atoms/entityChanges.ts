@@ -85,6 +85,12 @@ export type UndoOp =
        *  the record it was opened on): they do not count as linking the
        *  entity, and undo takes them out with it. */
       ownRefIds?: string[];
+      /** Entities the run updated rather than created (an import's `id`
+       *  column), with the entities their relationship fields connected to
+       *  as the run wrote them. Undo keeps them and their values but takes
+       *  out their connections to the entities it removes; a connection to
+       *  one of those made later, anywhere else, holds the Undo back. */
+      links?: Record<string, string[]>;
     }
   | {
       ref: string;
@@ -165,6 +171,13 @@ export const undoConflictsAtom = atom((get) => {
       if (ids.has(r.sourceEntityId)) linked.add(r.sourceEntityId);
       if (ids.has(r.targetEntityId)) linked.add(r.targetEntityId);
     }
+    // A relationship field of an entity outside the run that connects to
+    // one of its entities, other than the connections the run itself wrote.
+    for (const [id, rec] of Object.entries(o.records)) {
+      if (ids.has(id)) continue;
+      const wrote = new Set(op.links?.[id] ?? []);
+      for (const to of connectionsOf(rec)) if (ids.has(to) && !wrote.has(to)) linked.add(to);
+    }
     return op.ids.filter((id) => o.patched[id] !== op.baseline?.[id] || linked.has(id)).length;
   }
   const o = get(overlayValueAtom)[op.corpus];
@@ -176,6 +189,23 @@ export const undoConflictsAtom = atom((get) => {
       (e.wrotePatch && o.patched[e.id] !== e.wrotePatch) || (e.wroteMembers && access[e.id] !== e.wroteMembers),
   ).length;
 });
+
+/** Every entity a record's relationship fields connect to, in any language. */
+function connectionsOf(rec: EntityRecord): string[] {
+  const out = new Set<string>();
+  for (const fields of Object.values(rec.metadata ?? {})) for (const f of fields ?? []) if (f.type === "relationship") for (const id of f.connectedEntityIds) out.add(id);
+  return [...out];
+}
+/** The record with its relationship fields' connections to `gone` taken out. */
+function withoutConnections(rec: EntityRecord, gone: ReadonlySet<string>): EntityRecord {
+  const metadata = Object.fromEntries(
+    Object.entries(rec.metadata).map(([lang, fields]) => [
+      lang,
+      (fields ?? []).map((f) => (f.type === "relationship" && f.connectedEntityIds.some((id) => gone.has(id)) ? { ...f, connectedEntityIds: f.connectedEntityIds.filter((id) => !gone.has(id)) } : f)),
+    ]),
+  ) as EntityRecord["metadata"];
+  return { ...rec, metadata };
+}
 
 /** Undo the operation `ref` names — only while it is still the latest, and
  *  only while nothing written since touches the same entities. */
@@ -212,6 +242,12 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
       updateCorpus(prev, op.corpus, (o) => {
         const records = { ...o.records };
         for (const id of op.ids) delete records[id];
+        // The entities the run updated keep their values, less their
+        // connections to the entities removed here.
+        for (const id of Object.keys(op.links ?? {})) {
+          const rec = records[id];
+          if (rec && connectionsOf(rec).some((to) => gone.has(to))) records[id] = withoutConnections(rec, gone);
+        }
         return { ...o, created: o.created.filter((e) => !gone.has(e.id)), records };
       }),
     );
@@ -893,11 +929,21 @@ export const discardDraftAtom = atom(null, (get, set, id: string) => {
  *  read as an edit. Returns the ref the notification's Undo names. */
 export const recordCreatedUndoAtom = atom(
   null,
-  (get, set, { corpus, ids, batch }: { corpus: Corpus; ids: string[]; /** A Batch entry run's id. */ batch?: string }): string => {
+  (
+    get,
+    set,
+    {
+      corpus,
+      ids,
+      batch,
+      updated = [],
+    }: { corpus: Corpus; ids: string[]; /** A Batch entry run's id. */ batch?: string; /** Entities the run updated (see `links`). */ updated?: string[] },
+  ): string => {
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
-    const patched = get(overlayValueAtom)[corpus].patched;
+    const { patched, records } = get(overlayValueAtom)[corpus];
     const baseline = Object.fromEntries(ids.map((id) => [id, patched[id]]));
+    const links = Object.fromEntries(updated.map((id) => [id, records[id] ? connectionsOf(records[id]) : []]));
     // A second run of the same batch joins the first: one Undo for both,
     // each entity against the baseline its own run left.
     const was = get(undoOpAtom);
@@ -909,6 +955,7 @@ export const recordCreatedUndoAtom = atom(
       ids: joins ? [...joins.ids, ...ids] : ids,
       baseline: joins ? { ...joins.baseline, ...baseline } : baseline,
       ...(batch ? { batch } : {}),
+      ...(updated.length || joins?.links ? { links: { ...joins?.links, ...links } } : {}),
     });
     return ref;
   },

@@ -44,7 +44,8 @@ export interface ImportPayload {
 interface Running extends ImportPayload {
   batchId: string;
   created: string[];
-  updated: number;
+  /** Entities `id` rows updated. */
+  updated: string[];
   incomplete: number;
   files: number;
   related: BatchRecord["related"];
@@ -61,7 +62,7 @@ interface Running extends ImportPayload {
 const running = new Map<string, Running>();
 
 export const holdImport = (id: string, p: ImportPayload) =>
-  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: 0, incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false, cancelled: false });
+  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: [], incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false, cancelled: false });
 /** Whether the page still has the import's rows (false after a reload, and
  *  for the Sample's seeded imports, which never had a file). */
 export const hasImportRows = (id: string) => running.has(id);
@@ -212,7 +213,7 @@ export const importChunkAtom = atom(null, async (get, set, { id, from, to }: { i
       p.created.push(...out.created);
       p.related.push(...out.related);
       p.values.push(...out.values);
-      p.updated += out.updated.length;
+      p.updated.push(...out.updated);
       p.files += out.files;
       p.incomplete += incomplete;
       created = out.created.length - out.related.length;
@@ -234,15 +235,15 @@ export const importFinishAtom = atom(null, (_get, set, { id, outcome }: { id: st
   const rows = p.created.length - p.related.length;
   const failed = p.failed.length;
   const source = { kind: "import" as const, name: p.filename };
-  if (p.created.length || p.updated) {
+  if (p.created.length || p.updated.length) {
     const record: BatchRecord = {
       id: p.batchId,
       corpus: p.corpus,
       at: Date.now(),
       source,
       ids: p.created,
-      ...(p.updated ? { updated: p.updated } : {}),
-      counts: [[typeName, rows + p.updated]],
+      ...(p.updated.length ? { updated: p.updated.length } : {}),
+      counts: [[typeName, rows + p.updated.length]],
       incomplete: p.incomplete,
       related: p.related,
       values: p.values,
@@ -251,16 +252,16 @@ export const importFinishAtom = atom(null, (_get, set, { id, outcome }: { id: st
     };
     set(batchRecordsAtom, (prev) => [record, ...prev.filter((r) => r.id !== p.batchId)]);
     if (rows) leadRecents(set, p.corpus, p.typeId);
-    const ref = p.created.length ? set(recordCreatedUndoAtom, { corpus: p.corpus, ids: p.created, batch: p.batchId }) : null;
+    const ref = p.created.length ? set(recordCreatedUndoAtom, { corpus: p.corpus, ids: p.created, batch: p.batchId, updated: p.updated }) : null;
     const how = outcome === "completed" ? "" : outcome === "cancelled" ? " before the import was cancelled" : " before the import stopped";
     set(notificationsAtom, (prev) => [
       {
         id: `n-${p.batchId}`,
         kind: failed || outcome !== "completed" ? ("warning" as const) : ("success" as const),
-        title: rows || !p.updated ? `${plural(rows, "entity", "entities")} created` : `${plural(p.updated, "entity", "entities")} updated`,
+        title: rows || !p.updated.length ? `${plural(rows, "entity", "entities")} created` : `${plural(p.updated.length, "entity", "entities")} updated`,
         detail: [
           `${rows ? `${rows.toLocaleString()} ${typeName}` : "None created"} from ${p.filename}${how}.`,
-          p.updated ? `${plural(p.updated, "row")} updated an existing entity.` : "",
+          p.updated.length ? `${plural(p.updated.length, "row")} updated an existing entity.` : "",
           p.incomplete ? `${p.incomplete.toLocaleString()} ${p.incomplete === 1 ? "is" : "are"} Incomplete.` : "",
           p.related.length ? `Also created: ${plural(p.related.length, "related entity", "related entities")}.` : "",
           p.values.length ? `${plural(p.values.length, "thesaurus value")} added.` : "",
@@ -268,7 +269,7 @@ export const importFinishAtom = atom(null, (_get, set, { id, outcome }: { id: st
         ]
           .filter(Boolean)
           .join(" "),
-        note: ref ? `Undo removes ${p.created.length === 1 ? "it" : "all of them"}. It works until one is edited, linked or published.${p.updated ? " Updated entities keep their new values." : ""}` : undefined,
+        note: ref ? `Undo removes ${p.created.length === 1 ? "it" : "all of them"}. It works until one is edited, linked or published.${p.updated.length ? " Updated entities keep their new values." : ""}` : undefined,
         time: Date.now(),
         read: false,
         actions: [{ label: "Show them", kind: "batch-show" as const, ref: p.batchId }, ...(ref ? [{ label: "Undo", kind: "undo" as const, ref }] : [])],
@@ -285,7 +286,7 @@ export const importFinishAtom = atom(null, (_get, set, { id, outcome }: { id: st
     batch: {
       id: p.batchId,
       source: p.filename,
-      entities: `${byTemplateText([[typeName, rows]]) || "None"}${p.updated ? `, ${p.updated.toLocaleString()} updated` : ""}${p.incomplete ? ` (${p.incomplete} Incomplete)` : ""}`,
+      entities: `${byTemplateText([[typeName, rows]]) || "None"}${p.updated.length ? `, ${p.updated.length.toLocaleString()} updated` : ""}${p.incomplete ? ` (${p.incomplete} Incomplete)` : ""}`,
       also:
         [
           p.related.length ? `${plural(p.related.length, "related entity", "related entities")}: ${p.related.slice(0, 20).map((r) => `${r.title} (${r.typeName})`).join(", ")}${p.related.length > 20 ? "…" : ""}.` : "",

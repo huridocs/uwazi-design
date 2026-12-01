@@ -657,7 +657,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   // The open tab's template leads the collection's recents.
   for (const t of [...new Set(go.map((g) => g.row.typeId))].filter((t) => t !== d.active)) leadRecents(set, corpus, t);
   if (go.some((g) => g.row.typeId === d.active)) leadRecents(set, corpus, d.active);
-  const ref = set(recordCreatedUndoAtom, { corpus, ids: out.created, batch: batchId });
+  const ref = set(recordCreatedUndoAtom, { corpus, ids: out.created, batch: batchId, updated: out.updated });
 
   const gone = new Set(go.map((g) => g.row.key));
   const kept = d.rows.filter((r) => !gone.has(r.key)).map((r) => (refused.has(r.key) ? { ...r, refused: refused.get(r.key) } : r));
