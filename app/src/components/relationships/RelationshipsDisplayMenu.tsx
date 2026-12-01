@@ -61,9 +61,13 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
   const [open, setOpen] = useState(false);
 
   const isGraph = isUngroupedView(view);
+  // The outline groups by template fields and draws one density: only Sort
+  // applies to it.
+  const isOutline = view === "outline";
   const grouped = groupBy !== "none";
-  const showThenBy = grouped && !isGraph;
-  const showDensity = !isGraph;
+  const showGroupBy = !isOutline;
+  const showThenBy = grouped && !isGraph && !isOutline;
+  const showDensity = !isGraph && !isOutline;
 
   // "Off its DEFAULT", not "off some notional zero". `groupBy` starts at
   // `relation-type`, so testing `grouped` (i.e. `!== "none"`) lit the dot on
@@ -72,7 +76,7 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
   // the same condition that RENDERS its row, so the dot never points at a
   // control this view mode hides.
   const modified =
-    groupBy !== DEFAULT_GROUP_BY ||
+    (showGroupBy && groupBy !== DEFAULT_GROUP_BY) ||
     (showThenBy && subGroupBy !== DEFAULT_SUB_GROUP_BY) ||
     sortOrder !== defaultSortFor(view) ||
     (showDensity && zoom !== DEFAULT_ZOOM);
@@ -119,18 +123,20 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
             className="absolute end-0 mt-1 z-40 w-[17rem] rounded-md bg-paper p-1.5 animate-fade-in-up"
             style={{ border: "1px solid var(--border-primary)", boxShadow: "0 6px 18px rgba(0,0,0,0.12)" }}
           >
-            <Row label="Group by">
-              <Select
-                value={groupBy}
-                onChange={(v) => {
-                  setGroupBy(v as GroupBy);
-                  if (v === subGroupBy) setSubGroupBy("none");
-                }}
-                ariaLabel="Group by"
-                align="end"
-                options={groupOptions(subGroupBy)}
-              />
-            </Row>
+            {showGroupBy && (
+              <Row label="Group by">
+                <Select
+                  value={groupBy}
+                  onChange={(v) => {
+                    setGroupBy(v as GroupBy);
+                    if (v === subGroupBy) setSubGroupBy("none");
+                  }}
+                  ariaLabel="Group by"
+                  align="end"
+                  options={groupOptions(subGroupBy)}
+                />
+              </Row>
+            )}
 
             {showThenBy && (
               <Row label="Then by">

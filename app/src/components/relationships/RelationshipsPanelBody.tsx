@@ -18,6 +18,7 @@ import {
 import { RelationshipsTreeView } from "./RelationshipsTreeView";
 import { RelationshipsGraphView } from "./RelationshipsGraphView";
 import { WhenBody } from "./when/WhenBody";
+import { OutlineView } from "./OutlineView";
 import { RelationshipRow } from "./RelationshipRow";
 import { countOf, deriveHubs, type Hub } from "../../utils/relationships";
 import type { GroupBy } from "../../atoms/filters";
@@ -225,6 +226,8 @@ export function RelationshipsPanelBody({ onDelete, scrollBgClass, lead }: Props)
         </p>
       </div>
     );
+  } else if (view === "outline") {
+    body = <OutlineView onDelete={onDelete} />;
   } else if (groupBy === "none") {
     // The cap counts rows; "Show more" counts the references not yet drawn.
     const shown = flatItems.slice(0, listLimit);

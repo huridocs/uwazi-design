@@ -152,8 +152,9 @@ export function groupShapeLabel(title: string, s: GroupShape, by: GroupBy): stri
 }
 
 /** The title line's end: the evidence mix and the direction. A fixed slot, so
- *  the titles' ends line up down the list. */
-export function GroupShapeEnd({ shape }: { shape: GroupShape }) {
+ *  the titles' ends line up down the list. `direction={false}` leaves the glyph
+ *  out where the group's name says it (the outline's "Listed as" groups). */
+export function GroupShapeEnd({ shape, direction = true }: { shape: GroupShape; direction?: boolean }) {
   const rated = STATUS_ORDER.reduce((n, v) => n + shape.status[v], 0);
   const mix = STATUS_ORDER.filter((v) => shape.status[v])
     .map((v) => `${shape.status[v]} ${VERIFICATION_LABEL[v].toLowerCase()}`)
@@ -173,7 +174,7 @@ export function GroupShapeEnd({ shape }: { shape: GroupShape }) {
           )}
         </span>
       )}
-      {shape.direction && <DirectionGlyph direction={shape.direction} />}
+      {direction && shape.direction && <DirectionGlyph direction={shape.direction} />}
     </span>
   );
 }
@@ -194,7 +195,6 @@ export function GroupShapeLine({
   compact?: boolean;
 }) {
   const names = shape.members.slice(0, 6);
-  const width = domain && shape.span ? Math.max(1, domain.to - domain.from) : 1;
   return (
     <span data-part="shape-line" aria-hidden className="flex items-center gap-3 h-4 min-w-0 text-meta text-ink-tertiary">
       <span data-part="members" className="min-w-0 flex-1 truncate text-start" title={shape.members.map((m) => m.title).join("\n") || undefined}>
@@ -215,26 +215,7 @@ export function GroupShapeLine({
             ? shape.kinds.join(" · ")
             : null}
       </span>
-      {shape.span && (
-        <span
-          data-part="span"
-          title={`${shape.span.basis === "held" ? "Held" : "Reported"} ${spanText(shape.span, false)}`}
-          className="shrink-0 flex items-center gap-1.5 tabular-nums whitespace-nowrap"
-        >
-          {!compact && domain && (
-            <span className="relative w-12 h-1 rounded-full bg-vellum">
-              <span
-                className={`absolute inset-y-0 rounded-full ${shape.span.basis === "held" ? "bg-ink-tertiary" : "bg-ink-muted"}`}
-                style={{
-                  insetInlineStart: `${((shape.span.from - domain.from) / width) * 100}%`,
-                  width: `max(0.25rem, ${((shape.span.to - shape.span.from) / width) * 100}%)`,
-                }}
-              />
-            </span>
-          )}
-          {spanText(shape.span, compact)}
-        </span>
-      )}
+      <GroupShapeSpan shape={shape} domain={domain} compact={compact} />
       {shape.anchored > 0 && (
         <span
           data-part="anchor"
@@ -249,6 +230,41 @@ export function GroupShapeLine({
           {shape.firstPage !== undefined && `p. ${shape.firstPage}`}
         </span>
       )}
+    </span>
+  );
+}
+
+/** When the group's links held (else were reported), on the panel's shared
+ *  axis, then in years or days. Nothing where no link is dated. */
+export function GroupShapeSpan({
+  shape,
+  domain,
+  compact = false,
+}: {
+  shape: GroupShape;
+  domain?: { from: number; to: number };
+  compact?: boolean;
+}) {
+  if (!shape.span) return null;
+  const width = domain ? Math.max(1, domain.to - domain.from) : 1;
+  return (
+    <span
+      data-part="span"
+      title={`${shape.span.basis === "held" ? "Held" : "Reported"} ${spanText(shape.span, false)}`}
+      className="shrink-0 flex items-center gap-1.5 tabular-nums whitespace-nowrap"
+    >
+      {!compact && domain && (
+        <span className="relative w-12 h-1 rounded-full bg-vellum">
+          <span
+            className={`absolute inset-y-0 rounded-full ${shape.span.basis === "held" ? "bg-ink-tertiary" : "bg-ink-muted"}`}
+            style={{
+              insetInlineStart: `${((shape.span.from - domain.from) / width) * 100}%`,
+              width: `max(0.25rem, ${((shape.span.to - shape.span.from) / width) * 100}%)`,
+            }}
+          />
+        </span>
+      )}
+      {spanText(shape.span, compact)}
     </span>
   );
 }

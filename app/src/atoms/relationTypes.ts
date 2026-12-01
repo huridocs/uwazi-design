@@ -14,6 +14,7 @@ import { registerRelationLabelReader } from "../utils/inheritance";
 import type { Corpus } from "../data/entityChanges";
 import {
   NO_LABEL_RELATION_TYPE,
+  relationTypes as sampleRelationTypes,
   registerRelationType,
   renameRelationType,
   restoreRelationType,
@@ -71,6 +72,15 @@ const isImported = (c: Corpus) => c === "cejil" || c === "travesia" || c === "ne
 const dumpNameToId = Object.fromEntries(
   Object.entries(DUMP_TYPES).map(([c, list]) => [c, new Map(list!.map((t) => [t.name, t._id]))]),
 ) as Partial<Record<Corpus, Map<string, string>>>;
+/** A reference's type as its registry id in `corpus`: the imported
+ *  collections' references carry the dump name, the Sample's the id.
+ *  Undefined when the registry does not know it. */
+export function relationTypeIdOf(corpus: Corpus, type: string): string | undefined {
+  const c = relationTypesCorpus(corpus);
+  if (isImported(c)) return dumpNameToId[c]?.get(type) ?? (DUMP_TYPES[c]?.some((t) => t._id === type) ? type : undefined);
+  return sampleRelationTypes.some((t) => t.id === type) ? type : undefined;
+}
+
 registerRelationLabelReader((type) => {
   const store = getDefaultStore();
   // The open entity's collection first (an entity view can outlive a switch of

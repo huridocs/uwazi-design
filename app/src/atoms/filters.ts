@@ -3,8 +3,9 @@ import { filtersDrawerBase, overlayEntityBase, overlayStackBase } from "./rightP
 
 /** Relationships panel view. Orthogonal to {@link relGroupByAtom}, which only
  *  applies in list. `when` lays the connected entities on time (their dated
- *  properties). */
-export type View = "list" | "tree" | "graph" | "when";
+ *  properties). `outline` is the 2026-11 proposal's view, offered as a
+ *  preview beside the others while its decisions are open. */
+export type View = "list" | "tree" | "graph" | "when" | "outline";
 /** Views that draw no groups: the collapse pair and grouping controls idle. */
 export const isUngroupedView = (view: View): boolean => view === "graph" || view === "when";
 export const relViewAtom = atom<View>("list");
