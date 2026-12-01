@@ -16,6 +16,7 @@ import { LibrarySplitView } from "./views/LibrarySplitView";
 import { ComponentCatalog } from "./views/ComponentCatalog";
 import { useCsvImportRunner } from "./atoms/csvImports";
 import { useFileUploadRunner } from "./atoms/fileUploads";
+import { useBatchDraftNotes } from "./atoms/batchEntry";
 import { ImportCSVView } from "./views/ImportCSVView";
 import { SettingsView } from "./views/SettingsView";
 import { LoginView } from "./views/LoginView";
@@ -69,6 +70,8 @@ export function App() {
   // Import CSV jobs run whatever view is open.
   useCsvImportRunner();
   useFileUploadRunner();
+  // A batch draft kept across a reload gets its Beacon note back.
+  useBatchDraftNotes();
 
   const canImport = useAtomValue(settingsAccessAtom)("import-csv");
   useEffect(() => {

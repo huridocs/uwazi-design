@@ -1,4 +1,5 @@
-import { atom } from "jotai";
+import { useEffect } from "react";
+import { atom, useStore } from "jotai";
 import type { Language } from "./language";
 import { appendActivityAtom } from "./activityLog";
 import { corpusEntitiesAtom, dataSourceAtom, libraryEntitiesAtom, type DataSource } from "./dataSource";
@@ -292,25 +293,99 @@ export const closeBatchAtom = atom(null, (get, set, { quiet = false }: { quiet?:
   }
   set(pruneStagedAtom, allDraftKeys(get(batchDraftsAtom)));
   if (quiet) return;
-  const staged = get(stagedStatesAtom);
+  const note = keptDraftNote(d, rows, get(stagedStatesAtom), { time: Date.now(), read: false });
+  set(notificationsAtom, (prev) => [note, ...prev.filter((n) => n.id !== draftNote(d.corpus))]);
+});
+
+/** The Beacon's "kept as a draft" notification for a draft and its rows with
+ *  content. */
+function keptDraftNote(
+  d: BatchDraft,
+  rows: BatchRow[],
+  staged: Map<string, { state: string }>,
+  { time, read }: { time: number; read: boolean },
+): Notification {
   const keys = fileKeys(rows);
   const sending = keys.filter((k) => ["queued", "uploading"].includes(staged.get(k)?.state ?? "")).length;
   const held = `${plural(rows.length, "row")}${keys.length ? ` and ${plural(keys.length, "file")}` : ""}`;
-  const note: Notification = {
+  return {
     id: draftNote(d.corpus),
     kind: "info",
     title: d.list ? "Upload kept as a draft" : "Batch entry kept as a draft",
     detail: `${held} stay for this session.${sending ? ` ${plural(sending, "file")} ${sending === 1 ? "keeps" : "keep"} uploading.` : ""}`,
     note: d.list ? "Resume from Actions." : "Resume from the Create menu.",
-    time: Date.now(),
-    read: false,
+    time,
+    read,
     actions: [
       { label: "Resume", kind: "batch-resume", ref: d.corpus },
       { label: "Discard", kind: "batch-discard", ref: d.corpus },
     ],
   };
-  set(notificationsAtom, (prev) => [note, ...prev.filter((n) => n.id !== draftNote(d.corpus))]);
-});
+}
+
+/* The notifications are not kept across a reload; the drafts are. What the
+   reader saw of each draft's note (when it came, whether it was read) is kept
+   beside the drafts, so the note a reload brings back is the one they had. */
+const NOTES_KEY = "uwazi:batch:draft-notes";
+type NoteSeen = { time: number; read: boolean };
+function loadNotesSeen(): Partial<Record<Corpus, NoteSeen>> {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(NOTES_KEY) ?? "null") as Record<string, Partial<NoteSeen>> | null;
+    if (!raw || typeof raw !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(raw).filter(([, v]) => typeof v?.time === "number" && typeof v?.read === "boolean"),
+    ) as Partial<Record<Corpus, NoteSeen>>;
+  } catch {
+    return {};
+  }
+}
+
+/** On load, every collection whose kept draft has rows gets its "kept as a
+ *  draft" notification back, unless it is already there; then the notes'
+ *  time and read state follow the reader into sessionStorage. Mounted once,
+ *  by `App`. */
+export function useBatchDraftNotes() {
+  const store = useStore();
+  useEffect(() => {
+    const seen = loadNotesSeen();
+    const drafts = store.get(batchDraftsAtom);
+    const staged = store.get(stagedStatesAtom);
+    const have = new Set(store.get(notificationsAtom).map((n) => n.id));
+    const restored: Notification[] = [];
+    for (const d of Object.values(drafts)) {
+      if (!d || have.has(draftNote(d.corpus))) continue;
+      const rows = d.rows.filter(rowHasContent);
+      if (!rows.length) continue;
+      restored.push(keptDraftNote(d, rows, staged, seen[d.corpus] ?? { time: d.startedAt, read: false }));
+    }
+    if (restored.length) store.set(notificationsAtom, (prev) => [...restored, ...prev]);
+
+    // A note dismissed or cleared keeps what was last seen of it; a draft that
+    // is gone takes its entry with it.
+    const save = () => {
+      const now = store.get(batchDraftsAtom);
+      const next: Partial<Record<Corpus, NoteSeen>> = {};
+      for (const [c, v] of Object.entries(loadNotesSeen()) as [Corpus, NoteSeen][]) if (now[c]) next[c] = v;
+      const notes = store.get(notificationsAtom);
+      for (const c of Object.keys(now) as Corpus[]) {
+        const n = notes.find((x) => x.id === draftNote(c));
+        if (n) next[c] = { time: n.time, read: n.read };
+      }
+      try {
+        sessionStorage.setItem(NOTES_KEY, JSON.stringify(next));
+      } catch {
+        // Storage blocked or full: a reload brings the note back unread.
+      }
+    };
+    save();
+    const offNotes = store.sub(notificationsAtom, save);
+    const offDrafts = store.sub(batchDraftsAtom, save);
+    return () => {
+      offNotes();
+      offDrafts();
+    };
+  }, [store]);
+}
 
 /** Discard a draft (the shown collection's, or `corpus`'s): its rows go and
  *  its uploads are dropped. */
