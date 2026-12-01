@@ -19,5 +19,24 @@ export async function sha256Of(file: Blob): Promise<string | null> {
   }
 }
 
+/** Files hashed at once. Each is read whole into memory (up to `HASH_LIMIT`),
+ *  so a drop of many large files is hashed two at a time, not all together. */
+export const HASH_PARALLEL = 2;
+let hashing = 0;
+const waiting: (() => void)[] = [];
+
+/** `sha256Of`, at most `HASH_PARALLEL` at a time; the rest wait their turn
+ *  in the order they were asked. */
+export async function sha256Queued(file: Blob): Promise<string | null> {
+  if (hashing >= HASH_PARALLEL) await new Promise<void>((go) => waiting.push(go));
+  hashing++;
+  try {
+    return await sha256Of(file);
+  } finally {
+    hashing--;
+    waiting.shift()?.();
+  }
+}
+
 /** A hash as a record prints it: the first and last eight characters. */
 export const shortHash = (hex: string) => `${hex.slice(0, 8)}…${hex.slice(-8)}`;

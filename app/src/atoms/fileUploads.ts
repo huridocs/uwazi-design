@@ -9,7 +9,7 @@ import { registerSettingsReset } from "./settingsReset";
 import { overlayRecord, type Corpus } from "../data/entityChanges";
 import type { DocumentGroup, FileEntry, FileKind } from "../data/files";
 import { buildRecord, fileKindOf, recordFileOf, templateFields, titleFromFilename, type DraftFile } from "../utils/createEntity";
-import { sha256Of } from "../utils/fileHash";
+import { sha256Queued } from "../utils/fileHash";
 import type { EntityIntake } from "../data/entities";
 import { loadManifest, saveManifest } from "../utils/uploadManifest";
 import { inputPick, type PickedFile } from "../utils/pickFiles";
@@ -141,8 +141,10 @@ export const uploadQueueAtom = atom(
   (get, set, next: UploadQueue | null | ((prev: UploadQueue | null) => UploadQueue | null)) => {
     const value = typeof next === "function" ? next(get(queueBaseAtom)) : next;
     set(queueBaseAtom, value);
-    // The manifest changes when an offset or a state does, not on every tick.
-    const key = value ? `${value.paused}|${value.items.map((i) => `${i.key}:${i.offset}:${i.state}`).join(",")}` : "";
+    // The manifest changes when an offset, a state or a hash does, not on
+    // every tick.
+    // A hash arriving changes it too: a record rebuilt after a reload keeps it.
+    const key = value ? `${value.paused}|${value.items.map((i) => `${i.key}:${i.offset}:${i.state}:${i.sha256 ? 1 : 0}`).join(",")}` : "";
     if (key === lastStored) return;
     lastStored = key;
     saveManifest(
@@ -303,7 +305,7 @@ export const enqueueUploadsAtom = atom(
       });
     // A file continued after a reload is hashed now if it was not before.
     for (const i of [...sending, ...resumed.filter((x) => !x.sha256)])
-      void sha256Of(files.get(i.key)!).then((hex) => hex && writeHash(set, i, hex));
+      void sha256Queued(files.get(i.key)!).then((hex) => hex && writeHash(set, i, hex));
     for (const i of resumed) if (!i.staged) attachUrl(set, i, URL.createObjectURL(files.get(i.key)!));
     if (!resumed.length && !added.length) return unmatched;
     const resumedKeys = new Set(resumed.map((i) => i.key));
@@ -502,7 +504,7 @@ export const stageUploadsAtom = atom(null, (_get, set, { corpus, picked }: { cor
     };
   });
   if (!added.length) return [];
-  for (const i of added.filter((x) => x.state === "queued")) void sha256Of(files.get(i.key)!).then((hex) => hex && writeHash(set, i, hex));
+  for (const i of added.filter((x) => x.state === "queued")) void sha256Queued(files.get(i.key)!).then((hex) => hex && writeHash(set, i, hex));
   set(uploadQueueAtom, (prev) => ({
     id: prev?.id ?? `file-upload-${Date.now().toString(36)}`,
     paused: prev?.paused ?? false,
@@ -648,15 +650,31 @@ export const cancelUploadsAtom = atom(null, (get, set, keys?: string[]) => {
   set(uploadQueueAtom, { ...q, items: q.items.map((i): UploadItem => (gone.has(i.key) ? { ...i, state: "cancelled", sent: i.offset } : i)) });
 });
 
-/** Entities taken back by an Undo: their files still on the way are cancelled
- *  (they stay listed as cancelled), so nothing uploads to a record that is
- *  gone. */
+/** Entities taken back by an Undo: every file of theirs the queue still
+ *  holds leaves it, whatever its state (on the way, or already with the
+ *  server and being processed), so nothing is stored for a record that is
+ *  gone and no later notification counts it. A Batch entry file bound to an
+ *  undone row's entity goes the same way. */
 export const cancelUploadsOfAtom = atom(null, (get, set, entityIds: string[]) => {
+  const q = get(uploadQueueAtom);
+  if (!q) return;
   const ids = new Set(entityIds);
-  const keys = (get(uploadQueueAtom)?.items ?? [])
-    .filter((i) => ids.has(i.entityId) && [...UNFINISHED, "failed"].includes(i.state))
-    .map((i) => i.key);
-  if (keys.length) set(cancelUploadsAtom, keys);
+  const gone = new Set(
+    q.items.filter((i) => ids.has(i.entityId) && [...UNFINISHED, "failed", "uploaded", "processing"].includes(i.state)).map((i) => i.key),
+  );
+  if (!gone.size) return;
+  for (const k of gone) {
+    files.delete(k);
+    handles.delete(k);
+  }
+  const items = q.items.filter((i) => !gone.has(i.key));
+  // Nothing else in the batch: the task goes with it, with no notification.
+  if (!items.some((i) => i.state !== "cancelled")) {
+    set(tasksAtom, (prev) => prev.filter((t) => t.id !== q.id));
+    set(uploadQueueAtom, null);
+    return;
+  }
+  set(uploadQueueAtom, { ...q, items });
 });
 
 /** Dismiss failed files: they leave the list and their entities go. */
@@ -852,6 +870,19 @@ function syncTask(_get: Getter, set: Setter, q: UploadQueue, online: boolean) {
   });
 }
 
+/** Hash a reloaded item's file through its stored handle, when the
+ *  browser still grants reading it (no prompt outside a click). */
+async function rehashFromHandle(set: Setter, i: UploadItem) {
+  const h = handles.get(i.key) as (FileSystemFileHandle & { queryPermission?: (o: { mode: "read" }) => Promise<PermissionState> }) | undefined;
+  try {
+    if (!h?.queryPermission || (await h.queryPermission({ mode: "read" })) !== "granted") return;
+    const hex = await sha256Queued(await h.getFile());
+    if (hex) writeHash(set, i, hex);
+  } catch {
+    // Moved or deleted since: the record stays without a hash.
+  }
+}
+
 interface StoredManifest extends UploadQueue {
   handles?: Record<string, FileSystemFileHandle>;
 }
@@ -902,6 +933,10 @@ export function useFileUploadRunner() {
         ...(earlier.length ? { earlier } : {}),
         ...(m.reportedReady !== undefined ? { reportedReady: m.reportedReady } : {}),
       });
+      // The server has these and the manifest has no hash for them: hashed
+      // again where the browser gives the file back without asking. An
+      // interrupted file is hashed when Continue brings it back.
+      for (const i of items) if (!i.sha256 && (i.state === "uploaded" || i.state === "processing")) void rehashFromHandle(store.set, i);
     });
     const onLine = () => store.set(browserOnlineAtom, navigator.onLine);
     window.addEventListener("online", onLine);
