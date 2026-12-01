@@ -107,44 +107,65 @@ function fromPerspective(r: Reference, id: string): Reference {
  *  to the focused entity, reusable for ANY id (e.g. Bert grounding replies on
  *  an entity attached to its context chain). */
 export function referencesFor(id: string, all: Reference[]): Reference[] {
-  // CEJIL entities derive their connections from the real CEJIL relationships.
-  if (isCejilEntity(id)) return cejilReferencesFor(id);
-  if (isTravesiaEntity(id)) return travesiaReferencesFor(id);
-  if (isNepalEntity(id)) return nepalReferencesFor(id);
-  if (isVegasEntity(id)) return vegasReferencesFor(id);
+  // The imported collections derive their connections from their own dumps;
+  // references made in this session (`all`, see `writeReferencesFor`) join
+  // them.
+  const imported = importedReferencesFor(id);
+  if (imported) {
+    const session = scopedSession(id, all);
+    return session.length ? [...imported, ...session] : imported;
+  }
   // The main entity goes through the same projection: the corpus is mostly
   // sourced from it, but the cross-entity rows (`ref-xs-*`) point AT it, and
   // returned unchanged they rendered it related to itself. A ref whose two
   // endpoints are this entity has no other side to show.
+  return scopedSession(id, all);
+}
+
+/** `id`'s references in `all`, from its side. */
+function scopedSession(id: string, all: Reference[]): Reference[] {
   return all
     .filter((r) => involvesEntity(r, id) && !(r.sourceEntityId === id && r.targetEntityId === id))
     .map((r) => fromPerspective(r, id));
 }
 
+/** An imported collection's own references of `id` (read-only), or
+ *  undefined for a Sample entity. */
+function importedReferencesFor(id: string): Reference[] | undefined {
+  if (isCejilEntity(id)) return cejilReferencesFor(id);
+  if (isTravesiaEntity(id)) return travesiaReferencesFor(id);
+  if (isNepalEntity(id)) return nepalReferencesFor(id);
+  if (isVegasEntity(id)) return vegasReferencesFor(id);
+  return undefined;
+}
+
 /** Pure counterpart of `referencesFor` for WRITES: fold an update expressed in
  *  one entity's scope back into the full corpus. Shared with
  *  `useScopedReferences`, which applies it for an entity the app hasn't focused
- *  (the entity preview panel). Returns the corpus unchanged for read-only
- *  (CEJIL) scopes. */
+ *  (the entity preview panel).
+ *
+ *  An imported collection's own references are read-only: the update sees
+ *  them, and dropping one changes nothing. A reference created in its scope
+ *  is kept in the session's corpus with the Sample's, which `referencesFor`
+ *  adds to the collection's own, so it can be created and deleted. */
 export function writeReferencesFor(
   id: string,
   all: Reference[],
   update: Reference[] | ((prev: Reference[]) => Reference[]),
 ): Reference[] {
-  // CEJIL relationships are read-only in the prototype — never write them back
-  // into the mock corpus.
-  if (isCejilEntity(id) || isTravesiaEntity(id) || isNepalEntity(id) || isVegasEntity(id)) return all;
+  const imported = importedReferencesFor(id) ?? [];
   const origInScope = all.filter((r) => involvesEntity(r, id));
   const outOfScope = all.filter((r) => !involvesEntity(r, id));
-  const prevScoped = origInScope.map((r) => fromPerspective(r, id));
+  const prevScoped = [...imported, ...origInScope.map((r) => fromPerspective(r, id))];
   const nextScoped = typeof update === "function" ? update(prevScoped) : update;
+  const importedIds = new Set(imported.map((r) => r.id));
   // Reconcile by id: surviving originals stay un-normalized; ids not already
   // in scope are brand-new refs (e.g. a freshly created relationship) kept
   // verbatim. This makes deletes precise and never writes the flipped view back.
   const nextIds = new Set(nextScoped.map((r) => r.id));
   const origIds = new Set(origInScope.map((r) => r.id));
   const survivors = origInScope.filter((r) => nextIds.has(r.id));
-  const created = nextScoped.filter((r) => !origIds.has(r.id));
+  const created = nextScoped.filter((r) => !origIds.has(r.id) && !importedIds.has(r.id));
   return [...outOfScope, ...survivors, ...created];
 }
 

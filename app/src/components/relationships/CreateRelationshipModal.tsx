@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useId, useRef, useState, useMemo } from "react";
 import { Plus } from "lucide-react";
-import { useAtom, useSetAtom, useAtomValue } from "jotai";
+import { useAtom, useSetAtom, useAtomValue, useStore } from "jotai";
 import { entityPickerOpenAtom, textSelectionAtom } from "../../atoms/selection";
-import { scopedReferencesAtom, relationTypesAtom } from "../../atoms/references";
+import { referencesAtom, scopedReferencesAtom, relationTypesAtom } from "../../atoms/references";
+import { relationTypeStoredAs, relationTypesCorpus, relationTypesOfAtom } from "../../atoms/relationTypes";
 import { entitiesAtom } from "../../atoms/entities";
 import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
 import { templateTypesAtom } from "../../atoms/templates";
@@ -39,16 +40,22 @@ export function CreateRelationshipModal() {
   const entities = useAtomValue(entitiesAtom);
   const createEntity = useSetAtom(createEntityAtom);
   const setNotifications = useSetAtom(notificationsAtom);
-  const relationTypes = useAtomValue(relationTypesAtom);
+  const sampleTypes = useAtomValue(relationTypesAtom);
   const setReferences = useSetAtom(scopedReferencesAtom);
   const setToasts = useSetAtom(toastsAtom);
   const focusedId = useAtomValue(focusedEntityIdAtom);
   // The new entity belongs to the collection of the entity it is linked from.
   const corpus = entityCorpusOf(focusedId);
   const entityTypes = useAtomValue(templateTypesAtom(corpus));
+  // The focused record's collection's own types: a CEJIL reference with a
+  // Sample type would read as nothing its collection knows.
+  const corpusTypes = useAtomValue(relationTypesOfAtom(relationTypesCorpus(corpus)));
+  const relationTypes = corpus === "mock" ? sampleTypes : corpusTypes;
+  const store = useStore();
   const [search, setSearch] = useState("");
   const [selectedEntity, setSelectedEntity] = useState<Entity | null>(null);
-  const [selectedRelation, setSelectedRelation] = useState<RelationType>("relates_to");
+  const [chosenRelation, setSelectedRelation] = useState<RelationType>("relates_to");
+  const selectedRelation = relationTypes.some((r) => r.id === chosenRelation) ? chosenRelation : (relationTypes[0]?.id ?? chosenRelation);
   const [step, setStep] = useState<Step>("entity");
 
   // New-entity form state
@@ -142,7 +149,7 @@ export function CreateRelationshipModal() {
       // anyway; it stops being hidden the moment the store is edge-shaped.
       sourceEntityId: focusedId,
       targetEntityId: selectedEntity.id,
-      relationType: selectedRelation,
+      relationType: relationTypeStoredAs(corpus, selectedRelation),
       ...(selection
         ? {
             sourceSelection: {
@@ -159,17 +166,21 @@ export function CreateRelationshipModal() {
     };
 
     setReferences((prev) => [...prev, newRef]);
+    // Said only for a reference that is there.
+    const written = store.get(referencesAtom).some((r) => r.id === newRef.id);
     setToasts((prev) => [
       ...prev,
-      {
-        id: Date.now().toString(),
-        message: t(
-          "System",
-          "Relationship created",
-          `Relationship to “${selectedEntity.title}” created`,
-        ),
-        type: "success" as const,
-      },
+      written
+        ? {
+            id: Date.now().toString(),
+            message: t("System", "Relationship created", `Relationship to “${selectedEntity.title}” created`),
+            type: "success" as const,
+          }
+        : {
+            id: Date.now().toString(),
+            message: `The relationship to “${selectedEntity.title}” could not be created`,
+            type: "error" as const,
+          },
     ]);
 
     setOpen(false);

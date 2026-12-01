@@ -87,6 +87,14 @@ export function relationTypeIdOf(corpus: Corpus, type: string): string | undefin
   return sampleRelationTypes.some((t) => t.id === type) ? type : undefined;
 }
 
+/** What a reference written now stores as its type: the imported
+ *  collections' references carry the dump name (how their own are read and
+ *  labelled), the Sample's the id. */
+export function relationTypeStoredAs(corpus: Corpus, id: string): string {
+  const c = relationTypesCorpus(corpus);
+  return isImported(c) ? (DUMP_TYPES[c]?.find((t) => t._id === id)?.name ?? id) : id;
+}
+
 registerRelationLabelReader((type) => {
   const store = getDefaultStore();
   // The open entity's collection first (an entity view can outlive a switch of
