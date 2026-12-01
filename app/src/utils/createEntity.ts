@@ -16,6 +16,9 @@ export interface EditResult {
   /** A draft's files, held by the form and uploaded only after the entity
    *  is saved (`attachUploadsAtom`). */
   files?: DraftFile[];
+  /** The form's connections, by relationship field id: the records each
+   *  field links to. Absent: the record's connections stay as they are. */
+  connections?: Record<string, string[]>;
 }
 
 /** A file chosen on a draft's form. `role` is the list it sits in: a

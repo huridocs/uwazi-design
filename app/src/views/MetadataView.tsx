@@ -423,18 +423,76 @@ function EntityEditBody({
   const pinFor = (id: string, label: string) =>
     draft ? <PinToggle pinned={pinned.has(id)} label={label} onToggle={() => togglePin(id)} /> : undefined;
 
+  // One editor per connection, keyed so multi-inheritance siblings sync.
+  // Read-only fields (CEJIL projections, chain inheritance) render as read
+  // cards at their template position (see `editUnits`).
+  const allRelFields = profile.metadata[language].filter(
+    (f): f is RelationshipMetadataField => f.type === "relationship",
+  );
+  const relFields = allRelFields.filter((f) => !f.readOnly);
+  const readOnlyRel = groupConnections(allRelFields.filter((f) => f.readOnly), language, getProp);
+  const { groups, singles } = groupConnections(relFields, language);
+  const connectionDefs = [
+    ...groups.map((g) => ({
+      key: g.connectionKey,
+      title: g.label,
+      relationLabel: g.relationLabel,
+      targetTypeId: g.targetTypeId,
+      columns: g.columns,
+      entityIds: g.rows.map((r) => r.entityId),
+    })),
+    ...singles.map((f) => ({
+      key: f.id,
+      title: f.label,
+      relationLabel: relationLabel(f.relationType),
+      targetTypeId: f.targetTypeId,
+      columns: specInherits(f)
+        ? [{
+            fieldId: f.id,
+            label: f.inheritLabel ?? f.label,
+            inheritProperty: f.inheritProperty,
+            inheritPath: f.inheritPath,
+            inheritLeaf: f.inheritLeaf,
+          }]
+        : [],
+      entityIds: f.connectedEntityIds,
+    })),
+  ];
+  const [connections, setConnections] = useState<Record<string, string[]>>(() =>
+    Object.fromEntries(connectionDefs.map((d) => [d.key, d.entityIds])),
+  );
+  /** The record's field ids a connection is stored under: a single field's
+   *  own, or every member of a group sharing its `connectionKey`. */
+  const connectionFieldIds = (key: string) =>
+    groups.some((g) => g.connectionKey === key) ? relFields.filter((f) => f.connectionKey === key).map((f) => f.id) : [key];
+  const connectionIdsOf = (d: (typeof connectionDefs)[number]) => connections[d.key] ?? d.entityIds;
+  /** The connections a Save writes: every field of every connection, by id. */
+  const connectionsByField = () =>
+    Object.fromEntries(connectionDefs.flatMap((d) => connectionFieldIds(d.key).map((id) => [id, connectionIdsOf(d)])));
+
   /* ── Validation ──────────────────────────────────────────────────────────
      Errors block save; warnings allow it. The rules are the ones every
      creation path shares (utils/createRules.ts): Title and the properties the
      template marks Required, then each value by its type. Description is not
-     required. `fields` is the scalar subset, so relationship fields are
-     exempt. Checked on blur and save; a flagged field re-checks live so a fix
-     clears it. */
+     required. A Required property of a type the form checks no value of (a
+     connection, a country, a file list) is checked for being filled only.
+     Checked on blur and save; a flagged field re-checks live so a fix clears
+     it. */
   const template = templateMirror(entityCorpusOf(focusedId), templateId);
   const required = requiredNames(template);
   const scalarEditable = fields.filter(
     (f) => f.id !== "description" && f.type !== "country" && f.type !== "file-list",
   );
+  /** The fields Save checks: the scalars, and a required country or file list. */
+  const checked = fields.filter(
+    (f) => f.id !== "description" && (f.type !== "country" && f.type !== "file-list" ? true : required.has(f.id)),
+  );
+  /** Connections the template requires, keyed as the form keys them. */
+  const requiredConnections = connectionDefs.filter((d) => connectionFieldIds(d.key).some((id) => required.has(id)));
+  const connectionIssue = (d: (typeof connectionDefs)[number], ids: string[]): ValidationIssue | null =>
+    requiredConnections.includes(d) && ids.length === 0
+      ? { severity: "error", message: `${d.title} is required by the ${template?.name ?? "entity's"} template.` }
+      : null;
   /** The media editor validates its own value and reports here. A ref, so a
    *  save reads the result of the same keystroke, not the last render. Unset
    *  for an untouched value: stored data does not block a save. */
@@ -491,9 +549,10 @@ function EntityEditBody({
   const handleSave = (then: "close" | "another" = "close") => {
     if (saving) return; // aria-disabled; the loader explains the ignored click
     const next: Record<string, ValidationIssue | null> = { title: issueFor("title", title) };
-    for (const f of scalarEditable) next[f.id] = issueFor(f.id, f.value);
+    for (const f of checked) next[f.id] = issueFor(f.id, f.value);
+    for (const d of requiredConnections) next[d.key] = connectionIssue(d, connectionIdsOf(d));
     setIssues(next);
-    const firstError = ["title", ...scalarEditable.map((f) => f.id)].find(
+    const firstError = ["title", ...checked.map((f) => f.id), ...requiredConnections.map((d) => d.key)].find(
       (id) => next[id]?.severity === "error",
     );
     if (firstError) {
@@ -505,8 +564,10 @@ function EntityEditBody({
     window.setTimeout(() => {
       if (!aliveRef.current) return;
       if (title.includes("[fail]")) setSaveState("failed");
-      else if (then === "another" && draft) draft.onSaveAndNew({ titles, fieldsByLang, files: draftFiles }, pinned);
-      else onSave({ titles, fieldsByLang, ...(draft ? { files: draftFiles } : {}) });
+      // The connections go with the values: a Required one is what completes
+      // the entity.
+      else if (then === "another" && draft) draft.onSaveAndNew({ titles, fieldsByLang, files: draftFiles, connections: connectionsByField() }, pinned);
+      else onSave({ titles, fieldsByLang, connections: connectionsByField(), ...(draft ? { files: draftFiles } : {}) });
     }, 800);
   };
   const templateSection = (
@@ -542,7 +603,8 @@ function EntityEditBody({
      count moves to the next one. */
   const missingIds = [
     ...(title.trim() ? [] : ["title"]),
-    ...scalarEditable.filter((f) => required.has(f.id) && !hasValue(f)).map((f) => f.id),
+    ...checked.filter((f) => required.has(f.id) && !hasValue(f)).map((f) => f.id),
+    ...requiredConnections.filter((d) => connectionIdsOf(d).length === 0).map((d) => d.key),
   ];
   const nextMissing = useRef(0);
   const focusNextMissing = () => {
@@ -739,44 +801,6 @@ function EntityEditBody({
       />
     ) : null;
 
-  // One editor per connection, keyed so multi-inheritance siblings sync.
-  // Read-only fields (CEJIL projections, chain inheritance) render as read
-  // cards at their template position (see `editUnits`).
-  const allRelFields = profile.metadata[language].filter(
-    (f): f is RelationshipMetadataField => f.type === "relationship",
-  );
-  const relFields = allRelFields.filter((f) => !f.readOnly);
-  const readOnlyRel = groupConnections(allRelFields.filter((f) => f.readOnly), language, getProp);
-  const { groups, singles } = groupConnections(relFields, language);
-  const connectionDefs = [
-    ...groups.map((g) => ({
-      key: g.connectionKey,
-      title: g.label,
-      relationLabel: g.relationLabel,
-      targetTypeId: g.targetTypeId,
-      columns: g.columns,
-      entityIds: g.rows.map((r) => r.entityId),
-    })),
-    ...singles.map((f) => ({
-      key: f.id,
-      title: f.label,
-      relationLabel: relationLabel(f.relationType),
-      targetTypeId: f.targetTypeId,
-      columns: specInherits(f)
-        ? [{
-            fieldId: f.id,
-            label: f.inheritLabel ?? f.label,
-            inheritProperty: f.inheritProperty,
-            inheritPath: f.inheritPath,
-            inheritLeaf: f.inheritLeaf,
-          }]
-        : [],
-      entityIds: f.connectedEntityIds,
-    })),
-  ];
-  const [connections, setConnections] = useState<Record<string, string[]>>(() =>
-    Object.fromEntries(connectionDefs.map((d) => [d.key, d.entityIds])),
-  );
 
   /* Fields below Description in template order, as the read record uses, so
      edit mode does not reorder them. Title, Template and Description keep fixed
@@ -1217,13 +1241,19 @@ function EntityEditBody({
             return (
               <div key={`connection:${d.key}`} className="space-y-1.5">
                 <RelationshipFieldEditor
-                  title={d.title}
+                  title={requiredLabel(d.title, requiredConnections.includes(d))}
                   relationLabel={d.relationLabel}
                   targetTypeId={d.targetTypeId}
                   columns={d.columns}
                   entityIds={connections[d.key] ?? d.entityIds}
-                  onChange={(ids) => setConnections((prev) => ({ ...prev, [d.key]: ids }))}
+                  inputId={inputId(d.key)}
+                  describedBy={issues[d.key] ? msgId(d.key) : undefined}
+                  onChange={(ids) => {
+                    setConnections((prev) => ({ ...prev, [d.key]: ids }));
+                    setIssues((prev) => (prev[d.key] ? { ...prev, [d.key]: connectionIssue(d, ids) } : prev));
+                  }}
                 />
+                {requiredConnections.includes(d) && <FieldMessage id={msgId(d.key)} issue={issues[d.key]} />}
                 {/* A copy replaces the connection set, so it shows its source.
                     One row per connection, not per inherited column. */}
                 <CopyFieldSlot

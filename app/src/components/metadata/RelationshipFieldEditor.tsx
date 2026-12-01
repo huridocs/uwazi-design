@@ -23,6 +23,8 @@ export function RelationshipFieldEditor({
   columns,
   entityIds,
   onChange,
+  inputId,
+  describedBy,
 }: {
   title: string;
   relationLabel: string;
@@ -30,6 +32,10 @@ export function RelationshipFieldEditor({
   columns: ConnectionColumn[];
   entityIds: string[];
   onChange: (ids: string[]) => void;
+  /** The id of its add control (the form's "next required field" target). */
+  inputId?: string;
+  /** The id of a message about it (a Required connection left empty). */
+  describedBy?: string;
 }) {
   const lang = useAtomValue(languageAtom);
   const allEntities = useAtomValue(entitiesAtom);
@@ -167,6 +173,8 @@ export function RelationshipFieldEditor({
           <div className="relative">
             <input
               autoFocus
+              id={inputId}
+              aria-describedby={describedBy}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -198,6 +206,8 @@ export function RelationshipFieldEditor({
       ) : (
         <button
           type="button"
+          id={inputId}
+          aria-describedby={describedBy}
           data-part="add"
           onClick={() => setAdding(true)}
           className="flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors"

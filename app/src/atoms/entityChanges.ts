@@ -5,7 +5,7 @@ import { registerSettingsReset } from "./settingsReset";
 import { signedInUserAtom } from "./users";
 import { referencesAtom } from "./references";
 import { getEntityProfile } from "../data/entityProfiles";
-import { adapterPatch, changedFieldIds, mergeScalarsByLang } from "../utils/entityEdit";
+import { adapterPatch, changedConnectionIds, changedFieldIds, mergeScalarsByLang, withConnections } from "../utils/entityEdit";
 import {
   overlayMirror,
   setDraftMirror,
@@ -504,7 +504,7 @@ export const saveEntityEditAtom = atom(
     if (!entity) return;
     const corpus = entityCorpusOf(id);
     const profile = getEntityProfile(id);
-    const metadata = mergeScalarsByLang(profile.metadata, result.fieldsByLang);
+    const metadata = withConnections(mergeScalarsByLang(profile.metadata, result.fieldsByLang), profile.metadata, result.connections);
     // An adapter card is built from ONE language's record — CEJIL's from the
     // Spanish one, the corpus's own — so it is patched from that slice.
     const cardLang: Language = corpus === "cejil" ? "ES" : language;
@@ -526,7 +526,9 @@ export const saveEntityEditAtom = atom(
     // Nothing moved: write nothing, so an untouched Save leaves no record
     // behind (a record is a new object, and every per-entity cache keys on it).
     const touched = (Object.keys(metadata) as Language[]).some(
-      (l) => changedFieldIds(profile.metadata[l] ?? [], metadata[l]).size > 0,
+      (l) =>
+        changedFieldIds(profile.metadata[l] ?? [], metadata[l]).size > 0 ||
+        changedConnectionIds(profile.metadata[l] ?? [], metadata[l]).size > 0,
     );
     if (!touched && !patch.title) return;
     set(patchEntitiesAtom, {
@@ -745,6 +747,9 @@ export const commitDraftAtom = atom(
       entity.fields = fields;
       entity.searchFields = fields;
     }
+    // Read while the draft is still the mirror's: the connection fields as
+    // the form showed them.
+    const metadata = withConnections(result.fieldsByLang, getEntityProfile(id).metadata, result.connections);
     setDraftMirror(null);
     set(draftEntityIdAtom, null);
     set(draftFilesAtom, null);
@@ -752,7 +757,12 @@ export const commitDraftAtom = atom(
     set(draftTouchedAtom, null);
     set(createEntitiesAtom, {
       corpus: hit.corpus,
-      entries: [{ entity, record: { ...record, metadata: result.fieldsByLang } }],
+      entries: [
+        {
+          entity,
+          record: { ...record, metadata },
+        },
+      ],
     });
     leadRecents(set, hit.corpus, entity.typeId);
   },

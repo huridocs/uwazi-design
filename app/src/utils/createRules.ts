@@ -49,6 +49,7 @@ export const requiredLabel = (label: string, required: boolean) => (required ? `
 export function hasValue(f: AnyMetadataField): boolean {
   if (f.type === "relationship") return f.connectedEntityIds.length > 0;
   if (f.values?.length) return true;
+  if (f.items?.length) return true;
   if (f.dates?.some((d) => d.trim())) return true;
   if (f.ranges?.some((r) => r.from.trim() || r.to.trim())) return true;
   if (f.link?.url.trim()) return true;

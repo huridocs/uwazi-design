@@ -31,6 +31,39 @@ export function mergeScalarsByLang(
   >;
 }
 
+/** `metadata` with the form's connections (by relationship field id) written
+ *  into its relationship fields. A field the record does not hold yet (a new
+ *  record holds scalars only) is taken from `shown`, the fields as the form
+ *  showed them, and added. */
+export function withConnections(
+  metadata: Record<Language, AnyMetadataField[]>,
+  shown: Record<Language, AnyMetadataField[]>,
+  connections: Record<string, string[]> | undefined,
+): Record<Language, AnyMetadataField[]> {
+  if (!connections || !Object.keys(connections).length) return metadata;
+  return Object.fromEntries(
+    LANGS.map((l) => {
+      const list = metadata[l] ?? [];
+      const out: AnyMetadataField[] = list.map((f) =>
+        f.type === "relationship" && connections[f.id] ? { ...f, connectedEntityIds: connections[f.id] } : f,
+      );
+      const present = new Set(list.map((f) => f.id));
+      for (const f of shown[l] ?? [])
+        if (f.type === "relationship" && connections[f.id] && !present.has(f.id))
+          out.push({ ...f, connectedEntityIds: connections[f.id] });
+      return [l, out];
+    }),
+  ) as Record<Language, AnyMetadataField[]>;
+}
+
+/** The relationship fields whose connections differ between two lists. */
+export function changedConnectionIds(before: AnyMetadataField[], after: AnyMetadataField[]): Set<string> {
+  const was = new Map(before.flatMap((f) => (f.type === "relationship" ? [[f.id, f.connectedEntityIds.join("|")] as const] : [])));
+  const out = new Set<string>();
+  for (const f of after) if (f.type === "relationship" && was.get(f.id) !== f.connectedEntityIds.join("|")) out.add(f.id);
+  return out;
+}
+
 /** The ids of the scalar fields whose value differs between two lists. */
 export function changedFieldIds(before: AnyMetadataField[], after: AnyMetadataField[]): Set<string> {
   const was = new Map(before.filter((f) => f.type !== "relationship").map((f) => [f.id, f as MetadataField]));
