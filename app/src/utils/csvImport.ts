@@ -61,7 +61,9 @@ export async function readImportFile(f: File): Promise<ImportRead> {
     } catch (e) {
       return { ok: false, error: `“${name}” could not be read as a ZIP (${(e as Error).message}).` };
     }
-    const csv = await zip.file("import.csv");
+    // Uwazi's name, in any case: Windows does not mind "Import.csv".
+    const csvName = zip.names.find((n) => n.toLowerCase() === "import.csv");
+    const csv = csvName ? await zip.file(csvName) : null;
     if (!csv)
       return {
         ok: false,
@@ -76,7 +78,7 @@ export async function readImportFile(f: File): Promise<ImportRead> {
   if (!csv.header.some(Boolean)) return { ok: false, error: `“${name}” is empty.` };
   if (csv.header.length < 2 && !csv.rows.length) return { ok: false, error: `“${name}” has one column and no rows. A spreadsheet needs a header row, then one row per entity.` };
   if (!csv.rows.length) return { ok: false, error: `“${name}” has a header row and no rows under it.` };
-  const root = zip ? zip.names.filter((n) => !n.includes("/") && n !== "import.csv") : undefined;
+  const root = zip ? zip.names.filter((n) => !n.includes("/") && n.toLowerCase() !== "import.csv") : undefined;
   return {
     ok: true,
     file: { name, size: f.size, csv, ...(zip ? { zip, zipFiles: root, nested: zip.names.filter((n) => n.includes("/")).length } : {}) },
@@ -336,11 +338,12 @@ export function missingZipFiles(row: BatchRow, zipFiles: ReadonlySet<string> | u
   if (!zipFiles) return [];
   return zipNames(row).all.filter((n) => !zipFiles.has(n));
 }
+/** The ZIP files a row names, NFC as the ZIP's names are. */
 export function zipNames(row: BatchRow): { doc?: string; attachments: string[]; all: string[] } {
-  const doc = row.cells[ZIP_FILE]?.trim() || undefined;
+  const doc = row.cells[ZIP_FILE]?.trim().normalize("NFC") || undefined;
   const attachments = (row.cells[ZIP_ATTACHMENTS] ?? "")
     .split("|")
-    .map((x) => x.trim())
+    .map((x) => x.trim().normalize("NFC"))
     .filter(Boolean);
   return { doc, attachments, all: [...(doc ? [doc] : []), ...attachments] };
 }
@@ -394,7 +397,7 @@ export function rowProblem(row: BatchRow, check: RowCheck, grid: TemplateGrid, z
     return { row: n, property: col?.label ?? "", message: capital(check.infos[check.firstBad]?.message ?? "A value is not valid.") };
   }
   const gone = missingZipFiles(row, zipFiles);
-  if (gone.length) return { row: n, property: row.cells[ZIP_FILE] && gone.includes(row.cells[ZIP_FILE].trim()) ? "file" : "attachments", message: `${quoted(gone)} ${gone.length === 1 ? "is" : "are"} not at the root of the ZIP.` };
+  if (gone.length) return { row: n, property: gone.includes(zipNames(row).doc ?? "") ? "file" : "attachments", message: `${quoted(gone)} ${gone.length === 1 ? "is" : "are"} not at the root of the ZIP.` };
   return null;
 }
 

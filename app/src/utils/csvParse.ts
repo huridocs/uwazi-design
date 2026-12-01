@@ -97,17 +97,82 @@ export const looksBinary = (text: string) => /[\u0000-\u0008\u000e-\u001f]/.test
 export interface ZipArchive {
   /** Paths as the archive names them ("import.csv", "docs/a.pdf"). */
   names: string[];
-  /** A file at the archive's root, by name. */
+  /** A file at the archive's root, by name (compared NFC), typed by its
+   *  extension. */
   file: (name: string) => Promise<File | null>;
 }
 
 interface ZipEntry {
+  /** NFC: the same name stored decomposed (macOS) or composed matches. */
   name: string;
   method: number;
   packed: number;
   size: number;
   offset: number;
 }
+
+/** Code page 437, bytes 0x80–0xFF: the names Windows' "Send to compressed
+ *  folder" writes without the UTF-8 flag. */
+const CP437 =
+  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+/** An entry's name. With general-purpose bit 11 set it is UTF-8. Without it
+ *  the ZIP format says CP437, but macOS writes UTF-8 and does not set the
+ *  bit: bytes that are valid UTF-8 are read as UTF-8, anything else as
+ *  CP437 (an accented CP437 name is almost never valid UTF-8). */
+function entryName(bytes: Uint8Array, flagUtf8: boolean): string {
+  let name: string;
+  if (flagUtf8) name = new TextDecoder().decode(bytes);
+  else
+    try {
+      name = utf8.decode(bytes);
+    } catch {
+      name = Array.from(bytes, (b) => (b < 0x80 ? String.fromCharCode(b) : CP437[b - 0x80])).join("");
+    }
+  return name.normalize("NFC");
+}
+
+/** A file's media type from its extension: a blob URL serves it, and pdf.js
+ *  refuses a document served with no type. */
+const MIME: Record<string, string> = {
+  pdf: "application/pdf",
+  txt: "text/plain",
+  csv: "text/csv",
+  html: "text/html",
+  htm: "text/html",
+  json: "application/json",
+  xml: "application/xml",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  odt: "application/vnd.oasis.opendocument.text",
+  rtf: "application/rtf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  heic: "image/heic",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  avi: "video/x-msvideo",
+  mkv: "video/x-matroska",
+};
+export const mimeOf = (name: string) => MIME[name.toLowerCase().split(".").pop() ?? ""] ?? "application/octet-stream";
 
 /** The archive's directory: every entry's name and where its bytes are.
  *  Stored and deflated entries are read (what every zip tool writes); ZIP64
@@ -127,13 +192,12 @@ export async function openZip(blob: Blob): Promise<ZipArchive> {
   const dirAt = tail.getUint32(at + 16, true);
   if (dirAt === 0xffffffff || count === 0xffff) throw new Error("a ZIP64 archive");
   const dir = new DataView(await blob.slice(dirAt, dirAt + dirSize).arrayBuffer());
-  const decoder = new TextDecoder();
   const entries: ZipEntry[] = [];
   let p = 0;
   for (let i = 0; i < count && p + 46 <= dir.byteLength; i++) {
     if (dir.getUint32(p, true) !== 0x02014b50) break;
     const nameLen = dir.getUint16(p + 28, true);
-    const name = decoder.decode(new Uint8Array(dir.buffer, p + 46, nameLen));
+    const name = entryName(new Uint8Array(dir.buffer, p + 46, nameLen), (dir.getUint16(p + 8, true) & 0x800) !== 0);
     entries.push({ name, method: dir.getUint16(p + 10, true), packed: dir.getUint32(p + 20, true), size: dir.getUint32(p + 24, true), offset: dir.getUint32(p + 42, true) });
     p += 46 + nameLen + dir.getUint16(p + 30, true) + dir.getUint16(p + 32, true);
   }
@@ -142,16 +206,17 @@ export async function openZip(blob: Blob): Promise<ZipArchive> {
   const byName = new Map(files.map((e) => [e.name, e]));
   return {
     names: files.map((e) => e.name),
-    file: async (name) => {
+    file: async (asked) => {
+      const name = asked.normalize("NFC");
       const e = byName.get(name);
       if (!e) return null;
       const local = new DataView(await blob.slice(e.offset, e.offset + 30).arrayBuffer());
       const start = e.offset + 30 + local.getUint16(26, true) + local.getUint16(28, true);
       const packed = blob.slice(start, start + e.packed);
-      if (e.method === 0) return new File([packed], name);
+      if (e.method === 0) return new File([packed], name, { type: mimeOf(name) });
       if (e.method !== 8 || typeof DecompressionStream === "undefined") return null;
       const bytes = await new Response(packed.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob();
-      return new File([bytes], name);
+      return new File([bytes], name, { type: mimeOf(name) });
     },
   };
 }
