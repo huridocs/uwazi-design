@@ -62,15 +62,25 @@ export function SplitCommit({
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
+    // Focus landing outside it (Tab out, or a focus trap moving it) closes it
+    // too. A click on its own padding moves no focus anywhere.
+    const onFocus = (e: FocusEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("focusin", onFocus);
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    return () => document.removeEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("focusin", onFocus);
+    };
   }, [open]);
   useEffect(() => {
     if (busy) setOpen(false);
   }, [busy]);
 
   return (
-    <span ref={wrapRef} data-component="SplitCommit" data-state={busy ? "busy" : failed ? "failed" : undefined} className="relative flex shrink-0">
+    <span ref={wrapRef} data-component="SplitCommit" data-state={busy ? "busy" : failed ? "failed" : undefined} className="relative flex shrink-0"
+    >
       <button
         type="button"
         data-part="commit"

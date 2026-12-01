@@ -73,8 +73,17 @@ export function CreateMenu({
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
+    // Focus landing outside it (Tab out, or a focus trap moving it) closes it
+    // too. A click on its own padding moves no focus anywhere.
+    const onFocus = (e: FocusEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("focusin", onFocus);
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    return () => document.removeEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("focusin", onFocus);
+    };
   }, [open]);
 
   const pick = (fn: () => void) => {
@@ -96,7 +105,8 @@ export function CreateMenu({
   );
 
   return (
-    <div ref={wrapRef} data-component="CreateMenu" className="relative hidden sm:flex shrink-0 items-center">
+    <div ref={wrapRef} data-component="CreateMenu" className="relative hidden sm:flex shrink-0 items-center"
+    >
       <Hint text={label} describe={false} muted={!iconOnly}>
         {(hint) => (
           <button
