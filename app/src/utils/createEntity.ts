@@ -161,5 +161,11 @@ export function adapterFieldsOf(fields: MetadataField[]): NonNullable<Entity["fi
     .map((f) => ({ key: f.id, label: f.label, value: f.value }));
 }
 
-/** Today, in the ISO date form the corpora's `createdAt` uses. */
-export const today = () => new Date().toISOString().slice(0, 10);
+/** The reader's calendar day of `at`, in the ISO date form the corpora's
+ *  `createdAt` uses. Local, not UTC: a record created at 22:03 on 30 Nov in
+ *  UTC−5 was created on 30 Nov. */
+export const localDay = (at: Date) =>
+  `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+
+/** Today, as `localDay` writes it. */
+export const today = () => localDay(new Date());
