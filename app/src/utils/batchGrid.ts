@@ -9,9 +9,10 @@ import type { ThesaurusValue } from "../data/settings";
 import type { PropertyDef } from "../data/templates/types";
 import { templateMirror } from "../data/templates/mirror";
 import { templateFields } from "./createEntity";
-import { fieldIssue, foldLabel, requiredNames, thesaurusValueFor, valueKindOf } from "./createRules";
+import { fieldIssue, foldLabel, requiredNames, valueKindOf } from "./createRules";
 import { parseDateValue } from "./dateValue";
 import { blankRelationship } from "./templateProjection";
+import { withGeo, withLink, withRanges } from "./typedValues";
 
 /** Batch entry's rules, apart from its drawing: what a template's grid holds,
  *  what each cell's value means, each row's status, and the fields a row
@@ -50,6 +51,9 @@ export interface BatchRow {
   picks?: Record<string, Record<string, string>>;
   /** The reason a run refused this row; cleared by the next edit. */
   refused?: string;
+  /** An imported row's place in its file, kept for the entity's intake facts
+   *  and for the import's failed rows. `row` counts the header as row 1. */
+  src?: { name: string; row: number };
 }
 
 /** A row handed to the grid from outside (Upload with several files, an
@@ -66,6 +70,12 @@ export interface BatchSeedRow {
 export const TITLE = "title";
 export const DOC = "__doc";
 export const FILES = "__files";
+/** A cell no column shows: the id of the entity an imported row updates
+ *  (Uwazi's `id` column). */
+export const UPDATE_ID = "__id";
+/** A value an import carries for another language than the grid's: the cell
+ *  `fecha__ES` beside `fecha` (Uwazi's `property__lang` columns). */
+export const langCell = (colId: string, lang: Language) => `${colId}__${lang}`;
 
 /* ── Columns ────────────────────────────────────────────────────────────── */
 
@@ -174,12 +184,18 @@ export interface GridLookups {
   /** A select's values, groups flattened, in the grid's language. */
   options: (typeId: string, field: MetadataField) => ThesaurusValue[];
   thesaurus: (typeId: string, field: MetadataField) => ThesaurusRecord | null;
+  /** The value of a select a label names, matched case- and accent-blind. */
+  option: (typeId: string, field: MetadataField, label: string) => ThesaurusValue | null;
   /** The entities a relationship field may link to, by folded title. */
   targets: (typeId: string) => GridTarget[];
+  /** Those whose title is exactly this, folded: more than one is a choice
+   *  for the reader. */
+  titled: (typeId: string, fold: string) => GridTarget[];
   /** The batch's own titled rows of a template, numbered as their tab shows
    *  them: a relationship cell naming one links to the entity that row
    *  becomes. */
   rowTargets: (typeId: string) => { key: string; fold: string; n: number }[];
+  entity: (id: string) => Entity | undefined;
   file: (key: string) => StagedState | undefined;
 }
 
@@ -215,34 +231,76 @@ export function gridLookups({
   const targetCache = new Map<string, GridTarget[]>();
   const rowCache = new Map<string, { key: string; fold: string; n: number }[]>();
   let rowsSeen: BatchRow[] | null = null;
+  // An import checks thousands of cells: labels and titles are folded once.
+  const optionIndex = new Map<string, Map<string, ThesaurusValue>>();
+  const targetIndex = new Map<string, Map<string, GridTarget[]>>();
+  let byId: Map<string, Entity> | null = null;
   const thesaurus = (typeId: string, f: MetadataField) => {
     const id = bindings[bindingKey(typeId, f.id)] ?? f.thesaurus;
     return thesauri.find((x) => x.id === id) ?? null;
+  };
+  const options = (typeId: string, f: MetadataField) => {
+    const key = `${typeId}:${f.id}`;
+    let hit = optionCache.get(key);
+    if (!hit) {
+      const t = thesaurus(typeId, f);
+      hit = t ? localizeValues(t.values, corpus, language).flatMap((v) => (v.values ? v.values : [v])) : [];
+      optionCache.set(key, hit);
+    }
+    return hit;
+  };
+  const targets = (typeId: string) => {
+    let hit = targetCache.get(typeId);
+    if (!hit) {
+      hit = entities
+        .filter((e) => e.typeId === typeId)
+        .map((e) => ({ id: e.id, title: e.title, fold: foldLabel(e.title), ...(e.createdAt ? { createdAt: e.createdAt } : {}) }));
+      targetCache.set(typeId, hit);
+    }
+    return hit;
   };
   return {
     corpus,
     language,
     typeName,
     thesaurus,
-    options: (typeId, f) => {
+    options,
+    option: (typeId, f, label) => {
       const key = `${typeId}:${f.id}`;
-      let hit = optionCache.get(key);
-      if (!hit) {
+      let index = optionIndex.get(key);
+      if (!index) {
+        index = new Map();
+        const mine = options(typeId, f);
+        for (const v of mine) if (!index.has(foldLabel(v.label))) index.set(foldLabel(v.label), v);
+        // A label in another of the collection's languages names the same
+        // value: a Spanish spreadsheet imports in an English session.
         const t = thesaurus(typeId, f);
-        hit = t ? localizeValues(t.values, corpus, language).flatMap((v) => (v.values ? v.values : [v])) : [];
-        optionCache.set(key, hit);
+        const byId = new Map(mine.map((v) => [v.id, v]));
+        if (t)
+          for (const l of LANGUAGES) {
+            if (l === language) continue;
+            for (const v of localizeValues(t.values, corpus, l).flatMap((x) => (x.values ? x.values : [x]))) {
+              const own = byId.get(v.id);
+              if (own && !index.has(foldLabel(v.label))) index.set(foldLabel(v.label), own);
+            }
+          }
+        optionIndex.set(key, index);
       }
-      return hit;
+      return index.get(foldLabel(label)) ?? null;
     },
-    targets: (typeId) => {
-      let hit = targetCache.get(typeId);
-      if (!hit) {
-        hit = entities
-          .filter((e) => e.typeId === typeId)
-          .map((e) => ({ id: e.id, title: e.title, fold: foldLabel(e.title), ...(e.createdAt ? { createdAt: e.createdAt } : {}) }));
-        targetCache.set(typeId, hit);
+    targets,
+    titled: (typeId, fold) => {
+      let index = targetIndex.get(typeId);
+      if (!index) {
+        index = new Map();
+        for (const t of targets(typeId)) {
+          const same = index.get(t.fold);
+          if (same) same.push(t);
+          else index.set(t.fold, [t]);
+        }
+        targetIndex.set(typeId, index);
       }
-      return hit;
+      return index.get(fold) ?? [];
     },
     rowTargets: (typeId) => {
       const list = typeof rows === "function" ? rows() : rows;
@@ -260,6 +318,7 @@ export function gridLookups({
       }
       return hit;
     },
+    entity: (id) => (byId ??= new Map(entities.map((e) => [e.id, e]))).get(id),
     file: (key) => staged.get(key),
   };
 }
@@ -316,15 +375,14 @@ export interface RelationPart {
   twins?: GridTarget[];
 }
 
-export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relation" }, value: string, L: GridLookups): RelationPart[] {
-  const targets = L.targets(col.targetTypeId);
+export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relation" }, value: string, L: GridLookups, suggest = true): RelationPart[] {
   return splitValues(value).map((text) => {
     const q = foldLabel(text);
     // The batch's own row first: creating it as a related entity as well
     // would make it twice.
     const own = L.rowTargets(col.targetTypeId).find((r) => r.fold === q && r.key !== row.key);
     if (own) return { text, rowKey: own.key, rowN: own.n };
-    const exact = targets.filter((t) => t.fold === q);
+    const exact = L.titled(col.targetTypeId, q);
     if (exact.length === 1) return { text, id: exact[0].id };
     if (exact.length > 1) {
       // Never picked in silence: the reader chooses which one.
@@ -332,17 +390,51 @@ export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relatio
       return picked && exact.some((t) => t.id === picked) ? { text, id: picked } : { text, twins: exact };
     }
     if (accepted(row, col.id, text)) return { text, isNew: true };
+    const targets = L.targets(col.targetTypeId);
     const close = targets.filter((t) => t.fold.includes(q));
     if (close.length) return { text, close: close.slice(0, 3).map((t) => t.title), closeCount: close.length };
-    return { text, isNew: true, near: near(targets.map((t) => ({ label: t.title, fold: t.fold })), text).slice(0, 1) };
+    return { text, isNew: true, near: suggest ? near(targets.map((t) => ({ label: t.title, fold: t.fold })), text).slice(0, 1) : [] };
   });
+}
+
+/* ── Typed text ─────────────────────────────────────────────────────────── */
+
+/** A link cell: a URL, or Uwazi's "label|url". */
+export function linkParts(v: string): { label: string; url: string } {
+  const at = v.indexOf("|");
+  return at < 0 ? { label: "", url: v.trim() } : { label: v.slice(0, at).trim(), url: v.slice(at + 1).trim() };
+}
+
+/** A geolocation cell: Uwazi's "lat|lon", or "lat, lon". Null when the text
+ *  is not two numbers on the globe. */
+export function geoParts(v: string): { lat: number; lon: number } | null {
+  const m = /^\s*(-?\d+(?:\.\d+)?)\s*[|,;]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(v);
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lon = Number(m[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const asRecordDate = (d: Date) => `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
+
+/** A date range cell: Uwazi's "from:to" (either end may be empty), or
+ *  "from – to". Each end as the record writes dates; null when an end is not
+ *  a date or both are empty. */
+export function rangeParts(v: string): { from: string; to: string } | null {
+  const sep = v.includes(":") ? ":" : v.includes("–") ? "–" : v.includes(" - ") ? " - " : null;
+  const [a, b] = sep ? [v.slice(0, v.indexOf(sep)), v.slice(v.indexOf(sep) + sep.length)] : [v, ""];
+  const from = a.trim() ? parseDateValue(a) : null;
+  const to = b.trim() ? parseDateValue(b) : null;
+  if ((a.trim() && !from) || (b.trim() && !to) || (!from && !to)) return null;
+  return { from: from ? asRecordDate(from) : "", to: to ? asRecordDate(to) : "" };
 }
 
 /* ── Cells ──────────────────────────────────────────────────────────────── */
 
 /** What the focused cell's line offers. The grid runs it by `kind`. */
 export interface CellAction {
-  kind: "use" | "as-new" | "pick" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files";
+  kind: "use" | "as-new" | "pick" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files" | "clear-id";
   label: string;
   /** `use`: the text to replace and what replaces it. `as-new`: the label. */
   from?: string;
@@ -418,7 +510,7 @@ export function rowFilled(row: BatchRow, grid: TemplateGrid, valueOf: (colId: st
 
 /** One cell's state. `value` is what the cell holds now (a column set to
  *  "All rows" hands every row the first row's value). */
-export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: GridLookups): CellInfo {
+export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: GridLookups, suggest = true): CellInfo {
   const v = value.trim();
   const typeName = L.typeName(row.typeId);
   if (col.kind === "doc") {
@@ -454,7 +546,7 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         };
   }
   if (col.kind === "relation") {
-    const parts = relationParts(row, col, v, L);
+    const parts = relationParts(row, col, v, L, suggest);
     const target = L.typeName(col.targetTypeId);
     const twin = parts.find((p) => p.twins);
     if (twin) {
@@ -502,9 +594,9 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
   const f = col.field;
   if (f.type === "select" || f.type === "multiselect") {
     const labels = f.type === "select" ? [v] : splitValues(v);
-    const options = L.options(row.typeId, f);
-    const unknown = labels.filter((x) => !thesaurusValueFor(options, x));
+    const unknown = labels.filter((x) => !L.option(row.typeId, f, x));
     if (!unknown.length) return OK;
+    const options = L.options(row.typeId, f);
     const t = L.thesaurus(row.typeId, f);
     const bad = unknown.find((x) => !accepted(row, col.id, x));
     if (bad)
@@ -514,7 +606,7 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         missing: false,
         message: `“${bad}” is not a value of ${col.label}.`,
         actions: [
-          ...near(options.map((o) => ({ label: o.label, fold: foldLabel(o.label) })), bad).map((s) => ({ kind: "use" as const, label: `Use “${s}”`, from: bad, to: s })),
+          ...(suggest ? near(options.map((o) => ({ label: o.label, fold: foldLabel(o.label) })), bad) : []).map((s) => ({ kind: "use" as const, label: `Use “${s}”`, from: bad, to: s })),
           ...(t ? [{ kind: "as-new" as const, label: `Add “${bad}” to ${t.name}`, to: bad, adds: true }] : []),
         ],
       };
@@ -524,14 +616,24 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
       news: unknown.map((x) => ({ kind: "value", label: x, groupId: t?.id ?? "", groupName: t?.name ?? col.label })),
     };
   }
+  const bad = (message: string): CellInfo => ({ tint: "warn", blocks: true, missing: false, message });
+  if (f.propertyType === "geolocation") return geoParts(v) ? OK : bad(`“${v}” is not a location; use latitude|longitude (14.6349|-90.5069).`);
+  if (f.propertyType === "daterange") return rangeParts(v) ? OK : bad(`“${v}” is not a date range; use dd/mm/yyyy:dd/mm/yyyy.`);
   // Warnings (a far-off date, an http link) do not hold a row back.
-  const issue = fieldIssue(f, v);
+  const issue = fieldIssue(f, f.type === "link" ? linkParts(v).url : v);
   if (issue?.severity !== "error") return OK;
   return {
     tint: "warn",
     blocks: true,
     missing: false,
-    message: valueKindOf(f) === "date" ? `“${v}” is not a date; use dd/mm/yyyy.` : issue.message.charAt(0).toLowerCase() + issue.message.slice(1),
+    message:
+      valueKindOf(f) === "date"
+        ? `“${v}” is not a date; use dd/mm/yyyy.`
+        : valueKindOf(f) === "numeric"
+          ? `“${v}” is not a number.`
+          : f.type === "link"
+            ? `“${v}” is not a link; use label|https://… or the address alone.`
+            : issue.message.charAt(0).toLowerCase() + issue.message.slice(1),
   };
 }
 
@@ -552,9 +654,12 @@ export interface RowCheck {
   infos: Record<string, CellInfo>;
   /** The first column that blocks, for "go to the first". */
   firstBad?: string;
+  /** The entity this row updates instead of creating one (an import's `id`
+   *  column naming an entity of the row's template). */
+  update?: { id: string; title: string };
 }
 
-export function checkRow(row: BatchRow, grid: TemplateGrid, valueOf: (colId: string) => string, L: GridLookups): RowCheck {
+export function checkRow(row: BatchRow, grid: TemplateGrid, valueOf: (colId: string) => string, L: GridLookups, suggest = true): RowCheck {
   const filled = rowFilled(row, grid, valueOf);
   if (!filled) return { filled, status: null, infos: {} };
   const infos: Record<string, CellInfo> = {};
@@ -562,13 +667,27 @@ export function checkRow(row: BatchRow, grid: TemplateGrid, valueOf: (colId: str
   let firstBad: string | undefined;
   const missing: string[] = [];
   for (const c of grid.columns) {
-    const info = cellInfo(row, c, c.kind === "doc" || c.kind === "files" ? "" : valueOf(c.id), L);
+    const info = cellInfo(row, c, c.kind === "doc" || c.kind === "files" ? "" : valueOf(c.id), L, suggest);
     infos[c.id] = info;
     if (info.blocks) {
       n++;
       firstBad ??= c.id;
     }
     if (info.missing) missing.push(c.label);
+  }
+  // Uwazi's `id` column: an entity of this template is updated, its values
+  // replaced by the row's; an id nothing has creates a new entity; an id of
+  // another template cannot be either.
+  let update: RowCheck["update"];
+  const id = row.cells[UPDATE_ID]?.trim();
+  const existing = id ? L.entity(id) : undefined;
+  if (existing && existing.typeId === row.typeId) {
+    update = { id: existing.id, title: existing.title };
+    if (!infos[TITLE].blocks) infos[TITLE] = { ...infos[TITLE], message: `this row updates “${existing.title}” (id ${existing.id}): its values are replaced by the row's.` };
+  } else if (existing && !infos[TITLE].blocks) {
+    infos[TITLE] = { tint: "warn", blocks: true, missing: false, message: `id “${id}” is ${withArticle(L.typeName(existing.typeId))} (“${existing.title}”), not ${withArticle(L.typeName(row.typeId))}. Move the row to that template or clear its id.`, actions: [{ kind: "clear-id", label: "Clear the id: create a new entity" }] };
+    n++;
+    firstBad ??= TITLE;
   }
   const status: RowStatus = n
     ? { kind: "fix", n }
@@ -577,12 +696,12 @@ export function checkRow(row: BatchRow, grid: TemplateGrid, valueOf: (colId: str
       : missing.length || grid.requiredLeft.length
         ? { kind: "incomplete", missing: [...missing, ...grid.requiredLeft], choice: missing.length > 0 }
         : { kind: "ready" };
-  return { filled, status, infos, firstBad };
+  return { filled, status, infos, firstBad, ...(update ? { update } : {}) };
 }
 
-/* ── A row as an entity ─────────────────────────────────────────────────── */
+const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 
-const pad = (n: number) => String(n).padStart(2, "0");
+/* ── A row as an entity ─────────────────────────────────────────────────── */
 
 /** A row's values as the fields of its record, in every language.
  *  `valueIdFor` resolves a thesaurus label (the run has added the new values
@@ -611,9 +730,8 @@ export function rowFields(
     if (c.kind !== "field") continue;
     const f = c.field;
     if (f.type === "select" || f.type === "multiselect") {
-      const options = L.options(row.typeId, f);
       const labels = f.type === "select" ? [raw] : splitValues(raw);
-      const keys = labels.map((x) => thesaurusValueFor(options, x)?.id).filter((k): k is string => !!k);
+      const keys = labels.map((x) => L.option(row.typeId, f, x)?.id).filter((k): k is string => !!k);
       const t = L.thesaurus(row.typeId, f);
       const { byLang: lab, ids } = labelsForKeys(keys, t ? t.values : null, L.corpus);
       for (const l of LANGUAGES) {
@@ -625,14 +743,28 @@ export function rowFields(
       }
       continue;
     }
-    let value = raw;
-    if (f.type === "date") {
+    // The typed values a display string cannot hold are written with it.
+    let typed: Partial<MetadataField> = { value: raw };
+    if (f.type === "date" && !f.list) {
       const d = parseDateValue(raw);
-      if (d) value = `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
+      if (d) typed = { value: asRecordDate(d) };
+    } else if (f.type === "link") typed = withLink(linkParts(raw));
+    else if (f.propertyType === "geolocation") {
+      const geo = geoParts(raw);
+      if (geo) typed = withGeo(geo);
+    } else if (f.propertyType === "daterange") {
+      const range = rangeParts(raw);
+      if (range) typed = withRanges([range], false);
     }
+    const plain = f.type === "text" || f.type === "multiline";
     for (const l of LANGUAGES) {
       const target = byLang[l].find((x) => x.id === f.id) as MetadataField | undefined;
-      if (target) target.value = value;
+      if (!target) continue;
+      Object.assign(target, typed);
+      // An import's column for this language (`property__es`) wins over the
+      // grid's one value.
+      const own = plain && !f.propertyType?.match(/^(numeric|geolocation|daterange|generatedid)$/) ? row.cells[langCell(f.id, l)]?.trim() : "";
+      if (own) target.value = own;
     }
   }
   return byLang;
@@ -655,6 +787,14 @@ export interface BatchSource {
   files?: number;
   name?: string;
 }
+/** Where one row's entity came from, for its intake facts: an imported row
+ *  keeps its file and row, a row made from a file its filename. */
+export function rowSource(row: BatchRow, n: number): { kind: "import"; filename: string; row: number } | { kind: "upload"; filename: string } | { kind: "batch"; row: number } {
+  if (row.src) return { kind: "import", filename: row.src.name, row: row.src.row };
+  if (row.origin === "file" && row.doc) return { kind: "upload", filename: row.doc.name };
+  return { kind: "batch", row: n };
+}
+
 export function sourceText(s: BatchSource): string {
   if (s.kind === "import") return s.name ? `from ${s.name}` : "from an import";
   if (s.kind === "files") return `from ${plural(s.files ?? 0, "dropped file")}`;

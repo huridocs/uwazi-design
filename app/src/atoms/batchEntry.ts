@@ -10,6 +10,7 @@ import {
   leadRecents,
   newBatchId,
   newEntityId,
+  patchEntitiesAtom,
   recordCreatedUndoAtom,
   undoOpAtom,
 } from "./entityChanges";
@@ -19,7 +20,7 @@ import { appViewAtom } from "./navigation";
 import { beaconOpenAtom, notificationsAtom, type Notification } from "./notifications";
 import { registerSettingsReset } from "./settingsReset";
 import { addThesaurusValueAtom, saveThesaurusAtom, thesauriAtom, thesaurusBindingsAtom } from "./thesauri";
-import type { Corpus } from "../data/entityChanges";
+import { overlayRecord, type Corpus } from "../data/entityChanges";
 import type { Entity } from "../data/entities";
 import type { MetadataField } from "../data/metadata";
 import {
@@ -30,6 +31,7 @@ import {
   plural,
   relationParts,
   rowFields,
+  rowSource,
   sourceText,
   templateGrid,
   type BatchColumn,
@@ -170,49 +172,56 @@ export const batchDraftSummaryAtom = atom((get) => {
 });
 
 export const BATCH_START_ROWS = 10;
-export const BATCH_MAX_ROWS = 300;
+/** What one batch holds: an import of up to this many rows opens in the grid
+ *  (`IMPORT_GRID_ROWS`, `utils/csvImport.ts`). */
+export const BATCH_MAX_ROWS = 1000;
+
+/** How many more rows the collection's kept draft takes (a new draft: all). */
+export const batchRoomAtom = atom((get) => BATCH_MAX_ROWS - (get(batchDraftAtom)?.rows.filter(rowHasContent).length ?? 0));
+
+type SeedRow = BatchSeedRow & Pick<BatchRow, "doc" | "files" | "src" | "asNew">;
 
 /** Open the grid. With a draft waiting for this collection, that draft opens
- *  (nothing typed is replaced); otherwise a new one on `typeId`, holding
- *  `rows` when a caller hands some (Upload with several files, an import's
- *  parsed rows; their files are attached by the caller through the grid's
- *  own drop) or ten empty rows. */
+ *  (nothing typed is replaced), and `rows` a caller hands (Upload with
+ *  several files, already staged; an import's rows) are added after its
+ *  own, on their template's tab. Otherwise a new draft on `typeId`, holding
+ *  those rows or ten empty ones. Returns how many rows were added and
+ *  whether they joined a kept draft. */
 export const openBatchAtom = atom(
   null,
-  (
-    get,
-    set,
-    { typeId, rows, source, list }: { typeId: string; rows?: (BatchSeedRow & Pick<BatchRow, "doc" | "files">)[]; source?: BatchSource; list?: boolean },
-  ) => {
+  (get, set, { typeId, rows, source, list }: { typeId: string; rows?: SeedRow[]; source?: BatchSource; list?: boolean }): { added: number; joined: boolean } => {
     const corpus = get(dataSourceAtom);
     // This collection's draft; another collection's stays as it is.
     const kept = get(batchDraftAtom);
     const keptRows = kept?.rows.filter(rowHasContent) ?? [];
-    if (keptRows.length && !rows?.length) {
-      set(resumeBatchAtom);
-      return;
-    }
-    const seeded = (rows ?? []).slice(0, BATCH_MAX_ROWS).map((r) =>
+    const seeded = (rows ?? []).slice(0, Math.max(0, get(batchRoomAtom))).map((r) =>
       newBatchRow(r.typeId ?? typeId, {
         origin: r.origin ?? (r.doc ? "file" : "import"),
         cells: { ...(r.cells ?? {}), ...(r.title ? { title: r.title } : {}) },
         ...(r.doc ? { doc: r.doc } : {}),
         ...(r.files?.length ? { files: r.files } : {}),
+        ...(r.src ? { src: r.src } : {}),
+        ...(r.asNew ? { asNew: r.asNew } : {}),
       }),
     );
+    const given: BatchSource = source ?? { kind: seeded.some((r) => r.doc) ? "files" : seeded.length ? "import" : "typed", ...(seeded.some((r) => r.doc) ? { files: seeded.filter((r) => r.doc).length } : {}) };
     set(notificationsAtom, (prev) => prev.filter((n) => n.id !== draftNote(corpus)));
     if (kept && keptRows.length) {
       // Rows handed in (Upload, an import) join the kept draft after its
       // rows: nothing typed is replaced.
-      set(batchDraftAtom, {
-        ...kept,
-        rows: [...keptRows, ...seeded].slice(0, BATCH_MAX_ROWS),
-        tabs: [...new Set([...kept.tabs, typeId, ...seeded.map((r) => r.typeId)])],
-        active: typeId,
-        ...(list ? { list: true } : {}),
-      });
-      set(batchOpenAtom, true);
-      return;
+      if (seeded.length)
+        set(batchDraftAtom, {
+          ...kept,
+          rows: [...keptRows, ...seeded],
+          tabs: [...new Set([...kept.tabs, ...seeded.map((r) => r.typeId)])],
+          active: seeded[0].typeId,
+          // Each row keeps where it came from; the batch is named for the
+          // first source that is not typing.
+          source: kept.source.kind === "typed" ? given : kept.source.kind === "files" && given.kind === "files" ? { kind: "files", files: (kept.source.files ?? 0) + (given.files ?? 0) } : kept.source,
+          ...(kept.list && !list ? { list: undefined } : {}),
+        });
+      void set(resumeBatchAtom);
+      return { added: seeded.length, joined: true };
     }
     // An empty draft is replaced.
     if (kept) set(discardStagedAtom, fileKeys(kept.rows));
@@ -225,11 +234,13 @@ export const openBatchAtom = atom(
       same: {},
       includeIncomplete: true,
       preview: false,
-      source: source ?? { kind: seeded.some((r) => r.doc) ? "files" : seeded.length ? "import" : "typed", ...(seeded.some((r) => r.doc) ? { files: seeded.filter((r) => r.doc).length } : {}) },
+      source: given,
       startedAt: Date.now(),
       ...(list ? { list: true } : {}),
     });
+    set(appViewAtom, "library");
     set(batchOpenAtom, true);
+    return { added: seeded.length, joined: false };
   },
 );
 
@@ -355,6 +366,9 @@ export interface BatchRecord {
   source: BatchSource;
   /** Every entity the batch created, related ones included. */
   ids: string[];
+  /** Entities an import's `id` column updated: not created, so its Undo
+   *  leaves them as they are now. */
+  updated?: number;
   /** Rows by template name. */
   counts: [name: string, n: number][];
   incomplete: number;
@@ -391,6 +405,153 @@ const relatedLine = (r: BatchRecord) =>
 const valuesLine = (r: BatchRecord) =>
   r.values.length ? `${plural(r.values.length, "thesaurus value")} added (${r.values.slice(0, 3).map((v) => v.label).join(", ")}${r.values.length > 3 ? "…" : ""}).` : "";
 
+export interface CommitOut {
+  /** The entity each row became or updated, by row key. */
+  ids: Map<string, string>;
+  /** New entities, related ones included. */
+  created: string[];
+  updated: string[];
+  related: BatchRecord["related"];
+  values: BatchRecord["values"];
+  files: number;
+}
+
+/** Write rows that passed their checks: the thesaurus values and related
+ *  entities they name first, then one entity per row (or, for a row whose
+ *  id names an entity of its template, that entity's values replaced), then
+ *  their files. The one write behind Create in the grid and every chunk of
+ *  a background import. Records no undo and says nothing: the caller does. */
+export const commitRowsAtom = atom(
+  null,
+  (
+    get,
+    set,
+    {
+      corpus,
+      language,
+      typeName,
+      go,
+      valueOf,
+      batchId,
+      size,
+      rows,
+    }: {
+      corpus: Corpus;
+      language: Language;
+      typeName: (typeId: string) => string;
+      go: { row: BatchRow; n: number }[];
+      valueOf: (row: BatchRow) => (colId: string) => string;
+      batchId: string;
+      size: number;
+      /** The batch's rows, when a relationship cell may name one of them
+       *  (the grid): such a cell links to the entity that row becomes, which
+       *  the caller has put in `go`. */
+      rows?: BatchRow[];
+    },
+  ): CommitOut => {
+    const lookups = () =>
+      gridLookups({
+        corpus,
+        language,
+        thesauri: get(thesauriAtom(corpus)),
+        bindings: get(thesaurusBindingsAtom(corpus)),
+        entities: get(libraryEntitiesAtom),
+        staged: get(stagedStatesAtom),
+        typeName,
+        rows,
+      });
+    let L = lookups();
+    const grids = new Map<string, TemplateGrid>();
+    const gridOf = (typeId: string) => grids.get(typeId) ?? grids.set(typeId, templateGrid(corpus, typeId, language)).get(typeId)!;
+    const updates = new Map<string, string>();
+    const ids = new Map<string, string>();
+    const checks = new Map(go.map(({ row }) => [row.key, checkRow(row, gridOf(row.typeId), valueOf(row), L, false)]));
+    for (const { row } of go) {
+      const update = checks.get(row.key)!.update;
+      if (update) updates.set(row.key, update.id);
+      ids.set(row.key, update?.id ?? newEntityId());
+    }
+
+    // 1. The thesaurus values the rows name that their thesauri lack.
+    const values: BatchRecord["values"] = [];
+    const addedValue = new Set<string>();
+    // 2. The related entities the rows name that do not exist.
+    const related: BatchRecord["related"] = [];
+    const relatedId = new Map<string, string>();
+    for (const { row } of go) {
+      const grid = gridOf(row.typeId);
+      const check = checks.get(row.key)!;
+      for (const c of grid.columns)
+        for (const item of check.infos[c.id]?.news ?? []) {
+          const key = `${item.groupId}|${foldLabel(item.label)}`;
+          if (item.kind === "value") {
+            if (!item.groupId || addedValue.has(key)) continue;
+            addedValue.add(key);
+            const v = set(addThesaurusValueAtom, { corpus, thesaurusId: item.groupId, label: item.label });
+            if (v.id) values.push({ thesaurusId: item.groupId, thesaurusName: item.groupName, valueId: v.id, label: v.label });
+          } else if (!relatedId.has(key)) {
+            const made = set(createEntityAtom, {
+              corpus,
+              typeId: item.groupId,
+              title: item.label,
+              source: { kind: "reference", fromEntityId: ids.get(row.key)! },
+              batch: { id: batchId, size },
+            });
+            relatedId.set(key, made.id);
+            related.push({ id: made.id, title: item.label, typeName: item.groupName });
+          }
+        }
+    }
+    // The thesauri and the library now hold them: the rows resolve against that.
+    if (values.length || related.length) L = lookups();
+
+    const built = go.map(({ row, n }) => {
+      const grid = gridOf(row.typeId);
+      const get_ = valueOf(row);
+      const relationIds = (col: BatchColumn & { kind: "relation" }) =>
+        relationParts(row, col, get_(col.id), L, false)
+          .map((p) => p.id ?? (p.rowKey ? ids.get(p.rowKey) : undefined) ?? relatedId.get(`${col.targetTypeId}|${foldLabel(p.text)}`))
+          .filter((x): x is string => !!x);
+      const anyByLang = rowFields(row, grid, get_, L, relationIds);
+      const fieldsByLang = anyByLang as Record<Language, MetadataField[]>;
+      const id = ids.get(row.key)!;
+      const fields = corpus === "mock" ? null : adapterFieldsOf((anyByLang[language] ?? []).filter((f): f is MetadataField => f.type !== "relationship"));
+      return { row, n, id, title: get_("title").trim(), fieldsByLang, fields };
+    });
+    const entries = built
+      .filter((b) => !updates.has(b.row.key))
+      .map(({ row, n, id, title, fieldsByLang, fields }) => {
+        const entity: Entity = { id, title, typeId: row.typeId, createdAt: today(), published: false, intake: intakeNow(get, rowSource(row, n), { id: batchId, size }) };
+        if (fields) {
+          entity.fields = fields;
+          entity.searchFields = fields;
+        }
+        return { entity, record: buildRecord({ id, typeId: row.typeId, fieldsByLang }) };
+      });
+    // Newest first in the Library, so the rows are reversed on the way in and
+    // read in the grid's order.
+    if (entries.length) set(createEntitiesAtom, { corpus, entries: [...entries].reverse() });
+    // An updated entity's values are the row's: what it held is reset first
+    // (Uwazi's `id` column). Its files and its place in the Library stay.
+    const changed = built.filter((b) => updates.has(b.row.key));
+    if (changed.length)
+      set(patchEntitiesAtom, {
+        corpus,
+        patches: Object.fromEntries(changed.map((b) => [b.id, { title: b.title, ...(b.fields ? { fields: b.fields, searchFields: b.fields } : {}) }])),
+        records: Object.fromEntries(changed.map((b) => [b.id, { ...overlayRecord(b.id), typeId: b.row.typeId, metadata: b.fieldsByLang }])),
+      });
+    let files = 0;
+    for (const { row } of go) {
+      const list = [
+        ...(row.doc ? [{ key: row.doc.key, role: row.doc.kind === "pdf" ? ("document" as const) : ("supporting" as const) }] : []),
+        ...(row.files ?? []).map((f) => ({ key: f.key, role: "supporting" as const })),
+      ];
+      if (list.length) files += set(bindStagedAtom, { corpus, entityId: ids.get(row.key)!, files: list });
+    }
+    return { ids, created: [...entries.map((e) => e.entity.id), ...related.map((r) => r.id)], updated: [...updates.values()], related, values, files };
+  },
+);
+
 /** Create what the draft's rows allow. */
 export const runBatchAtom = atom(null, (get, set, { language, typeName }: { language: Language; typeName: (typeId: string) => string }): BatchRunResult => {
   const d = get(batchDraftAtom);
@@ -408,7 +569,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
       typeName,
       rows: d.rows,
     });
-  let L = lookups();
+  const L = lookups();
   const grids = new Map<string, TemplateGrid>();
   const gridOf = (typeId: string) => grids.get(typeId) ?? grids.set(typeId, templateGrid(corpus, typeId, language)).get(typeId)!;
   const firstOf = new Map<string, BatchRow>();
@@ -427,7 +588,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
     const grid = gridOf(row.typeId);
     const at = (seenOf.get(row.typeId) ?? 0) + 1;
     seenOf.set(row.typeId, at);
-    const check = checkRow(row, grid, valueOf(row), L);
+    const check = checkRow(row, grid, valueOf(row), L, false);
     if (!check.status) return;
     const n = several ? `${typeName(row.typeId)} ${at}` : String(at);
     if (check.status.kind === "fix") {
@@ -483,81 +644,12 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
   const op = get(undoOpAtom);
   const joined = d.batchId && op?.kind === "uncreate" && op.batch === d.batchId ? get(batchRecordsAtom).find((r) => r.id === d.batchId && !r.undone) : undefined;
   const batchId = joined?.id ?? newBatchId();
-  const ids = new Map(go.map((g) => [g.row.key, newEntityId()]));
-
-  // 1. The thesaurus values the rows name that their thesauri lack.
-  const values: BatchRecord["values"] = [];
-  const addedValue = new Set<string>();
-  // 2. The related entities the rows name that do not exist.
-  const related: BatchRecord["related"] = [];
-  const relatedId = new Map<string, string>();
-  for (const { row } of go) {
-    const grid = gridOf(row.typeId);
-    const check = checkRow(row, grid, valueOf(row), L);
-    for (const c of grid.columns)
-      for (const item of check.infos[c.id]?.news ?? []) {
-        const key = `${item.groupId}|${foldLabel(item.label)}`;
-        if (item.kind === "value") {
-          if (!item.groupId || addedValue.has(key)) continue;
-          addedValue.add(key);
-          const v = set(addThesaurusValueAtom, { corpus, thesaurusId: item.groupId, label: item.label });
-          if (v.id) values.push({ thesaurusId: item.groupId, thesaurusName: item.groupName, valueId: v.id, label: v.label });
-        } else if (!relatedId.has(key)) {
-          const made = set(createEntityAtom, {
-            corpus,
-            typeId: item.groupId,
-            title: item.label,
-            source: { kind: "reference", fromEntityId: ids.get(row.key)! },
-            batch: { id: batchId, size: go.length },
-          });
-          relatedId.set(key, made.id);
-          related.push({ id: made.id, title: item.label, typeName: item.groupName });
-        }
-      }
-  }
-  // The thesauri and the library now hold them: the rows resolve against that.
-  L = lookups();
-
-  const entries = go.map(({ row, n }) => {
-    const grid = gridOf(row.typeId);
-    const get_ = valueOf(row);
-    const relationIds = (col: BatchColumn & { kind: "relation" }) =>
-      relationParts(row, col, get_(col.id), L)
-        .map((p) => p.id ?? (p.rowKey ? ids.get(p.rowKey) : undefined) ?? relatedId.get(`${col.targetTypeId}|${foldLabel(p.text)}`))
-        .filter((x): x is string => !!x);
-    const fieldsByLang = rowFields(row, grid, get_, L, relationIds);
-    const id = ids.get(row.key)!;
-    const entity: Entity = {
-      id,
-      title: get_("title").trim(),
-      typeId: row.typeId,
-      createdAt: today(),
-      published: false,
-      intake: intakeNow(get, row.origin === "file" && row.doc ? { kind: "upload", filename: row.doc.name } : { kind: "batch", row: n }, { id: batchId, size: go.length }),
-    };
-    if (corpus !== "mock") {
-      const fields = adapterFieldsOf((fieldsByLang[language] ?? []).filter((f): f is MetadataField => f.type !== "relationship"));
-      entity.fields = fields;
-      entity.searchFields = fields;
-    }
-    return { entity, record: buildRecord({ id, typeId: row.typeId, fieldsByLang: fieldsByLang as Record<Language, MetadataField[]> }) };
-  });
-  // Newest first in the Library, so the rows are reversed on the way in and
-  // read in the grid's order.
-  set(createEntitiesAtom, { corpus, entries: [...entries].reverse() });
-  let files = 0;
-  for (const { row } of go) {
-    const list = [
-      ...(row.doc ? [{ key: row.doc.key, role: row.doc.kind === "pdf" ? ("document" as const) : ("supporting" as const) }] : []),
-      ...(row.files ?? []).map((f) => ({ key: f.key, role: "supporting" as const })),
-    ];
-    if (list.length) files += set(bindStagedAtom, { corpus, entityId: ids.get(row.key)!, files: list });
-  }
+  const out = set(commitRowsAtom, { corpus, language, typeName, go, valueOf, batchId, size: go.length, rows: d.rows });
+  const { related, values, files } = out;
   // The open tab's template leads the collection's recents.
   for (const t of [...new Set(go.map((g) => g.row.typeId))].filter((t) => t !== d.active)) leadRecents(set, corpus, t);
   if (go.some((g) => g.row.typeId === d.active)) leadRecents(set, corpus, d.active);
-  const created = [...ids.values(), ...related.map((r) => r.id)];
-  const ref = set(recordCreatedUndoAtom, { corpus, ids: created, batch: batchId });
+  const ref = set(recordCreatedUndoAtom, { corpus, ids: out.created, batch: batchId });
 
   const gone = new Set(go.map((g) => g.row.key));
   const kept = d.rows.filter((r) => !gone.has(r.key)).map((r) => (refused.has(r.key) ? { ...r, refused: refused.get(r.key) } : r));
@@ -570,7 +662,8 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
     corpus,
     at: joined?.at ?? Date.now(),
     source: d.source,
-    ids: [...(joined?.ids ?? []), ...created],
+    ids: [...(joined?.ids ?? []), ...out.created],
+    ...((joined?.updated ?? 0) + out.updated.length ? { updated: (joined?.updated ?? 0) + out.updated.length } : {}),
     counts: countOf(allRows),
     incomplete: (joined?.incomplete ?? 0) + go.filter((g) => g.incomplete).length,
     related: [...(joined?.related ?? []), ...related],
@@ -580,9 +673,10 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
   };
   set(batchRecordsAtom, (prev) => [record, ...prev.filter((r) => r.id !== batchId)]);
 
-  const n = allRows.length;
+  const n = allRows.length - (record.updated ?? 0);
   const detail = [
     `${byTemplateText(record.counts)}, ${sourceText(record.source)}.`,
+    record.updated ? `${plural(record.updated, "row")} updated an existing entity.` : "",
     record.incomplete ? `${record.incomplete.toLocaleString()} ${record.incomplete === 1 ? "is" : "are"} Incomplete.` : "",
     relatedLine(record),
     valuesLine(record),
@@ -594,9 +688,9 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
     {
       id: `n-${batchId}`,
       kind: "success",
-      title: `${plural(n, "entity", "entities")} created`,
+      title: n || !record.updated ? `${plural(n, "entity", "entities")} created` : `${plural(record.updated, "entity", "entities")} updated`,
       detail,
-      note: `Undo removes ${n === 1 && !record.related.length ? "it" : "all of them"}. It works until one is edited, linked or published.`,
+      note: `Undo removes ${n === 1 && !record.related.length ? "it" : n ? "all of them" : "nothing"}. It works until one is edited, linked or published.${record.updated ? " Updated entities keep their new values." : ""}`,
       time: Date.now(),
       read: false,
       actions: [
@@ -682,7 +776,10 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
   const rows = record.rows.map((r) => ({ ...r, refused: undefined }));
   const held = d ? d.rows.filter(rowHasContent) : [];
   const back = Math.max(0, Math.min(rows.length, BATCH_MAX_ROWS - held.length));
-  if (d)
+  // A background import keeps no rows: its file is imported again instead.
+  if (!rows.length) {
+    // Nothing returns to the grid.
+  } else if (d)
     set(batchDraftForAtom, {
       corpus,
       draft: { ...d, rows: [...rows.slice(0, back), ...held], tabs: [...new Set([...d.tabs, ...rows.map((r) => r.typeId)])], batchId: undefined },
@@ -709,7 +806,7 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
     return next;
   });
   const what = `${byTemplateText(record.counts)} ${sourceText(record.source)}`;
-  const n = record.rows.length;
+  const n = record.ids.length - record.related.length;
   set(notificationsAtom, (prev) =>
     prev.map((x) =>
       x.id === `n-${batchId}`
@@ -733,8 +830,9 @@ export const batchUndoneAtom = atom(null, (get, set, batchId: string) => {
                   } outside the batch.`
                 : ""
             }`,
-            note:
-              back === rows.length
+            note: !rows.length
+              ? `Import the file again to create them.${record.updated ? " Updated entities keep their new values." : ""}`
+              : back === rows.length
                 ? "Its rows are back in batch entry."
                 : back
                   ? `${plural(back, "row")} of ${rows.length.toLocaleString()} ${back === 1 ? "is" : "are"} back in batch entry; the draft holds ${BATCH_MAX_ROWS.toLocaleString()} rows at most.`

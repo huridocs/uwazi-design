@@ -1,0 +1,313 @@
+import { atom } from "jotai";
+import type { Language } from "./language";
+import { appendActivityAtom } from "./activityLog";
+import { batchRecordsAtom, commitRowsAtom, openBatchAtom, type BatchRecord } from "./batchEntry";
+import { dataSourceAtom, libraryEntitiesAtom, type DataSource } from "./dataSource";
+import { createEntityAtom, leadRecents, newBatchId, recordCreatedUndoAtom } from "./entityChanges";
+import { stageUploadsAtom, stagedStatesAtom } from "./fileUploads";
+import { switchDataSourceAtom } from "./library";
+import { notificationsAtom } from "./notifications";
+import { addThesaurusValueAtom, thesauriAtom, thesaurusBindingsAtom } from "./thesauri";
+import type { Corpus } from "../data/entityChanges";
+import { templateMirror } from "../data/templates/mirror";
+import { byTemplateText, checkRow, gridLookups, plural, templateGrid, type BatchFileRef, type BatchRow } from "../utils/batchGrid";
+import { fileKindOf } from "../utils/createEntity";
+import { foldLabel } from "../utils/createRules";
+import { failedRowsFile, rowProblem, zipNames, type RowProblem } from "../utils/csvImport";
+import type { ZipArchive } from "../utils/csvParse";
+
+/** A background import's real work. The file was read and mapped in the
+ *  browser (`utils/csvImport.ts`); its rows wait here, in memory, while the
+ *  runner (`atoms/csvImports.ts`) walks Uwazi's stages. Each stage does what
+ *  its name says: the thesaurus values the reader agreed to add, the related
+ *  entities the rows name, then the entities in chunks, through the same
+ *  write as Create in the grid (`commitRowsAtom`).
+ *
+ *  The rows are not stored: a reload loses them, and the runner then ends
+ *  the import as failed and says so. What it created stays. */
+
+export interface ImportPayload {
+  corpus: Corpus;
+  typeId: string;
+  language: Language;
+  filename: string;
+  /** The spreadsheet's header and, by spreadsheet row, its cells: what
+   *  "Download failed rows" writes back. */
+  header: string[];
+  raw: Map<number, string[]>;
+  rows: BatchRow[];
+  includeIncomplete: boolean;
+  zip?: ZipArchive;
+  zipFiles?: string[];
+}
+
+interface Running extends ImportPayload {
+  batchId: string;
+  created: string[];
+  updated: number;
+  incomplete: number;
+  files: number;
+  related: BatchRecord["related"];
+  values: BatchRecord["values"];
+  failed: { row: BatchRow; problem: RowProblem }[];
+  /** Failed rows in a row, up to now. */
+  streak: number;
+  /** A chunk is reading files out of the ZIP. */
+  busy: boolean;
+}
+
+const running = new Map<string, Running>();
+
+export const holdImport = (id: string, p: ImportPayload) =>
+  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: 0, incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false });
+/** Whether the page still has the import's rows (false after a reload, and
+ *  for the Sample's seeded imports, which never had a file). */
+export const hasImportRows = (id: string) => running.has(id);
+export const importBusy = (id: string) => !!running.get(id)?.busy;
+export const importFailedRows = (id: string) => running.get(id)?.failed.length ?? 0;
+
+const typeNameOf = (corpus: Corpus) => (typeId: string) => templateMirror(corpus, typeId)?.name ?? "entity";
+
+/** Uwazi stops a job that mostly fails: 60% of the first 50 rows, 25 rows in
+ *  a row, or 500 rows in all. */
+function stopReason(p: Running, processed: number): string | null {
+  const failed = p.failed.length;
+  if (failed >= 500) return "500 rows failed";
+  if (p.streak >= 25) return `${p.streak} rows in a row failed`;
+  if (processed >= 50 && processed <= 50 + 500 && failed / processed >= 0.6 && processed - failed < 20) return `${failed.toLocaleString()} of the first ${processed.toLocaleString()} rows failed`;
+  return null;
+}
+
+type Getter = <T>(a: import("jotai").Atom<T>) => T;
+const lookupsOf = (get: Getter, p: ImportPayload) =>
+  gridLookups({
+    corpus: p.corpus,
+    language: p.language,
+    thesauri: get(thesauriAtom(p.corpus)),
+    bindings: get(thesaurusBindingsAtom(p.corpus)),
+    entities: get(libraryEntitiesAtom),
+    staged: get(stagedStatesAtom),
+    typeName: typeNameOf(p.corpus),
+  });
+
+/** "Creating thesauri" / "Creating relationships": add what the rows that
+ *  will be written name and the collection lacks. Returns how many. */
+export const importPreflightAtom = atom(null, (get, set, { id, kind }: { id: string; kind: "value" | "entity" }): number => {
+  const p = running.get(id);
+  if (!p) return 0;
+  const L = lookupsOf(get, p);
+  const grid = templateGrid(p.corpus, p.typeId, p.language);
+  const zipFiles = p.zipFiles ? new Set(p.zipFiles) : undefined;
+  const seen = new Set<string>();
+  let n = 0;
+  for (const row of p.rows) {
+    const check = checkRow(row, grid, (c) => row.cells[c] ?? "", L, false);
+    if (!check.status || rowProblem(row, check, grid, zipFiles)) continue;
+    if (check.status.kind === "incomplete" && check.status.choice && !p.includeIncomplete) continue;
+    for (const info of Object.values(check.infos))
+      for (const item of info.news ?? []) {
+        if (item.kind !== kind || !item.groupId) continue;
+        const key = `${item.groupId}|${foldLabel(item.label)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (kind === "value") {
+          const v = set(addThesaurusValueAtom, { corpus: p.corpus, thesaurusId: item.groupId, label: item.label });
+          if (v.id) p.values.push({ thesaurusId: item.groupId, thesaurusName: item.groupName, valueId: v.id, label: v.label });
+        } else {
+          const made = set(createEntityAtom, {
+            corpus: p.corpus,
+            typeId: item.groupId,
+            title: item.label,
+            source: { kind: "import", filename: p.filename, row: row.src?.row ?? 0 },
+            batch: { id: p.batchId, size: p.rows.length },
+          });
+          p.created.push(made.id);
+          p.related.push({ id: made.id, title: item.label, typeName: item.groupName });
+        }
+        n++;
+      }
+  }
+  return n;
+});
+
+export interface ChunkOut {
+  created: number;
+  updated: number;
+  errors: RowProblem[];
+  /** Why the job stops here, when it does. */
+  stop: string | null;
+}
+
+/** Write rows `from` to `to` of the import. A ZIP's files are read out of it
+ *  first and queued as uploads of their entities. */
+export const importChunkAtom = atom(null, async (get, set, { id, from, to }: { id: string; from: number; to: number }): Promise<ChunkOut | null> => {
+  const p = running.get(id);
+  if (!p || p.busy) return null;
+  p.busy = true;
+  try {
+    const L = lookupsOf(get, p);
+    const grid = templateGrid(p.corpus, p.typeId, p.language);
+    const zipFiles = p.zipFiles ? new Set(p.zipFiles) : undefined;
+    const go: { row: BatchRow; n: number }[] = [];
+    const errors: RowProblem[] = [];
+    let incomplete = 0;
+    for (const source of p.rows.slice(from, to)) {
+      const check = checkRow(source, grid, (c) => source.cells[c] ?? "", L, false);
+      const problem =
+        rowProblem(source, check, grid, zipFiles) ??
+        (!check.status
+          ? { row: source.src?.row ?? 0, property: "", message: "The row is empty." }
+          : check.status.kind === "incomplete" && check.status.choice && !p.includeIncomplete
+            ? { row: source.src?.row ?? 0, property: check.status.missing[0] ?? "", message: `${check.status.missing.join(", ")} ${check.status.missing.length === 1 ? "is" : "are"} required and empty, and incomplete rows were not included.` }
+            : null);
+      if (problem) {
+        errors.push(problem);
+        p.failed.push({ row: source, problem });
+        p.streak++;
+        continue;
+      }
+      p.streak = 0;
+      let row = source;
+      if (p.zip) {
+        const names = zipNames(source);
+        const picked = (await Promise.all(names.all.map((n) => p.zip!.file(n)))).filter((f): f is File => !!f);
+        if (picked.length) {
+          const keys = set(stageUploadsAtom, { corpus: p.corpus, picked: picked.map((file) => ({ file })) });
+          const refs: BatchFileRef[] = picked.map((f, k) => ({ key: keys[k], name: f.name, size: f.size, kind: fileKindOf(f.name, f.type) }));
+          const doc = names.doc ? refs.find((r) => r.name === names.doc) : undefined;
+          row = { ...source, ...(doc ? { doc } : {}), files: refs.filter((r) => r !== doc) };
+        }
+      }
+      if (check.status!.kind === "incomplete") incomplete++;
+      go.push({ row, n: source.src?.row ?? 0 });
+    }
+    let created = 0;
+    let updated = 0;
+    if (go.length) {
+      const out = set(commitRowsAtom, {
+        corpus: p.corpus,
+        language: p.language,
+        typeName: typeNameOf(p.corpus),
+        go,
+        valueOf: (row) => (c) => row.cells[c] ?? "",
+        batchId: p.batchId,
+        size: p.rows.length,
+      });
+      p.created.push(...out.created);
+      p.related.push(...out.related);
+      p.values.push(...out.values);
+      p.updated += out.updated.length;
+      p.files += out.files;
+      p.incomplete += incomplete;
+      created = out.created.length - out.related.length;
+      updated = out.updated.length;
+    }
+    return { created, updated, errors, stop: stopReason(p, to) };
+  } finally {
+    p.busy = false;
+  }
+});
+
+/** The import ended (completed, cancelled, or stopped): what it created
+ *  becomes one batch, with the grid's notification (Show them, Undo), and
+ *  the log keeps its failed rows. */
+export const importFinishAtom = atom(null, (_get, set, { id, outcome }: { id: string; outcome: "completed" | "cancelled" | "failed" }) => {
+  const p = running.get(id);
+  if (!p) return;
+  const typeName = typeNameOf(p.corpus)(p.typeId);
+  const rows = p.created.length - p.related.length;
+  const failed = p.failed.length;
+  const source = { kind: "import" as const, name: p.filename };
+  if (p.created.length || p.updated) {
+    const record: BatchRecord = {
+      id: p.batchId,
+      corpus: p.corpus,
+      at: Date.now(),
+      source,
+      ids: p.created,
+      ...(p.updated ? { updated: p.updated } : {}),
+      counts: [[typeName, rows + p.updated]],
+      incomplete: p.incomplete,
+      related: p.related,
+      values: p.values,
+      files: p.files,
+      rows: [],
+    };
+    set(batchRecordsAtom, (prev) => [record, ...prev.filter((r) => r.id !== p.batchId)]);
+    if (rows) leadRecents(set, p.corpus, p.typeId);
+    const ref = p.created.length ? set(recordCreatedUndoAtom, { corpus: p.corpus, ids: p.created, batch: p.batchId }) : null;
+    const how = outcome === "completed" ? "" : outcome === "cancelled" ? " before the import was cancelled" : " before the import stopped";
+    set(notificationsAtom, (prev) => [
+      {
+        id: `n-${p.batchId}`,
+        kind: failed || outcome !== "completed" ? ("warning" as const) : ("success" as const),
+        title: rows || !p.updated ? `${plural(rows, "entity", "entities")} created` : `${plural(p.updated, "entity", "entities")} updated`,
+        detail: [
+          `${rows ? `${rows.toLocaleString()} ${typeName}` : "None created"} from ${p.filename}${how}.`,
+          p.updated ? `${plural(p.updated, "row")} updated an existing entity.` : "",
+          p.incomplete ? `${p.incomplete.toLocaleString()} ${p.incomplete === 1 ? "is" : "are"} Incomplete.` : "",
+          p.related.length ? `Also created: ${plural(p.related.length, "related entity", "related entities")}.` : "",
+          p.values.length ? `${plural(p.values.length, "thesaurus value")} added.` : "",
+          failed ? `${plural(failed, "row")} failed: open the import to fix ${failed === 1 ? "it" : "them"}.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        note: ref ? `Undo removes ${p.created.length === 1 ? "it" : "all of them"}. It works until one is edited, linked or published.${p.updated ? " Updated entities keep their new values." : ""}` : undefined,
+        time: Date.now(),
+        read: false,
+        actions: [{ label: "Show them", kind: "batch-show" as const, ref: p.batchId }, ...(ref ? [{ label: "Undo", kind: "undo" as const, ref }] : [])],
+      },
+      ...prev.filter((x) => x.id !== `n-${p.batchId}`),
+    ]);
+  }
+  set(appendActivityAtom, {
+    method: "CREATE",
+    summary: `Import ${outcome}: ${plural(rows, "entity", "entities")} created from ${p.filename}`,
+    domain: "batch",
+    targetId: p.batchId,
+    scope: p.corpus,
+    batch: {
+      id: p.batchId,
+      source: p.filename,
+      entities: `${byTemplateText([[typeName, rows]]) || "None"}${p.updated ? `, ${p.updated.toLocaleString()} updated` : ""}${p.incomplete ? ` (${p.incomplete} Incomplete)` : ""}`,
+      also:
+        [
+          p.related.length ? `${plural(p.related.length, "related entity", "related entities")}: ${p.related.slice(0, 20).map((r) => `${r.title} (${r.typeName})`).join(", ")}${p.related.length > 20 ? "…" : ""}.` : "",
+          p.values.length ? `${plural(p.values.length, "thesaurus value")}: ${p.values.slice(0, 20).map((v) => `${v.label} (${v.thesaurusName})`).join(", ")}${p.values.length > 20 ? "…" : ""}.` : "",
+        ]
+          .filter(Boolean)
+          .join(" ") || "Nothing else.",
+      files: p.files ? `${plural(p.files, "file")} attached` : "None",
+      notCreated: p.failed.slice(0, 100).map((f) => ({ row: String(f.problem.row), property: f.problem.property, message: f.problem.message })),
+    },
+  });
+});
+
+/** The batch an import's entities are in, for "Show them". */
+export const importBatchId = (id: string) => running.get(id)?.batchId;
+
+/** The failed rows as a spreadsheet to correct: the file's header and cells,
+ *  then each row's number and problem. Null when the rows are gone. */
+export function importFailedFile(id: string): string | null {
+  const p = running.get(id);
+  if (!p) return null;
+  return failedRowsFile(
+    p.header,
+    p.failed.map((f) => ({ cells: p.raw.get(f.problem.row) ?? [], problem: f.problem })),
+  );
+}
+
+/** "Fix N rows in the grid": the failed rows open in Batch entry, with the
+ *  values they had and their place in the file. */
+export const fixImportRowsAtom = atom(null, (get, set, id: string): number => {
+  const p = running.get(id);
+  if (!p?.failed.length) return 0;
+  // The rows join their own collection's draft.
+  if (get(dataSourceAtom) !== p.corpus) set(switchDataSourceAtom, p.corpus as DataSource);
+  const out = set(openBatchAtom, {
+    typeId: p.typeId,
+    rows: p.failed.map((f) => ({ typeId: p.typeId, cells: f.row.cells, origin: "import" as const, src: f.row.src, asNew: f.row.asNew })),
+    source: { kind: "import", name: p.filename },
+  });
+  return out.added;
+});

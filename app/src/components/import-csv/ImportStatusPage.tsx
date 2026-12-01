@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAtomValue, useStore } from "jotai";
-import { ArrowLeft, Download, XCircle } from "lucide-react";
+import { ArrowLeft, Download, Table2, XCircle } from "lucide-react";
 import { SettingsContent } from "../settings/SettingsContent";
 import { SettingsButton } from "../settings/SettingsButton";
 import { SettingsSection } from "../settings/SettingsSection";
@@ -10,8 +10,11 @@ import { ProgressBar } from "../shared/ProgressBar";
 import { Stepper } from "../shared/Stepper";
 import { ConfirmDialog } from "../shared/ConfirmDialog";
 import { dataSourceAtom } from "../../atoms/dataSource";
+import { breakpointAtom } from "../../atoms/viewport";
 import { templatesAtom } from "../../atoms/templates";
 import { cancelCsvImport, failedRowsCsv } from "../../atoms/csvImports";
+import { fixImportRowsAtom, hasImportRows, importBatchId } from "../../atoms/csvImportRun";
+import { showBatchAtom } from "../../atoms/batchEntry";
 import { useSettingsNotify } from "../../hooks/useSettingsNotify";
 import { CSV_STAGES, CSV_STATUS_TEXT, csvTitle, isTerminal, type CsvImport, type CsvRowError, type CsvStage } from "../../data/imports";
 import { countOrDash, csvTime, processedPct, progressColor } from "./importFormat";
@@ -34,8 +37,12 @@ function steps(i: CsvImport) {
 }
 
 /** One import's status page (Uwazi's `UploadStatus`). Updates live while the
- *  job runs. Footer: Back, "Download failed rows" when rows failed, and
- *  Cancel while the job can still stop. */
+ *  job runs. Footer: Back, then for an ended import "Show them" (the Library
+ *  on what it created), and when rows failed "Download failed rows" (the
+ *  file's own columns, each row's number and problem added) and "Fix N rows
+ *  in the grid" (the lead: they open in Batch entry); Cancel while the job
+ *  can still stop. The two that need the file's rows are disabled, with the
+ *  reason, once a reload has dropped them. */
 export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBack: () => void }) {
   const store = useStore();
   const corpus = useAtomValue(dataSourceAtom);
@@ -45,6 +52,14 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
   const { description } = csvTitle(i);
   const pct = processedPct(i);
   const terminal = isTerminal(i.status);
+  // The rows live in memory: gone after a reload, never there for a seed.
+  const held = hasImportRows(i.id);
+  const phone = useAtomValue(breakpointAtom) === "mobile";
+  const batchId = terminal ? importBatchId(i.id) : undefined;
+  const fix = () => {
+    if (store.set(fixImportRowsAtom, i.id))
+      record({ method: "UPDATE", domain: "csv-import", noun: "CSV import", id: i.id, name: i.filename, summary: `Opened the failed rows of “${i.filename}” in batch entry`, notify: false });
+  };
 
   const download = () => {
     const url = URL.createObjectURL(new Blob([failedRowsCsv(i)], { type: "text/csv;charset=utf-8" }));
@@ -78,7 +93,7 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
   return (
     <SettingsContent component="ImportStatusPage">
       <SettingsContent.Header path={["Import CSV"]} title={<span dir="ltr">{i.filename}</span>} onBack={onBack} />
-      <SettingsContent.Body>
+      <SettingsContent.Body scrollLabel={`Import of ${i.filename}`}>
         <div className="flex flex-col gap-6 min-w-0">
           <div data-part="status" className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -136,7 +151,12 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
           </section>
 
           {i.rowErrors.length > 0 && (
-            <SettingsSection title="Failure details" description={`${i.rowErrors.length.toLocaleString()} rows could not be imported. Row numbers count the header as row 1.`}>
+            <SettingsSection
+              title="Failure details"
+              description={`${i.rowErrors.length.toLocaleString()} ${i.rowErrors.length === 1 ? "row" : "rows"} could not be imported. Row numbers count the header as row 1.${
+                i.real && !held ? " The page was reloaded since, so the rows themselves are no longer here: fix them in the file and import it again." : ""
+              }`}
+            >
               <SettingsTable columns={errorColumns} data={i.rowErrors} getRowId={(e) => `${e.row}-${e.property}`} />
             </SettingsSection>
           )}
@@ -146,9 +166,26 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
         <SettingsButton variant="ghost" size="sm" className="me-auto" icon={<ArrowLeft size={14} aria-hidden />} onClick={onBack}>
           Back
         </SettingsButton>
+        {batchId && i.entitiesCreated + i.entitiesUpdated > 0 && (
+          <SettingsButton variant="ghost" size="sm" onClick={() => store.set(showBatchAtom, batchId)}>
+            Show them
+          </SettingsButton>
+        )}
         {i.rowErrors.length > 0 && (
-          <SettingsButton variant="secondary" size="sm" icon={<Download size={14} aria-hidden />} onClick={download}>
+          <SettingsButton variant="ghost" size="sm" icon={<Download size={14} aria-hidden />} onClick={download}>
             Download failed rows
+          </SettingsButton>
+        )}
+        {i.real && terminal && i.rowErrors.length > 0 && (
+          <SettingsButton
+            variant="lead"
+            size="sm"
+            icon={<Table2 size={14} aria-hidden />}
+            disabled={!held || phone}
+            title={phone ? "The grid needs a wider screen." : held ? undefined : "The page was reloaded: the browser no longer has these rows."}
+            onClick={fix}
+          >
+            Fix {i.rowErrors.length.toLocaleString()} {i.rowErrors.length === 1 ? "row" : "rows"} in the grid
           </SettingsButton>
         )}
         <SettingsButton

@@ -11,25 +11,28 @@ import { templatesAtom } from "../../atoms/templates";
 import { templateChoiceAtom } from "../../atoms/templateChoice";
 import { consumeFailureAtom } from "../../atoms/devSwitches";
 import { useSettingsNotify } from "../../hooks/useSettingsNotify";
+import { readImportFile, type ImportFile } from "../../utils/csvImport";
 
 interface NewImportModalProps {
   open: boolean;
   onClose: () => void;
-  /** The import is registered: the file and the template id. */
-  onImport: (filename: string, templateId: string) => void;
+  /** The file was read: its rows and the template id. Nothing is imported
+   *  yet; the mapping step follows. */
+  onImport: (file: ImportFile, templateId: string, source: File) => void;
+  /** A file and template to start from (Back from the mapping step). */
+  initial?: { file: File; templateId: string };
 }
 
 const ACCEPTED = /\.(csv|zip)$/i;
-/** How long the mocked upload takes. */
-const UPLOAD_MS = 900;
 
-/** Uwazi's `UploadFileModal`: one file (CSV or ZIP) and the template its rows
- *  become. Accept uploads, registers the import and closes; the job then runs
- *  in the background as a Beacon task. Closing discards the file; there is no
- *  dirty guard (Uwazi has none). */
-export function NewImportModal({ open, onClose, onImport }: NewImportModalProps) {
+/** Import spreadsheet, step one (Uwazi's `UploadFileModal`): one file (CSV,
+ *  or a ZIP with import.csv and its files) and the template its rows
+ *  become. Continue reads the file in the browser; a file that cannot be
+ *  used is refused here, with the reason, before any import exists. Closing
+ *  discards the file; there is no dirty guard (Uwazi has none). */
+export function NewImportModal({ open, onClose, onImport, initial }: NewImportModalProps) {
   if (!open) return null;
-  return <ImportForm onClose={onClose} onImport={onImport} />;
+  return <ImportForm onClose={onClose} onImport={onImport} initial={initial} />;
 }
 
 /** Mounted only while open, so Cancel discards the file and the template
@@ -37,22 +40,27 @@ export function NewImportModal({ open, onClose, onImport }: NewImportModalProps)
  *  (`templateChoiceAtom`: the Library's one filtered template, else the last
  *  used); with none it starts empty and Accept waits for a choice, as Uwazi's
  *  "Select template…" does (huridocs/uwazi issue 9729). */
-function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
+function ImportForm({ onClose, onImport, initial }: Omit<NewImportModalProps, "open">) {
   const corpus = useAtomValue(dataSourceAtom);
   const templates = useAtomValue(templatesAtom(corpus));
   const consumeFailure = useSetAtom(consumeFailureAtom);
   const { fail } = useSettingsNotify();
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(initial?.file ?? null);
   const [refused, setRefused] = useState<string | null>(null);
   const choice = useAtomValue(templateChoiceAtom);
-  const [templateId, setTemplateId] = useState<string>(() => choice ?? "");
+  const [templateId, setTemplateId] = useState<string>(() => initial?.templateId ?? choice ?? "");
   const [listOpen, setListOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [upload, setUpload] = useState<number | null>(null);
+  const [uploading, setUploading] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const timer = useRef<ReturnType<typeof setInterval>>();
-  useEffect(() => () => clearInterval(timer.current), []);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!listOpen) return;
@@ -72,7 +80,6 @@ function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
     triggerRef.current?.focus();
   };
 
-  const uploading = upload !== null;
   const template = templates.find((t) => t.id === templateId);
   const filtered = templates.filter((t) => t.name.toLowerCase().includes(search.trim().toLowerCase()));
   const canImport = !!file && !!template && !uploading;
@@ -86,24 +93,23 @@ function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
     setFile(f);
   };
 
-  const accept = () => {
+  const accept = async () => {
     if (!canImport || !file) return;
-    const started = Date.now();
-    setUpload(0);
-    timer.current = setInterval(() => {
-      const pct = Math.min(100, Math.round(((Date.now() - started) / UPLOAD_MS) * 100));
-      setUpload(pct);
-      if (pct < 100) return;
-      clearInterval(timer.current);
-      const failure = consumeFailure("import");
-      if (failure) {
-        // The file and template stay, so Accept can be pressed again.
-        fail(undefined, failure);
-        setUpload(null);
-        return;
-      }
-      onImport(file.name, templateId);
-    }, 100);
+    setUploading(true);
+    const read = await readImportFile(file);
+    if (!alive.current) return;
+    setUploading(false);
+    const failure = consumeFailure("import");
+    if (failure) {
+      // The file and template stay, so Continue can be pressed again.
+      fail(undefined, failure);
+      return;
+    }
+    if (!read.ok) {
+      setRefused(read.error);
+      return;
+    }
+    onImport(read.file, templateId, file);
   };
 
   return (
@@ -113,7 +119,8 @@ function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
       // Not dismissed by the scrim: a chosen file isn't thrown away by a stray click.
       dismissOnScrim={false}
       onClose={() => !uploading && onClose()}
-      title="Import CSV"
+      title="Import spreadsheet"
+      subtitle="choose the file and its template"
       titleId="import-modal-title"
       bodyClassName="py-4 space-y-5"
       footer={
@@ -130,12 +137,12 @@ function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
           <button
             type="button"
             data-part="submit"
-            onClick={accept}
+            onClick={() => void accept()}
             disabled={!canImport}
             aria-busy={uploading || undefined}
             className={`${canImport ? MODAL_COMMIT : MODAL_COMMIT_DISABLED} min-w-[7.5rem] tabular-nums`}
           >
-            {uploading ? `Uploading... ${upload}%` : "Accept"}
+            {uploading ? "Reading the file…" : "Continue"}
           </button>
         </>
       }
@@ -149,10 +156,17 @@ function ImportForm({ onClose, onImport }: Omit<NewImportModalProps, "open">) {
           onFile={pick}
           accept=".csv,.zip,text/csv,application/zip"
           title="Select a file"
-          hint="CSV or ZIP"
+          hint="CSV, or a ZIP with import.csv and its files"
           labelledBy="import-modal-file-label"
           file={file ? { name: file.name, detail: `${Math.max(1, Math.round(file.size / 1024)).toLocaleString()} KB` } : null}
-          onRemove={uploading ? undefined : () => setFile(null)}
+          onRemove={
+            uploading
+              ? undefined
+              : () => {
+                  setFile(null);
+                  setRefused(null);
+                }
+          }
         />
         <FieldMessage id="import-modal-file-error" issue={refused ? { severity: "error", message: refused } : null} />
       </div>

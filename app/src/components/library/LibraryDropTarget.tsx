@@ -8,8 +8,9 @@ import { dragHasFiles, droppedFiles, type PickedFile } from "../../utils/pickFil
 
 /** Files dragged over the Library pane: the whole pane becomes the drop
  *  target. Every file of the drop is taken, folders walked, and handed to
- *  `onFiles`, which uploads them as Upload does (Uwazi's dropzone takes only
- *  the first), asking for a template first when the rule settles on none.
+ *  `onFiles`, which routes them as Upload does (one file to the form,
+ *  several to Batch entry; Uwazi's dropzone takes only the first), asking
+ *  for a template first when the rule settles on none.
  *
  *  The handlers go on the pane's root, which must be `relative`; the overlay
  *  is drawn inside it. Drags that carry no files (text, a card) pass, and so
@@ -71,9 +72,9 @@ function DropOverlay() {
         <p className="text-sm font-semibold text-ink">Drop to upload</p>
         <p className="text-xs text-ink-tertiary text-pretty max-w-[28rem]">
           {template ? (
-            <>Files and folders of any type. Each file becomes an entity in {template}, titled from its&nbsp;filename.</>
+            <>Files and folders of any type. One file opens a new {template} with it attached. Several open batch entry, one row per file, to review before anything is&nbsp;created.</>
           ) : (
-            <>Files and folders of any type. Each file becomes an entity, titled from its filename. You choose the template after the&nbsp;drop.</>
+            <>Files and folders of any type. One file opens a new entity with it attached. Several open batch entry, one row per file. You choose the template after the&nbsp;drop.</>
           )}
         </p>
       </div>

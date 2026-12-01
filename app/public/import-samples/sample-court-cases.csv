@@ -1,0 +1,11 @@
+id,Title,Case number,victim__es,Country,Region,Status,Date filed,Date of judgment,Victims,Related cases,Notes
+,Case 12.310 (Río Negro),12.310,Comunidad de Río Negro,Guatemala,Americas::Central America,Decided,1996-05-14,04/09/2012,Juan Carlos Abella|Rosa Méndez,Case 11.137 (La Tablada),checked by ML
+,Case 12.488 (Barrios Altos II),12.488,,Peru,South America,decided,2001-03-02,31/02/2019,María Elena Almeida,,
+,Case 13.021 (Lagos del Campo),13.021,Alfredo Lagos del Campo,Peru,South America,Archived,2015-11-28,31/08/2017,Pedro,,second review
+,,13.055,,Colombia,South America,Open,2016-01-12,,,,no title in the source
+,Case 12.979 (Tagaeri and Taromenane),12.979,Pueblos Tagaeri y Taromenane,Ecuador,Americas::South America,Under review,2020/09/30,,"Alicia Cawiya|Juan Carlos Abella","Case 12.045 (Velásquez Rodríguez)|Case 11.137 (La Tablada)",
+e3,Case 11.137 (La Tablada),11.137,Juan Carlos Abella y otros,Argentina,South America,Decided,1989-09-14,18/11/1997,Juan Carlos Abella,,updates the existing record
+e1,Case 14.002 (Wrong id),14.002,,Brazil,South America,Open,2021-02-03,,,,the id is a Person's
+,Case 13.608 (Honduras Garifuna),13.608,Comunidad Garífuna de San Juan,Honduras,Central America,Admissible,12 March 2019,,,,
+,"Case 12.690 (V.R.P., V.P.C.)",12.690,V.R.P.,Nicaragua,Central America,Decided,2016-08-25,08/03/2018,,,title holds a comma
+,Case 13.333 (Suspended),13.333,,Atlantis,Americas,Suspended,2019-13-40,,,,three values to fix

@@ -29,6 +29,7 @@ import {
   DOC,
   FILES,
   TITLE,
+  UPDATE_ID,
   checkRow,
   gridLookups,
   plural,
@@ -47,7 +48,8 @@ import { Modal, MODAL_BUTTON, MODAL_COMMIT, MODAL_COMMIT_DISABLED } from "../sha
 import { ConfirmDialog } from "../shared/ConfirmDialog";
 import { Checkbox } from "../shared/Checkbox";
 import { CountStrip, type CountStripItem } from "../shared/CountStrip";
-import { NativeSelect } from "../shared/NativeSelect";
+import { ColumnMapping } from "../shared/ColumnMapping";
+import { analyseImport, autoMap, importRows, type ImportFile } from "../../utils/csvImport";
 import { SectionLabel } from "../shared/SectionLabel";
 import { UwaziLoader } from "../shared/UwaziLoader";
 import { BAR_GHOST } from "../shared/warmButton";
@@ -233,6 +235,7 @@ function BatchGrid({
     let files = 0;
     let uploaded = 0;
     let failedFiles = 0;
+    let updates = 0;
     const news = new Map<string, { item: NewItem; rowKey: string; colId: string; typeId: string }>();
     const perTab = new Map<string, { n: number; fix: number }>();
     let firstBad: { key: string; col: string; typeId: string } | null = null;
@@ -265,6 +268,7 @@ function BatchGrid({
         }
       }
       if (c.status.kind === "fix" || c.status.kind === "refused") continue;
+      if (c.update) updates++;
       for (const col of g.columns)
         for (const item of c.infos[col.id]?.news ?? []) {
           const k = `${item.kind}|${item.groupId}|${foldLabel(item.label)}`;
@@ -280,6 +284,7 @@ function BatchGrid({
       files,
       uploaded,
       failedFiles,
+      updates,
       perTab,
       firstBad,
       firstIncomplete,
@@ -319,7 +324,7 @@ function BatchGrid({
 
   /* ── Rows drawn ── Past `VIRTUAL_FROM` rows only those in view (and
      `OVERSCAN` either side, and the focused one) are drawn; spacer rows keep
-     the scroll height. A keystroke then draws a few dozen rows, not 300. */
+     the scroll height. A keystroke then draws a few dozen rows, not 1,000. */
   const rowH = useRef(33);
   const [lane, setLane] = useState({ top: 0, height: 900 });
   const viewFrame = useRef(0);
@@ -341,7 +346,7 @@ function BatchGrid({
     const ro = new ResizeObserver(readView);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [restoring]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restoring, draft.active, draft.preview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── Focus movement ── */
   /** Focus a cell; a row not drawn is scrolled to first, then focused once
@@ -568,19 +573,30 @@ function BatchGrid({
       .replace(/\n+$/, "")
       .split("\n")
       .map((line) => line.split("\t").map((v) => v.trim()));
-    // A header row names the properties: match each pasted cell to a column
-    // label (or "Title"/"Título"), folded.
-    const byLabel = new Map<string, string>([["titulo", TITLE], ["titre", TITLE], ...pasteCols.map((c) => [foldLabel(c.label), c.id] as [string, string])]);
-    const first = block[0].map((v) => byLabel.get(foldLabel(v)) ?? null);
+    // A header row names the properties: each pasted cell is matched as an
+    // import's header is (a property's name or label, "Title"/"Título", or
+    // where the last import into this template put it).
+    const first = autoMap({ header: block[0], corpus, typeId: draft.active, grid, zip: false }).map((m) => (m.target && pasteCols.some((c) => c.id === m.target) ? m.target : null));
     const header = first.filter(Boolean).length >= Math.max(1, Math.ceil(block[0].length / 2));
     const from = Math.max(0, pasteCols.findIndex((c) => c.id === colId));
     setPaste({ block, header, mapping: header ? first : block[0].map((_, j) => pasteCols[from + j]?.id ?? null), at: Math.max(0, tabRows.findIndex((r) => r.key === rowKey)) });
     setView("map");
   };
   const pasteRows = (d: PasteDraft) => (d.header ? d.block.slice(1) : d.block);
-  const applyPaste = () => {
-    if (!paste) return;
+  /** The pasted block read as an import reads a file, so its cells take the
+   *  same forms ("a|b", ISO dates) and its columns report the same problems
+   *  before anything is placed. The rows stay typed rows. */
+  const pasted = useMemo(() => {
+    if (!paste) return null;
     const data = pasteRows(paste);
+    const file: ImportFile = { name: "the pasted rows", size: 0, csv: { header: paste.block[0], rows: data, line: data.map((_, i) => i + 1), delimiter: "\t" } };
+    const mapping = paste.mapping.map((target) => ({ target }));
+    const rows = importRows({ file, mapping, typeId: draft.active, grid, language, addNew: NO_NEW, L }).map((r) => ({ ...r, origin: "typed" as const, src: undefined }));
+    return { rows, reports: analyseImport({ file, mapping, rows, grid, L, addNew: NO_NEW, includeIncomplete: true }).reports };
+  }, [paste, draft.active, grid, language, L]); // eslint-disable-line react-hooks/exhaustive-deps
+  const applyPaste = () => {
+    if (!paste || !pasted) return;
+    const data = pasted.rows.map((r) => r.cells);
     change("Paste", (d) =>
       withTabRows(d, d.active, (mine) => {
         const next = mine.slice();
@@ -592,12 +608,7 @@ function BatchGrid({
             room--;
           }
           if (!next[at]) return;
-          const row = { ...next[at], cells: { ...next[at].cells }, refused: undefined };
-          cells.forEach((v, j) => {
-            const id = paste.mapping[j];
-            if (id) row.cells[id] = v;
-          });
-          next[at] = row;
+          next[at] = { ...next[at], cells: { ...next[at].cells, ...cells }, refused: undefined };
         });
         return next;
       }),
@@ -754,6 +765,14 @@ function BatchGrid({
     } else if (a.kind === "pick" && a.to && a.id) {
       const title = foldLabel(a.to);
       change("Choose entity", (d) => patchRow(d, key, (r) => ({ ...r, picks: { ...r.picks, [col]: { ...r.picks?.[col], [title]: a.id! } } })));
+    } else if (a.kind === "clear-id") {
+      change("Clear id", (d) =>
+        patchRow(d, key, (r) => {
+          const cells = { ...r.cells };
+          delete cells[UPDATE_ID];
+          return { ...r, cells };
+        }),
+      );
     } else if (a.kind === "retry") {
       const f = badFile(focusRow, col);
       if (f) store.set(retryUploadsAtom, [f.key]);
@@ -896,7 +915,7 @@ function BatchGrid({
   const counts: CountStripItem[] = restoring
     ? ["ready", "incomplete", "to fix", "new related entities", "new thesaurus values", "files"].map((label) => ({ id: label, value: "–", label }))
     : [
-        { id: "ready", value: totals.ready, label: "ready" },
+        { id: "ready", value: totals.ready, label: totals.updates ? `ready, ${totals.updates.toLocaleString()} ${totals.updates === 1 ? "updates" : "update"} an entity` : "ready" },
         { id: "incomplete", value: totals.incomplete, label: "incomplete", onClick: () => goTo(totals.firstIncomplete) },
         { id: "fix", value: totals.fix, label: "to fix", onClick: () => goTo(totals.firstBad) },
         {
@@ -978,7 +997,9 @@ function BatchGrid({
           readout, Preview, Undo. Mounted in every view so the grid below
           never moves. */}
       <div className="bleed shrink-0 flex items-center gap-2 py-2 border-b border-border">
-        <div className={`flex items-center gap-1 shrink-0 ${view === "grid" ? "" : "pointer-events-none opacity-60"}`}>
+        {/* Inert while the pasted columns are placed: dimmed, and out of the
+            tab order and the accessibility tree with it. */}
+        <div ref={(el) => void el?.toggleAttribute("inert", view !== "grid")} className={`flex items-center gap-1 shrink-0 ${view === "grid" ? "" : "opacity-60"}`}>
         <div role="tablist" aria-label="Templates in this batch" className="flex items-center gap-1">
           {draft.tabs.map((t) => {
             const on = t === draft.active;
@@ -1064,54 +1085,23 @@ function BatchGrid({
               />
             </label>
           </div>
-          <div className="overflow-auto border border-border rounded-md">
-            <table className="w-max min-w-full border-collapse text-xs" aria-label="Pasted columns">
-              <thead className="bg-warm">
-                <tr>
-                  {paste.block[0].map((h, j) => (
-                    <th key={j} scope="col" className="min-w-[11rem] px-2 py-1.5 text-start font-medium border-b border-e border-border">
-                      <span className="block text-meta text-ink-tertiary truncate">{paste.header ? `“${h}”` : `Column ${j + 1}`}</span>
-                      <NativeSelect
-                        size="xs"
-                        wrapClassName="relative flex w-full mt-1"
-                        aria-label={`Property for pasted column ${j + 1}`}
-                        value={paste.mapping[j] ?? ""}
-                        onChange={(e) => {
-                          const mapping = paste.mapping.slice();
-                          mapping[j] = e.target.value || null;
-                          setPaste({ ...paste, mapping });
-                        }}
-                        className="h-7 text-xs text-ink bg-paper border border-border rounded-md"
-                      >
-                        <option value="">Skip this column</option>
-                        {pasteCols.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {pasteRows(paste)
-                  .slice(0, 6)
-                  .map((cells, i) => (
-                    <tr key={i}>
-                      {paste.block[0].map((_, j) => (
-                        <td key={j} className={`px-2 py-1.5 border-b border-e border-border-soft truncate max-w-[16rem] ${paste.mapping[j] ? "text-ink" : "text-ink-tertiary line-through"}`}>
-                          {cells[j] ?? ""}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
+          <ColumnMapping
+            label="Pasted columns"
+            columns={paste.block[0].map((h, j) => ({
+              name: paste.header && h ? h : `Column ${j + 1}`,
+              samples: [...new Set(pasteRows(paste).map((r) => (r[j] ?? "").trim()).filter(Boolean))].slice(0, 3),
+              target: paste.mapping[j] ?? "",
+              report: pasted?.reports[j],
+            }))}
+            targets={pasteCols.map((c) => ({ id: c.id, label: c.label }))}
+            onTarget={(j, target) => {
+              // A property takes one column: the other gives way.
+              const mapping = paste.mapping.map((m, k) => (k === j ? target || null : target && m === target ? null : m));
+              setPaste({ ...paste, mapping });
+            }}
+          />
           <p className="text-meta text-ink-tertiary">
-            {pasteRows(paste).length > 6 ? `…and ${pasteRows(paste).length - 6} more rows. ` : ""}
-            Values are checked once they are in the grid; nothing is created until you press Create.
+Nothing is created until you press Create; values to fix can be corrected in the grid.
           </p>
         </div>
       ) : (
@@ -1394,6 +1384,7 @@ const NONE: string[] = [];
 const VIRTUAL_FROM = 50;
 /** Rows drawn beyond the view's edges. */
 const OVERSCAN = 12;
+const NO_NEW: ReadonlySet<string> = new Set();
 const EMPTY_CHECK: RowCheck = { filled: false, status: null, infos: {} };
 
 /** The toolbar's upload readout, in a fixed slot: "Uploading 9 of 17" and a

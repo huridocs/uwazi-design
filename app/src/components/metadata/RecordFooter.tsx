@@ -74,6 +74,13 @@ function IntakeSourceLine({ entityId, intake }: { entityId: string; intake: Enti
         </span>
       </ProvenanceLine>
     );
+  if (source.kind === "import")
+    return (
+      <ProvenanceLine label="from" className="flex-wrap">
+        <span data-part="source" className="min-w-0 truncate">{source.filename}</span>
+        <span>· row {source.row.toLocaleString()}</span>
+      </ProvenanceLine>
+    );
   if (source.kind === "reference") {
     const from = getEntity(source.fromEntityId);
     return (

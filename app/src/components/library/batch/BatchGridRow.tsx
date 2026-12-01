@@ -142,7 +142,7 @@ export const BatchGridRow = memo(function BatchGridRow({ row, n, grid, check, fo
             />
             <div className="absolute inset-0 flex items-center gap-1.5 px-2 whitespace-nowrap overflow-hidden pointer-events-none [&_button]:pointer-events-auto">
               {list.length === 0 ? (
-                c.kind === "doc" && check.filled ? <span className="text-ink-muted">Drop a PDF</span> : null
+                c.kind === "doc" && check.filled ? <span className="text-ink-tertiary">Drop a PDF</span> : null
               ) : list.length === 1 ? (
                 <LiveFile file={list[0]} onAction={(s) => api.fileAction(row.key, c.id, s)} />
               ) : (
@@ -208,7 +208,8 @@ export const BatchGridRow = memo(function BatchGridRow({ row, n, grid, check, fo
       </th>
       <td role="gridcell" aria-colindex={2} className={`sticky z-[1] ${STICK.status} p-0 border-b border-e border-border-soft ${ground}`}>
         <div className="flex items-center h-8 px-2">
-          {st?.kind === "ready" && <RowStatusChip tone="ready" label="Ready" />}
+          {st?.kind === "ready" &&
+            (check.update ? <RowStatusChip tone="ready" label="Updates" title={`Updates “${check.update.title}”: its values are replaced by this row's`} /> : <RowStatusChip tone="ready" label="Ready" />)}
           {st?.kind === "incomplete" && <RowStatusChip tone="quiet" label="Incomplete" title={`No value yet for ${st.missing.join(", ")}`} />}
           {st?.kind === "fix" && <RowStatusChip tone="fix" label={`${st.n} to fix`} />}
           {st?.kind === "refused" && <RowStatusChip tone="failed" label="Not created" title={st.reason} />}

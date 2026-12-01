@@ -403,8 +403,9 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   Corte IDH (2,739) pans at 60 fps headless.
 
 ### Creating entities
-Phases 1 to 3 of the entity creation proposal (2026-11-30, six decisions approved by Juan; Phase 4
-adds the Upload and Import routes into the grid).
+Phases 1 to 4 of the entity creation proposal (2026-11-30, six decisions approved by Juan). Every
+route in ends in the single form or in Batch entry's grid; only a background import writes
+without the grid, after the same checks.
 - One rule set, `utils/createRules.ts`, for the single form (`MetadataView`), Batch entry's grid,
   Upload and the relationship picker's New entity. Required = the template's Required flag plus
   Title; Description is not required. Values are checked by property type (numeric, date, link),
@@ -413,8 +414,8 @@ adds the Upload and Import routes into the grid).
 - One template rule, `templateChoiceAtom` (`atoms/templateChoice.ts`): the Library's one filtered
   template, else the last used in this collection (`recentTemplatesAtom`; uploads count), else a
   collection's only template, else null. Null means ask: Create entity, Batch entry and Upload
-  (button and drop) open `CreateEntityDialog` titled for the path; Import CSV starts on "Select
-  template…" and Accept waits. The template flagged default is never taken in silence.
+  (button and drop) open `CreateEntityDialog` titled for the path; Import spreadsheet starts on
+  "Select template…" and Continue waits. The template flagged default is never taken in silence.
 - Incomplete is derived, never stored: `missingRequired(entity)` (cached per entity, record and
   template list) lists the required properties without a value in any language. `IncompleteMark`
   draws it on the card footer and the List title cell (icon) and at the record's head (line,
@@ -507,7 +508,10 @@ adds the Upload and Import routes into the grid).
     add a row each, titled with `proposedTitle`; dropped on a row they attach (a PDF as its
     Document when it has none, anything else a supporting file); a Document cell's file dragged
     onto another row becomes that row's supporting file and its own row goes. Same name and size
-    is left out; the batch holds 300 rows. Create binds each file to its row's entity
+    is left out; the batch holds 1,000 rows (`BATCH_MAX_ROWS`). A tab of more than 50 rows
+    (`VIRTUAL_FROM`) draws only the rows in view, twelve each side and the focused row (rows are
+    one height; `focusCell` scrolls to a row outside them first): with every row mounted a
+    keystroke took about 150 ms at 300 rows and 160 ms at 1,000 (dev server, 2026-11-30). Create binds each file to its row's entity
     (`bindStagedAtom`); one still on its way keeps uploading as that entity's file.
   - Preview (toolbar toggle, remembered in the draft): a 20rem panel at the grid's end for the
     focused row: page 1, "Page 1 of 34 · Spanish · 2.1 MB" and the first lines
@@ -536,10 +540,31 @@ adds the Upload and Import routes into the grid).
     thesaurus values, returns the rows to the draft, turns the card into "Batch undone" and
     writes a DELETE entry (`batchUndoneAtom`).
   - `openBatchAtom({ typeId, rows, source, list })` accepts a prefilled row set (`BatchSeedRow`,
-    with staged `doc` and `files`): the way in for Phase 4's Upload (2+ files) and Import.
+    with staged `doc` and `files`, an imported row's `src` and `asNew`): the way in for Upload
+    (2+ files), Import and an import's failed rows. With a draft already waiting the rows are
+    added after its own, on their template's tab, and that draft opens: nothing typed is
+    replaced. `batchRoomAtom` says how many more rows fit.
+  - One write, `commitRowsAtom`, is behind Create and behind every chunk of a background import:
+    thesaurus values and related entities first, then the entities, then their files. It
+    records no undo and says nothing; the caller does.
+  - Typed text a display string cannot hold is checked and written by its property type
+    (`utils/batchGrid.ts`): a link as `label|url` or the address alone (`linkParts`), a
+    geolocation as `lat|lon` or `lat, lon` (`geoParts`), a date range as `from:to`
+    (`rangeParts`). A thesaurus label matches in any of the collection's languages
+    (`GridLookups.option`), so a Spanish value is found in an English session.
+  - A row whose `__id` cell (`UPDATE_ID`, an import's `id` column) names an entity of its
+    template updates it: its values are replaced by the row's, its files stay. Its chip reads
+    "Updates"; an id of another template is "to fix" with "Clear the id: create a new entity";
+    an id nothing has creates a new entity. Undo removes what a run created and leaves updated
+    entities with their new values; the notification says so.
+  - Paste and Import place their columns with the same list, `ColumnMapping`
+    (`components/shared/`): one row per source column (name and first values, the property it
+    goes to, what its values would do there). A pasted block is read as an import reads a
+    file (`importRows`, `analyseImport`), so its cells take the same forms and report the same
+    problems before they are placed.
   - Phones have no grid. A list draft (`list: true`) opens `BatchListSheet`: one template for
-    all files, a card per file (upload, status, Title), the count line and the commit. Until
-    Phase 4 routes Upload there, nothing on a phone starts one.
+    all files, a card per file (upload, status, Title), the count line and the commit. Upload
+    of two or more files opens it; an import never does (on a phone it runs in the background).
 - Every path creates through the entity store: the relationship picker's New entity uses
   `createEntityAtom` (template record, intake, recents, Undo). An `uncreate` Undo is refused once
   an entity it created is edited, published (a patch) or linked (a reference at either end).
@@ -851,11 +876,17 @@ adds the Upload and Import routes into the grid).
     `domain`). Passage folding is per page: the first record on the page owns a shared passage.
   - Snapshots carry `pageSize` as an optional key; a view saved without it opens at 30.
 - Upload (`atoms/fileUploads.ts`, run by `useFileUploadRunner` in `App`): any file type, any
-  number, in the background. Each file is an entity the moment it is queued, in the template
-  `templateChoiceAtom` gives (asked first when it gives none; see "Creating entities"), titled
-  from its filename without the extension: a PDF as its primary
-  document, any other file as its first supporting file with no preview (Uwazi creates entities
-  from PDFs only; the task card says it needs a server change). Cards and List rows carry
+  number, in the background. Upload creates no entity by itself (`uploadPicked` in
+  `LibraryView`, for the menu's picker, a drop on the pane and a dropped folder; the same name
+  and size twice in one pick is one file). One file opens the single form with the file in its
+  Files block and the title proposed from its name (`draftFilesAtom`, `draftTitlesAtom`). Two or
+  more are staged (`stageUploadsAtom`) and open Batch entry with a row per file, on phones its
+  list sheet (`openBatchAtom` with `list`); files past the batch's room are left out and a
+  notification says how many. The template is the one `templateChoiceAtom` gives (asked first
+  when it gives none; see "Creating entities"). A PDF is the entity's primary
+  document, any other file its first supporting file with no preview (Uwazi creates entities
+  from PDFs only; the task card says it needs a server change). `uploadFilesAtom` (an entity per
+  file at once) has no caller left in the app. Cards and List rows carry
   `UploadStateMark`, never a number. Three files at a time in 5 MB chunks; a failed request
   retries after 0, 1, 3 and 5 s, then fails with Retry. States: queued, uploading, uploaded,
   processing, ready, failed (with reason), cancelled. Same name and size within a batch is left
@@ -1154,11 +1185,50 @@ adds the Upload and Import routes into the grid).
   The head carries the entity's `UploadStateMark` while its files upload.
   The record folds past five files; no files, no block. A section label is one line on desktops;
   on phones it wraps to two and clamps (full text in `title`), bound by `noStrayWords`.
-- Import CSV: imports are a per-corpus store (`atoms/csvImports.ts`, seed in `data/imports.ts`,
-  Sample only) with Uwazi's stages and copy. `useCsvImportRunner` (mounted by `App`) moves every
-  unfinished import and keeps one Beacon task each, whatever view is open. The list is a
-  `SettingsListPage`, the status page a `SettingsContent`; Cancel and "Download failed rows" are
-  on its footer. Admins only, from Tools and the Library footer.
+- Import spreadsheet (`components/import-csv/ImportFlow.tsx`, mounted by the Library and by
+  Tools › Import CSV; admins only): the file is read in the browser and nothing is created
+  before the reader has seen what it would do.
+  - Step one, `NewImportModal`: one CSV, or a ZIP with `import.csv` and its files at its root
+    (`utils/csvParse.ts`: an RFC 4180 parser that detects `,` `;` or tab, and a ZIP reader on
+    `DecompressionStream`; no ZIP64), and the template ("Select template…" when the rule gives
+    none). Continue reads it; a file that cannot be used is refused there with the reason (not
+    text, no rows, no `import.csv` at the root).
+  - Step two, `ImportMappingModal`: `ColumnMapping` over the file's columns. A header matches a
+    property's name or its label in any language, case- and accent-blind (`autoMap`); "Title"
+    and the template's title label are Title; `id`, `file` / `files` and `attachments` are
+    Uwazi's; a `__es` suffix names the column's language. Where the last import into the
+    template put a header wins over the name (`rememberMapping`, localStorage
+    `uwazi:import:mapping:<corpus>:<template>`; "Match by name instead" forgets it). A property
+    takes one column per language. Each column reports its own problems ("12 values are not
+    dates; use dd/mm/yyyy. First: row 14, …"); unknown thesaurus values offer "Add the N to
+    <thesaurus>", never added in silence. The counts strip is the dry run.
+  - Rules (`utils/csvImport.ts`; a row becomes a `BatchRow` and is checked by the grid's
+    `checkRow`): several values with `|`, a multiselect also `;`; a thesaurus value as
+    `group::value`; dates dd/mm/yyyy, dd-mm-yyyy or ISO; a range `from:to`; a location
+    `lat|lon`; a link `label|url`; relationship values are titles (an unknown one is a new
+    entity, counted; part of a title is "to fix"); a column for another language is kept as
+    that language's value; an entity has one title. A property with no grid column is named
+    and left out.
+  - Up to 1,000 rows (`IMPORT_GRID_ROWS`) go to Batch entry's grid as rows from an import
+    (`src`: file and spreadsheet row, printed on the record as "↳ from casos.csv · row 14",
+    `IntakeSource` kind `import`), where they are fixed and created. No import record is
+    kept for them: the batch is the record.
+  - More rows, any ZIP, and any file on a phone run as a background import
+    (`atoms/csvImports.ts`, `real`; the work is `atoms/csvImportRun.ts`): Uwazi's stages and
+    copy, one Beacon task. "Creating thesauri" adds the accepted values, "Creating
+    relationships" the new related entities, "Creating entities" writes a tenth of the file
+    per step (25 to 500 rows) through `commitRowsAtom`; a ZIP's files are read out of it and
+    queued as their entities' uploads. A row that fails names its value and the form it should
+    have. Uwazi's stop rules apply (500 failed rows, 25 in a row, 60% of the first 50). The
+    rows live in memory: a reload ends the import as failed, and says so.
+  - When it ends (completed, cancelled or stopped) what it created is one batch: the grid's
+    notification with Show them and Undo, and a log entry with its failed rows. The status
+    page's footer adds Show them, "Download failed rows" (the file's own header and cells, plus
+    "Import row" and "Import problem", to correct and import again) and the lead "Fix N rows in
+    the grid" (`fixImportRowsAtom`), disabled with the reason after a reload and on phones.
+  - The Sample's seeded imports have no file. `registerCsvImport` without a `payload` still
+    runs the old scripted job; nothing in the app calls it that way.
+  - Sample files with rows that fit and rows that do not: `app/public/import-samples/`.
 - Metadata extraction: extractors and suggestion states are per-corpus stores (`atoms/extraction.ts`).
   Suggestion rows are derived from the entities (current value read through the entity overlay);
   Accept writes the entity. Train and process runs are timers with one Beacon task each;

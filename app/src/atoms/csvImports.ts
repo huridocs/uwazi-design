@@ -15,12 +15,19 @@ import { createSettingsCollection, hasId } from "./settingsCollection";
 import { tasksAtom, toastsAtom, type Task } from "./notifications";
 import { appendActivityAtom } from "./activityLog";
 import { consumeFailureAtom } from "./devSwitches";
+import { hasImportRows, holdImport, importBusy, importChunkAtom, importFailedFile, importFinishAtom, importPreflightAtom, type ImportPayload } from "./csvImportRun";
 
 /** Import CSV's imports: one list per collection, kept like every settings
- *  store (seed plus the session's changes, in sessionStorage), so a running
- *  import survives leaving the view and a reload. The runner below moves
+ *  store (seed plus the session's changes, in sessionStorage), so an import's
+ *  record survives leaving the view and a reload. The runner below moves
  *  every unfinished import along whatever view is open, and keeps one Beacon
- *  task per import, as Uwazi's `CsvImportTasksSubscriber` does. */
+ *  task per import, as Uwazi's `CsvImportTasksSubscriber` does.
+ *
+ *  An import registered from a file (`real`) does real work at each stage
+ *  (`atoms/csvImportRun.ts`): its counts are what it created and its failed
+ *  rows are the rows that failed. Its rows live in memory only, so a reload
+ *  ends it as failed, with what it had created kept. The Sample's seeded
+ *  imports have no file and are finished. */
 
 const isImport = (r: unknown): boolean => {
   if (!hasId(r)) return false;
@@ -81,6 +88,17 @@ function syncTask(store: Store, i: CsvImport) {
 
 function endTask(store: Store, i: CsvImport, outcome: "completed" | "failed" | "cancelled", detail?: string) {
   const id = taskId(i);
+  if (i.real && outcome !== "failed") {
+    // What a real import did is said once, by its batch's notification
+    // (Show them, Undo): the task leaves without a second one.
+    store.set(tasksAtom, (prev) => prev.filter((t) => t.id !== id));
+    if (!i.entitiesCreated && !i.entitiesUpdated)
+      store.set(toastsAtom, (prev) => [
+        ...prev,
+        { id: `${id}-${outcome}`, type: outcome === "completed" ? "error" : "info", message: outcome === "completed" ? "CSV import created nothing" : "CSV import cancelled", detail: outcome === "completed" ? `${i.filename}: every row failed.` : `${i.filename}: nothing had been created.` },
+      ]);
+    return;
+  }
   if (outcome === "completed") {
     // The Beacon turns a finished task into its "done" notification.
     store.set(tasksAtom, (prev) => prev.map((t) => (t.id === id ? { ...t, current: t.total } : t)));
@@ -112,6 +130,18 @@ function step(store: Store, i: CsvImport, all: CsvImport[]): Partial<CsvImport> 
     if (ahead && !isTerminal(ahead.status)) return null;
   }
   const now = Date.now();
+  if (i.real && !hasImportRows(i.id))
+    return {
+      status: "failed",
+      stoppedAt: i.status === "retrying" ? "entities" : (i.status as CsvStage),
+      updated: now,
+      failure: {
+        message: "The page was reloaded while this import ran, and the browser no longer has the file. Import it again.",
+        stage: CSV_STATUS_TEXT[i.status === "retrying" ? "entities" : (i.status as CsvStage)].title,
+        code: "FILE_NOT_IN_BROWSER",
+        retryable: false,
+      },
+    };
   if (i.status !== "entities") {
     const ticks = (i.ticks ?? 0) + 1;
     if (ticks < STAGE_TICKS) return { ticks };
@@ -128,11 +158,13 @@ function step(store: Store, i: CsvImport, all: CsvImport[]): Partial<CsvImport> 
       };
     // The preflight stages leave their counts behind as they finish.
     const made: Partial<CsvImport> =
-      i.status === "thesauri" ? { thesauriValuesCreated: Math.floor(Math.random() * 6) }
-      : i.status === "relationships" ? { relatedEntitiesCreated: Math.floor(Math.random() * 12) }
+      i.status === "thesauri" ? { thesauriValuesCreated: i.real ? store.set(importPreflightAtom, { id: i.id, kind: "value" }) : Math.floor(Math.random() * 6) }
+      : i.status === "relationships" ? { relatedEntitiesCreated: i.real ? store.set(importPreflightAtom, { id: i.id, kind: "entity" }) : Math.floor(Math.random() * 12) }
       : {};
     return { status: stage, ticks: 0, updated: now, ...made };
   }
+  // A real import's rows are written by `runChunk`, which may wait on a ZIP.
+  if (i.real) return null;
   const rate = i.rate ?? Math.max(1, Math.ceil(i.totalRows / 10));
   const processed = Math.min(i.totalRows, i.rowsProcessed + rate);
   const hit = (i.plannedErrors ?? []).filter((e) => e.row - 1 > i.rowsProcessed && e.row - 1 <= processed);
@@ -148,27 +180,76 @@ function step(store: Store, i: CsvImport, all: CsvImport[]): Partial<CsvImport> 
   return patch;
 }
 
+/** Write a step's patch and, when it ends the import, close its task and
+ *  log it. */
+function apply(store: Store, corpus: Corpus, i: CsvImport, patch: Partial<CsvImport>) {
+  store.set(csvImports.patchAtom, { id: i.id, patch, corpus });
+  const next = { ...i, ...patch };
+  if (next.status === "completed" || next.status === "failed") {
+    if (next.real) store.set(importFinishAtom, { id: next.id, outcome: next.status });
+    endTask(store, next, next.status, next.failure?.message);
+    store.set(appendActivityAtom, {
+      method: "UPDATE",
+      summary:
+        next.status === "completed"
+          ? `CSV import “${next.filename}” completed: ${next.entitiesCreated.toLocaleString()} entities created, ${next.rowsFailed.toLocaleString()} rows failed`
+          : `CSV import “${next.filename}” failed: ${next.failure?.message ?? "error"}`,
+      domain: "csv-import",
+      targetId: next.id,
+      scope: corpus,
+    });
+  } else syncTask(store, next);
+}
+
+/** Rows a real import writes per runner step: a tenth of the file, at least
+ *  25 and at most 500, so a small file still shows its progress and a large
+ *  one does not hold the page. */
+const chunkOf = (total: number) => Math.max(25, Math.min(500, Math.ceil(total / 10)));
+
+/** One chunk of a real import's rows, written for good. */
+async function runChunk(store: Store, corpus: Corpus, i: CsvImport) {
+  const from = i.rowsProcessed;
+  const to = Math.min(i.totalRows, from + (i.rate ?? chunkOf(i.totalRows)));
+  const out = await store.set(importChunkAtom, { id: i.id, from, to });
+  if (!out) return;
+  const now = store.get(csvImports.listOfAtom(corpus)).find((x) => x.id === i.id);
+  if (!now) return;
+  const counts: Partial<CsvImport> = {
+    rowsProcessed: to,
+    rowsFailed: now.rowsFailed + out.errors.length,
+    entitiesCreated: now.entitiesCreated + out.created,
+    entitiesUpdated: now.entitiesUpdated + out.updated,
+    rowErrors: out.errors.length ? [...now.rowErrors, ...out.errors] : now.rowErrors,
+    updated: Date.now(),
+  };
+  if (isTerminal(now.status)) {
+    // Cancelled while the chunk read its files: what it wrote still counts.
+    store.set(csvImports.patchAtom, { id: i.id, patch: counts, corpus });
+    store.set(importFinishAtom, { id: i.id, outcome: "cancelled" });
+    return;
+  }
+  if (out.stop)
+    return apply(store, corpus, now, {
+      ...counts,
+      status: "failed",
+      stoppedAt: "entities",
+      failure: {
+        message: `Stopped: ${out.stop}. ${(now.entitiesCreated + out.created).toLocaleString()} entities were created before that and stay. Fix the rows and import the rest.`,
+        stage: CSV_STATUS_TEXT.entities.title,
+        code: "TOO_MANY_ROW_ERRORS",
+        retryable: false,
+      },
+    });
+  apply(store, corpus, now, { ...counts, ...(to >= now.totalRows ? { status: "completed" as const } : {}) });
+}
+
 function tick(store: Store) {
   for (const corpus of CORPORA) {
     const list = store.get(csvImports.listOfAtom(corpus));
     for (const i of list) {
       const patch = step(store, i, list);
-      if (!patch) continue;
-      store.set(csvImports.patchAtom, { id: i.id, patch, corpus });
-      const next = { ...i, ...patch };
-      if (next.status === "completed" || next.status === "failed") {
-        endTask(store, next, next.status, next.failure?.message);
-        store.set(appendActivityAtom, {
-          method: "UPDATE",
-          summary:
-            next.status === "completed"
-              ? `CSV import “${next.filename}” completed: ${next.entitiesCreated.toLocaleString()} entities created, ${next.rowsFailed.toLocaleString()} rows failed`
-              : `CSV import “${next.filename}” failed: ${next.failure?.message ?? "error"}`,
-          domain: "csv-import",
-          targetId: next.id,
-          scope: corpus,
-        });
-      } else syncTask(store, next);
+      if (patch) apply(store, corpus, i, patch);
+      else if (i.real && i.status === "entities" && !importBusy(i.id)) void runChunk(store, corpus, i);
     }
   }
 }
@@ -190,14 +271,16 @@ export function useCsvImportRunner() {
  *  "CSV Import: Queued". Returns its id. */
 export function registerCsvImport(
   store: Store,
-  { filename, templateId, user, corpus }: { filename: string; templateId: string; user: string; corpus: Corpus },
+  { filename, templateId, user, corpus, payload }: { filename: string; templateId: string; user: string; corpus: Corpus; /** The file's mapped rows. */ payload?: ImportPayload },
 ): string {
-  const totalRows = 60 + Math.floor(Math.random() * 420);
-  // The mock's row errors: none, one or two rows that will fail.
-  const planned: CsvRowError[] = [
-    { row: 2 + Math.floor(totalRows * 0.3), property: "date", message: "Value cannot be transformed to the correct type." },
-    { row: 2 + Math.floor(totalRows * 0.7), property: "", message: "Row is empty or malformed." },
-  ].slice(0, Math.floor(Math.random() * 3));
+  const totalRows = payload ? payload.rows.length : 60 + Math.floor(Math.random() * 420);
+  // Without a file (the catalog's demo): none, one or two rows that will fail.
+  const planned: CsvRowError[] = payload
+    ? []
+    : [
+        { row: 2 + Math.floor(totalRows * 0.3), property: "date", message: "Value cannot be transformed to the correct type." },
+        { row: 2 + Math.floor(totalRows * 0.7), property: "", message: "Row is empty or malformed." },
+      ].slice(0, Math.floor(Math.random() * 3));
   const now = Date.now();
   const value: Omit<CsvImport, "id"> = {
     filename,
@@ -214,9 +297,10 @@ export function registerCsvImport(
     thesauriValuesCreated: 0,
     relatedEntitiesCreated: 0,
     rowErrors: [],
-    plannedErrors: planned,
+    ...(payload ? { real: true } : { plannedErrors: planned }),
   };
   const id = store.set(csvImports.createAtom, { value, corpus });
+  if (payload) holdImport(id, payload);
   syncTask(store, { ...value, id });
   return id;
 }
@@ -229,12 +313,17 @@ export function cancelCsvImport(store: Store, corpus: Corpus, id: string): boole
   if (!i || isTerminal(i.status)) return false;
   const patch: Partial<CsvImport> = { status: "cancelled", stoppedAt: i.status === "retrying" ? "entities" : i.status, updated: Date.now() };
   store.set(csvImports.patchAtom, { id, patch, corpus });
+  if (i.real) store.set(importFinishAtom, { id, outcome: "cancelled" });
   endTask(store, { ...i, ...patch }, "cancelled");
   return true;
 }
 
-/** The failed rows as Uwazi's report: a header, then Row, Property, Message. */
+/** The failed rows. For an import whose file the page still has: the file's
+ *  own header and cells with each row's number and problem, to correct and
+ *  import again. Otherwise Uwazi's report: Row, Property, Message. */
 export function failedRowsCsv(i: CsvImport): string {
+  const real = i.real ? importFailedFile(i.id) : null;
+  if (real) return real;
   const cell = (v: string | number) => {
     const s = String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

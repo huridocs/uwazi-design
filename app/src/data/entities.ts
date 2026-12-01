@@ -186,6 +186,8 @@ export type IntakeSource =
   | { kind: "form" }
   | { kind: "batch"; row: number }
   | { kind: "upload"; filename: string }
+  /** A row of an imported spreadsheet; `row` counts the header as row 1. */
+  | { kind: "import"; filename: string; row: number }
   | { kind: "reference"; fromEntityId: string };
 
 export interface EntityIntake {

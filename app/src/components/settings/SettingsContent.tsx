@@ -180,15 +180,21 @@ SettingsContent.Header = function SettingsHeader({ path, title, onBack: leave, s
 SettingsContent.Body = function SettingsBody({
   children,
   className = "",
+  scrollLabel,
 }: {
   children: ReactNode;
   className?: string;
+  /** Names the body as a region and makes it a focus stop: for a page whose
+   *  body can outgrow the pane with nothing focusable in it (a long
+   *  read-only table), so the keyboard can scroll it. */
+  scrollLabel?: string;
 }) {
   return (
     <div
       data-part="body"
-      className={`bleed grow min-h-0 overflow-auto py-4 ${className}`}
+      className={`bleed grow min-h-0 overflow-auto py-4 ${scrollLabel ? "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40" : ""} ${className}`}
       data-testid="settings-content-body"
+      {...(scrollLabel ? { tabIndex: 0, role: "region", "aria-label": scrollLabel } : {})}
     >
       {children}
     </div>

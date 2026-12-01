@@ -8,8 +8,8 @@ import { CheckSquare, ChevronDown, Clock, FileDown, Filter, MessageSquare, MoreH
 import { settingsAccessAtom } from "../atoms/settings";
 import { appViewAtom } from "../atoms/navigation";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom, cejilReadyAtom, nepalReadyAtom, travesiaReadyAtom, vegasReadyAtom } from "../atoms/dataSource";
-import { discardDraftAtom, draftEntityIdAtom, recentTemplatesAtom, startDraftAtom } from "../atoms/entityChanges";
-import { NewImportModal } from "../components/import-csv/NewImportModal";
+import { discardDraftAtom, draftEntityIdAtom, draftFilesAtom, draftTitlesAtom, recentTemplatesAtom, startDraftAtom } from "../atoms/entityChanges";
+import { ImportFlow } from "../components/import-csv/ImportFlow";
 import { useRegisterCsvImport } from "../hooks/useRegisterCsvImport";
 import { editSessionOpenAtom, guardDraftReplaceAtom } from "../atoms/dirtyGuard";
 import { closeEntityInEveryPane } from "../atoms/librarySplit";
@@ -17,13 +17,13 @@ import { CreateEntityDialog } from "../components/library/CreateEntityDialog";
 import { CreateMenu } from "../components/library/CreateMenu";
 import { BatchEntryModal } from "../components/library/BatchEntryModal";
 import { BatchListSheet } from "../components/library/batch/BatchListSheet";
-import { batchDraftSummaryAtom, batchOpenAtom, openBatchAtom, resumeBatchAtom } from "../atoms/batchEntry";
+import { BATCH_MAX_ROWS, batchDraftSummaryAtom, batchOpenAtom, batchRoomAtom, openBatchAtom, resumeBatchAtom } from "../atoms/batchEntry";
 import { runCsvExport, runPanesCsvExport } from "../utils/libraryTasks";
-import { uploadFilesAtom } from "../atoms/fileUploads";
+import { stageUploadsAtom } from "../atoms/fileUploads";
 import { pickFiles, type PickedFile } from "../utils/pickFiles";
 import { useLibraryDrop } from "../components/library/LibraryDropTarget";
 import { MobileActionMenu } from "../components/layout/MobileActionMenu";
-import { defaultTemplateId } from "../utils/createEntity";
+import { defaultTemplateId, fileKindOf, proposedTitle } from "../utils/createEntity";
 import { templateChoiceAtom } from "../atoms/templateChoice";
 import { loadCejilData, cejilRelsByEntity } from "../data/cejil/load";
 import { cejilDefaultEntityId } from "../data/cejil/defaultEntity";
@@ -481,10 +481,7 @@ export function LibraryView() {
   // Import CSV is for admins (Uwazi: adminsOnlyRoute and an admin-only link).
   const canImport = useAtomValue(settingsAccessAtom)("import-csv");
   const registerImport = useRegisterCsvImport();
-  const handleImportCsv = (filename: string, templateId: string) => {
-    setImportOpen(false);
-    registerImport(filename, templateId);
-  };
+
   const [createOpen, setCreateOpen] = useState(false);
   /** Batch entry: the grid (the list sheet on phones) over the kept draft
    *  (`atoms/batchEntry.ts`). */
@@ -524,14 +521,71 @@ export function LibraryView() {
       },
     });
   };
-  /** Upload: any files, as many as are picked, queued at once and sent in the
-   *  background (`atoms/fileUploads.ts`). Each becomes an entity in the
-   *  collection's upload template; the Beacon shows the queue. */
-  const uploadFiles = useSetAtom(uploadFilesAtom);
-  const uploadPicked = (picked: PickedFile[]) =>
-    withTemplate(`Upload ${picked.length.toLocaleString()} ${picked.length === 1 ? "file" : "files"}`, (typeId) =>
-      uploadFiles({ picked, typeId }),
-    );
+  /** Upload (the menu's picker, a drop on the pane, a dropped folder): no
+   *  entity is created here. One file opens the new entity's form with the
+   *  file attached and a title proposed from its name. Two or more open
+   *  Batch entry with a row per file (on phones its list sheet), their bytes
+   *  already on the way (`stageUploadsAtom`), so reviewing is not waiting.
+   *  The same name and size twice in one pick is one file. */
+  const stageUploads = useSetAtom(stageUploadsAtom);
+  const setDraftFiles = useSetAtom(draftFilesAtom);
+  const setDraftTitles = useSetAtom(draftTitlesAtom);
+  const batchRoom = useAtomValue(batchRoomAtom);
+  const uploadPicked = (all: PickedFile[]) => {
+    const seen = new Set<string>();
+    const picked = all.filter((p) => {
+      const k = `${p.file.name}:${p.file.size}`;
+      return seen.has(k) ? false : (seen.add(k), true);
+    });
+    const twice = all.length - picked.length;
+    if (picked.length === 1) {
+      const one = picked[0];
+      withTemplate("Upload 1 file", (typeId) => {
+        setPhoneActionsOpen(false);
+        guard(() => {
+          const id = startDraft({ typeId, corpus: dataSource });
+          const key = `draft-file-${id}`;
+          const title = proposedTitle(one.file.name);
+          setDraftTitles({ id, titles: { EN: title, ES: title, FR: title, AR: title } });
+          setDraftFiles({
+            id,
+            files: [{ key, file: one.file, ...(one.handle ? { handle: one.handle } : {}), role: fileKindOf(one.file.name, one.file.type) === "pdf" ? "document" : "supporting" }],
+            titleFrom: key,
+          });
+          setSelectedId(id);
+        });
+      });
+      return;
+    }
+    withTemplate(`Upload ${picked.length.toLocaleString()} files`, (typeId) => {
+      setPhoneActionsOpen(false);
+      const take = picked.slice(0, Math.max(0, batchRoom));
+      const over = picked.length - take.length;
+      if (take.length) {
+        const keys = stageUploads({ corpus: dataSource, picked: take });
+        openBatch({
+          typeId,
+          rows: take.map((p, i) => ({
+            title: proposedTitle(p.file.name),
+            origin: "file" as const,
+            doc: { key: keys[i], name: p.file.name, size: p.file.size, kind: fileKindOf(p.file.name, p.file.type) },
+          })),
+          source: { kind: "files", files: take.length },
+          list: isMobile,
+        });
+      }
+      if (over || twice)
+        notify(
+          [
+            over ? `${over.toLocaleString()} ${over === 1 ? "file was" : "files were"} left out: a batch holds ${BATCH_MAX_ROWS.toLocaleString()} rows` : "",
+            twice ? `${twice.toLocaleString()} ${twice === 1 ? "file was" : "files were"} in the pick twice` : "",
+          ]
+            .filter(Boolean)
+            .join("; "),
+          "info",
+        );
+    });
+  };
   const drop = useLibraryDrop(uploadPicked);
   async function handleUpload() {
     const picked = await pickFiles();
@@ -2224,7 +2278,7 @@ export function LibraryView() {
 
       {/* The footer's dialogs and file input, mounted whichever bar shows the
         actions (in Split the bar is shared and follows the active pane). */}
-      <NewImportModal open={importOpen} onClose={() => setImportOpen(false)} onImport={handleImportCsv} />
+      <ImportFlow open={importOpen} onClose={() => setImportOpen(false)} onStart={(filename, templateId, payload) => registerImport(filename, templateId, payload)} />
       {/* One owner: in Split the right pane mounts none. */}
       {batchOpen && paneSide !== "right" && (isMobile ? <BatchListSheet types={libraryTypes} language={language} /> : <BatchEntryModal types={libraryTypes} language={language} />)}
       {askTemplate && (

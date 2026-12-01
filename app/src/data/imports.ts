@@ -62,6 +62,9 @@ export interface CsvImport {
   /** A job failure (status `failed`). */
   failure?: { message: string; stage: string; code: string; retryable: boolean };
   rowErrors: CsvRowError[];
+  /** Registered from a file the browser read: the job creates entities and
+   *  its counts and failed rows are real (`atoms/csvImportRun.ts`). */
+  real?: boolean;
   /** Row errors the job will meet while it runs (the mock's script). */
   plannedErrors?: CsvRowError[];
   /** Rows per runner tick in "Creating entities". */

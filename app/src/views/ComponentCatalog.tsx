@@ -23,6 +23,7 @@ import { EntityPill } from "../components/shared/EntityPill";
 import { IncompleteMark } from "../components/library/IncompleteMark";
 import { SplitCommit } from "../components/shared/SplitCommit";
 import { CountStrip } from "../components/shared/CountStrip";
+import { ColumnMapping } from "../components/shared/ColumnMapping";
 import { RowStatusChip } from "../components/shared/RowStatusChip";
 import { NewChip } from "../components/shared/NewChip";
 import { FileCell } from "../components/shared/FileCell";
@@ -1883,6 +1884,36 @@ sendFill(selection.text);                                    // commits, then di
                         <FileCell name="informe-forense.pdf" state="failed" action={{ label: "Retry", onClick: () => {} }} />
                       </div>
                     </div>
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-column-mapping" ref={reg("sh-column-mapping")}>
+                <CatalogEntry
+                  name="ColumnMapping"
+                  description="Columns from somewhere else (a pasted block, a spreadsheet file) placed on the properties here: Import spreadsheet's second step and Batch entry's paste. One row per source column, at one height: its name and first values, the property it goes to, and what its values would do there before anything is placed ('12 values are not dates; use dd/mm/yyyy'). The report's tone is said in words ('To fix:', 'New:') as well as colour, holds two lines with the full text in its `title`, and may carry one choice (`action`). A column left out is struck through. On phones the three parts stack."
+                  code={`<ColumnMapping label="Columns of casos.csv" targets={targets} onTarget={place} columns={[
+  { name: "Fecha", samples: ["2019-03-12", "31/02/2019"], target: "fecha",
+    report: { tone: "warn", text: "12 values are not dates; use dd/mm/yyyy." } },
+  { name: "Caja", samples: ["Box 4"], target: "", report: { tone: "skip", text: "No property has this name." } },
+]} />`}
+                >
+                  <div className="w-full">
+                    <ColumnMapping
+                      label="Columns of statements.csv"
+                      onTarget={() => {}}
+                      targets={[
+                        { id: "title", label: "Title*" },
+                        { id: "date", label: "Date*" },
+                        { id: "case", label: "Case" },
+                      ]}
+                      columns={[
+                        { name: "Title", samples: ["Statement 14", "Statement 15"], target: "title", report: { tone: "ok", text: "All 438 rows have a title." } },
+                        { name: "Date", samples: ["2019-03-12", "31/02/2019"], target: "date", mark: "remembered", report: { tone: "warn", text: "12 values are not dates; use dd/mm/yyyy. First: row 14, “31/02/2019”." } },
+                        { name: "Case", samples: ["Case 12.045", "Case 13.110"], target: "case", report: { tone: "new", text: "1 new Case will be created: “Case 13.110”." } },
+                        { name: "Archive box", samples: ["Box 4"], target: "", report: { tone: "skip", text: "No property has this name." } },
+                      ]}
+                    />
                   </div>
                 </CatalogEntry>
               </div>
