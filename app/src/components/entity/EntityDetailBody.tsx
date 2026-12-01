@@ -18,6 +18,7 @@ import { getEntityProfile } from "../../data/entityProfiles";
 import { uiLanguageAtom } from "../../atoms/uiLanguage";
 import { tabsForType } from "../../utils/entityTabs";
 import { EntityScopeProvider } from "../../hooks/useEntityScope";
+import { closeEntityInEveryPane } from "../../atoms/librarySplit";
 import { EntityIdentity } from "../shared/EntityIdentity";
 import { MainTabs } from "../layout/MainTabs";
 import { CloseAllButton } from "../layout/CloseAllButton";
@@ -150,6 +151,9 @@ export function EntityDetailBody({
         window.setTimeout(() => {
           pendingDraftDiscard.delete(entityId);
           discardDraft(entityId);
+          // A guarded navigation unmounted it with the drawer still naming it:
+          // back in the Library the drawer would open "Unknown entity".
+          closeEntityInEveryPane([entityId]);
         }, 0),
       );
     };
