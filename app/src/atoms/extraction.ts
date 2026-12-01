@@ -407,6 +407,19 @@ export function cancelRun(store: Store, corpus: Corpus, id: string) {
   later(id, PHASE_MS.cancel, () => patchX(store, corpus, id, { status: "ready", progress: undefined }));
 }
 
+const CORPORA: Corpus[] = ["mock", "cejil", "artworks", "travesia", "nepal", "vegas"];
+
+/** The Beacon task's × on a run (`ix-<extractor>`): cancels the run as the
+ *  Suggestions page's Cancel does. False when the task is not a run's. */
+export function cancelRunOfTask(store: Store, taskId: string): boolean {
+  if (!taskId.startsWith("ix-")) return false;
+  const id = taskId.slice("ix-".length);
+  const corpus = CORPORA.find((c) => xOf(store, c, id));
+  if (!corpus) return false;
+  cancelRun(store, corpus, id);
+  return true;
+}
+
 /** After a reload: a run still marked as running has no timer. Start it
  *  again from its own beginning, or settle a cancel. */
 export function resumeRuns(store: Store, corpus: Corpus) {

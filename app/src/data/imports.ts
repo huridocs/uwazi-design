@@ -28,6 +28,15 @@ export const CSV_STATUS_TEXT: Record<CsvStatus | "completedWithErrors", { title:
 
 export const isTerminal = (s: CsvStatus) => s === "completed" || s === "failed" || s === "cancelled";
 
+/** Uwazi's confirm before a running import is cancelled, exact. Asked by the
+ *  status page's Cancel and by the import's Beacon task ×. */
+export const CSV_CANCEL_CONFIRM = {
+  title: "Canceling",
+  message: "Cancel the import process. This will stop the creation of new entities. Already created entities will not be affected",
+  confirmLabel: "Cancel",
+  cancelLabel: "Close",
+} as const;
+
 /** A row the job could not write. `row` is the spreadsheet row: the header is
  *  row 1, so the first data row is 2. */
 export interface CsvRowError {

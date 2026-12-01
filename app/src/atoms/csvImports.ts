@@ -319,6 +319,19 @@ export function cancelCsvImport(store: Store, corpus: Corpus, id: string): boole
   return true;
 }
 
+/** The running import behind a Beacon task (`csv-<id>`), in whichever
+ *  collection it runs, for the task's ×. Null for any other task, and for an
+ *  import that has already ended. */
+export function runningCsvImportOfTask(store: Store, taskId: string): { corpus: Corpus; entry: CsvImport } | null {
+  if (!taskId.startsWith("csv-")) return null;
+  const id = taskId.slice("csv-".length);
+  for (const corpus of CORPORA) {
+    const entry = store.get(csvImports.listOfAtom(corpus)).find((x) => x.id === id);
+    if (entry) return isTerminal(entry.status) ? null : { corpus, entry };
+  }
+  return null;
+}
+
 /** The failed rows. For an import whose file the page still has: the file's
  *  own header and cells with each row's number and problem, to correct and
  *  import again. Otherwise Uwazi's report: Row, Property, Message. */

@@ -16,7 +16,7 @@ import { cancelCsvImport, failedRowsCsv } from "../../atoms/csvImports";
 import { fixImportRowsAtom, hasImportRows, importBatchId, importRowsHanded } from "../../atoms/csvImportRun";
 import { batchDraftsAtom, resumeBatchAtom, showBatchAtom } from "../../atoms/batchEntry";
 import { useSettingsNotify } from "../../hooks/useSettingsNotify";
-import { CSV_STAGES, CSV_STATUS_TEXT, csvTitle, isTerminal, type CsvImport, type CsvRowError, type CsvStage } from "../../data/imports";
+import { CSV_CANCEL_CONFIRM, CSV_STAGES, CSV_STATUS_TEXT, csvTitle, isTerminal, type CsvImport, type CsvRowError, type CsvStage } from "../../data/imports";
 import { countOrDash, csvTime, processedPct, progressColor } from "./importFormat";
 
 /** The stepper: Uwazi's stages in order, then Completed. A retry or a cancel
@@ -226,10 +226,7 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
       </SettingsContent.Footer>
       <ConfirmDialog
         open={confirm}
-        title="Canceling"
-        message="Cancel the import process. This will stop the creation of new entities. Already created entities will not be affected"
-        confirmLabel="Cancel"
-        cancelLabel="Close"
+        {...CSV_CANCEL_CONFIRM}
         variant="danger"
         onConfirm={cancel}
         onCancel={() => setConfirm(false)}

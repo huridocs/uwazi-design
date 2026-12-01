@@ -16,6 +16,9 @@ interface ConfirmDialogProps {
   /** `pane`: cover the pane the dialog was asked from (`ModalHostProvider`),
    *  not the window: a draft's discard covers its drawer, not the Library. */
   scope?: "viewport" | "pane";
+  /** The stacking class, for a confirm asked from a layer above the
+   *  dialogs' `z-50` (the notifications drawer). */
+  z?: string;
 }
 
 export function ConfirmDialog({
@@ -28,6 +31,7 @@ export function ConfirmDialog({
   onCancel,
   variant = "default",
   scope = "viewport",
+  z,
 }: ConfirmDialogProps) {
   if (!open) return null;
 
@@ -39,6 +43,7 @@ export function ConfirmDialog({
       component="ConfirmDialog"
       size="sm"
       scope={scope}
+      z={z}
       // Never dismissed by a stray click: a confirm is answered with a button.
       dismissOnScrim={false}
       onClose={onCancel}

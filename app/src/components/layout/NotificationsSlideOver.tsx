@@ -38,6 +38,12 @@ import { dataSourceAtom, libraryEntitiesAtom } from "../../atoms/dataSource";
 import { closeEntityInEveryPane } from "../../atoms/librarySplit";
 import { focusedEntityIdAtom, openEntityAtom } from "../../atoms/focusedEntity";
 import { appViewAtom } from "../../atoms/navigation";
+import { cancelCsvImport, runningCsvImportOfTask } from "../../atoms/csvImports";
+import { cancelRunOfTask } from "../../atoms/extraction";
+import { appendActivityAtom, scopeOfDomain } from "../../atoms/activityLog";
+import { ConfirmDialog } from "../shared/ConfirmDialog";
+import { CSV_CANCEL_CONFIRM, type CsvImport } from "../../data/imports";
+import type { Corpus } from "../../data/entityChanges";
 
 /** The drawer's section headers stick to the top of the scroller as their group
  *  passes under it, so they carry a ground of their own — the box, not the type,
@@ -78,11 +84,16 @@ export function NotificationsSlideOver({ rtl = false }: { rtl?: boolean }) {
   const [tasks, setTasks] = useAtom(tasksAtom);
   const [open, setOpen] = useAtom(beaconOpenAtom);
   const trapRef = useFocusTrap<HTMLElement>(open);
+  /** The running import whose task × asked to cancel it: the confirm is up. */
+  const [cancelImport, setCancelImport] = useState<{ corpus: Corpus; entry: CsvImport } | null>(null);
   // Inert while closed — the drawer stays mounted off-screen and its controls
-  // must not be tabbable (focusing one force-scrolls hidden overflow).
+  // must not be tabbable (focusing one force-scrolls hidden overflow). Inert
+  // under the cancel confirm too, so its trap stands down for the dialog's.
   useEffect(() => {
-    trapRef.current?.toggleAttribute("inert", !open);
-  }, [open, trapRef]);
+    trapRef.current?.toggleAttribute("inert", !open || !!cancelImport);
+  }, [open, cancelImport, trapRef]);
+  const store = useStore();
+  const appendActivity = useSetAtom(appendActivityAtom);
   const [unread] = useAtom(unreadCountAtom);
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const [removing, setRemoving] = useState<Set<string>>(new Set());
@@ -116,6 +127,32 @@ export function NotificationsSlideOver({ rtl = false }: { rtl?: boolean }) {
         return next;
       });
     }, 200);
+  };
+
+  /* A task's ×. A running CSV import is cancelled behind the status page's
+     confirm, and a metadata extraction run as its page's Cancel does: hiding
+     either task left the job running. An export, a bulk change and a language
+     install stop when their task leaves the list. Paragraph extraction and
+     Settings › Uploads have no cancel: their × only hides the task. */
+  const cancelTask = (a: Task) => {
+    const running = runningCsvImportOfTask(store, a.id);
+    if (running) return setCancelImport(running);
+    if (cancelRunOfTask(store, a.id)) return;
+    setTasks((p) => p.filter((x) => x.id !== a.id));
+  };
+  // The status page's Cancel: the import stops, and the log says so.
+  const confirmCancelImport = () => {
+    if (!cancelImport) return;
+    const { corpus, entry } = cancelImport;
+    setCancelImport(null);
+    if (cancelCsvImport(store, corpus, entry.id))
+      appendActivity({
+        method: "UPDATE",
+        summary: `Cancelled CSV import “${entry.filename}”`,
+        domain: "csv-import",
+        targetId: entry.id,
+        scope: scopeOfDomain("csv-import", corpus),
+      });
   };
 
   // Retry an error → mark it read and kick off a fresh task.
@@ -227,7 +264,7 @@ export function NotificationsSlideOver({ rtl = false }: { rtl?: boolean }) {
                   a.uploads ? (
                     <UploadTaskCard key={a.id} task={a} />
                   ) : (
-                    <TaskCard key={a.id} a={a} onCancel={() => setTasks((p) => p.filter((x) => x.id !== a.id))} />
+                    <TaskCard key={a.id} a={a} onCancel={() => cancelTask(a)} />
                   ),
                 )}
               </div>
@@ -276,6 +313,15 @@ export function NotificationsSlideOver({ rtl = false }: { rtl?: boolean }) {
           </button>
         </footer>
       </aside>
+      <ConfirmDialog
+        open={!!cancelImport}
+        {...CSV_CANCEL_CONFIRM}
+        variant="danger"
+        // Above the drawer (z-61) and its scrim.
+        z="z-[70]"
+        onConfirm={confirmCancelImport}
+        onCancel={() => setCancelImport(null)}
+      />
     </>
   );
 }
