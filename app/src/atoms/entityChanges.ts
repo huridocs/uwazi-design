@@ -80,6 +80,10 @@ export type UndoOp =
        *  back the thesaurus values the run added and returns its rows to the
        *  draft. */
       batch?: string;
+      /** References the creating flow itself wrote (the picker's link from
+       *  the record it was opened on): they do not count as linking the
+       *  entity, and undo takes them out with it. */
+      ownRefIds?: string[];
     }
   | {
       ref: string;
@@ -130,6 +134,15 @@ export const deleteWithUndoAtom = atom(
   },
 );
 
+/** A reference the flow that created the current undo's entities wrote
+ *  itself (see `ownRefIds`). Ignored when `ref` is no longer the current
+ *  undo. */
+export const claimRefForUndoAtom = atom(null, (get, set, { ref, refId }: { ref: string; refId: string }) => {
+  const op = get(undoOpAtom);
+  if (op?.ref !== ref || op.kind !== "uncreate") return;
+  set(undoOpAtom, { ...op, ownRefIds: [...(op.ownRefIds ?? []), refId] });
+});
+
 /** How many of the current undo's entities a LATER write has touched — a
  *  single-entity Save, Share or publish writes no undo of its own, so it does
  *  not replace this one, but undoing over it would silently revert it. While
@@ -145,7 +158,9 @@ export const undoConflictsAtom = atom((get) => {
     const o = get(overlayValueAtom)[op.corpus];
     const ids = new Set(op.ids);
     const linked = new Set<string>();
+    const own = new Set(op.ownRefIds ?? []);
     for (const r of get(referencesAtom)) {
+      if (own.has(r.id)) continue;
       if (ids.has(r.sourceEntityId)) linked.add(r.sourceEntityId);
       if (ids.has(r.targetEntityId)) linked.add(r.targetEntityId);
     }
@@ -188,6 +203,10 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
     });
   } else if (op.kind === "uncreate") {
     const gone = new Set(op.ids);
+    if (op.ownRefIds?.length) {
+      const own = new Set(op.ownRefIds);
+      set(referencesAtom, (prev) => prev.filter((r) => !own.has(r.id)));
+    }
     set(libraryEntityOverlayAtom, (prev) =>
       updateCorpus(prev, op.corpus, (o) => {
         const records = { ...o.records };

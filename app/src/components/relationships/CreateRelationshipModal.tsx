@@ -7,7 +7,7 @@ import { relationTypeStoredAs, relationTypesCorpus, relationTypesOfAtom } from "
 import { entitiesAtom } from "../../atoms/entities";
 import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
 import { templateTypesAtom } from "../../atoms/templates";
-import { createEntityAtom } from "../../atoms/entityChanges";
+import { claimRefForUndoAtom, createEntityAtom } from "../../atoms/entityChanges";
 import { getEntityType, entityCorpusOf, getEntity, type Entity } from "../../data/entities";
 import { RelationType } from "../../data/references";
 import { EntityPill } from "../shared/EntityPill";
@@ -60,6 +60,9 @@ export function CreateRelationshipModal() {
 
   // New-entity form state
   const [newEntityTitle, setNewEntityTitle] = useState("");
+  /** The Undo of the entity this flow created, while its link is next. */
+  const [createdUndo, setCreatedUndo] = useState<{ id: string; ref: string } | null>(null);
+  const claimRefForUndo = useSetAtom(claimRefForUndoAtom);
   const titleId = useId();
   const typeLabelId = useId();
   const [pickedTypeId, setNewEntityTypeId] = useState<string | null>(null);
@@ -95,6 +98,7 @@ export function CreateRelationshipModal() {
     setStep("entity");
     setSearch("");
     setNewEntityTitle("");
+    setCreatedUndo(null);
   };
 
   const handleClose = () => {
@@ -131,6 +135,7 @@ export function CreateRelationshipModal() {
       ...prev,
     ]);
     setSelectedEntity(getEntity(id) ?? { id, title, typeId: newEntityTypeId });
+    setCreatedUndo({ id, ref });
     setStep("relation");
   };
 
@@ -168,6 +173,9 @@ export function CreateRelationshipModal() {
     setReferences((prev) => [...prev, newRef]);
     // Said only for a reference that is there.
     const written = store.get(referencesAtom).some((r) => r.id === newRef.id);
+    // The link to the entity this flow just made is part of making it: its
+    // Undo stays live, and takes the link back out too.
+    if (written && createdUndo?.id === selectedEntity.id) claimRefForUndo({ ref: createdUndo.ref, refId: newRef.id });
     setToasts((prev) => [
       ...prev,
       written
