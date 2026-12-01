@@ -250,13 +250,15 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
           <span className={`shrink-0 flex ${compact ? "self-start h-5 items-center" : ""}`}>
             <Chevron open={expanded} />
           </span>
-          {/* The count sits on the name's first line, wrapped or not. */}
+          {/* Phones: the name wraps to two lines and the count follows its
+              last word; elsewhere the name truncates before the count. */}
           <span className="min-w-0 flex items-baseline gap-2">
             <span data-part="group-name" className={`min-w-0 text-sm font-semibold text-ink ${compact ? "line-clamp-2" : "truncate"}`}>
               {compact ? noStrayWords(group.label) : group.label}
               {group.context && <span className="font-normal text-ink-tertiary">{compact ? "\u00a0" : " "}{group.context}</span>}
+              {compact && <span className="ms-2 text-xs font-normal text-ink-tertiary tabular-nums">{group.count.toLocaleString()}</span>}
             </span>
-            <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{group.count.toLocaleString()}</span>
+            {!compact && <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{group.count.toLocaleString()}</span>}
           </span>
           {/* One bar, the evidence mix; the date range as text (no span bar). */}
           <span className="ms-auto shrink-0 flex items-center gap-2 text-meta text-ink-tertiary" aria-hidden>
