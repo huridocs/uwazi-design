@@ -70,7 +70,9 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
   };
 
   const download = () => {
-    const url = URL.createObjectURL(new Blob([failedRowsCsv(i)], { type: "text/csv;charset=utf-8" }));
+    // A byte order mark, as Export CSV writes: without it Excel reads the
+    // file as Windows-1252 and "Río" comes back as "RÃ­o".
+    const url = URL.createObjectURL(new Blob(["\uFEFF" + failedRowsCsv(i)], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `${i.filename.replace(/\.(csv|zip)$/i, "")}-failed-rows.csv`;
@@ -131,6 +133,13 @@ export function ImportStatusPage({ entry: i, onBack }: { entry: CsvImport; onBac
             <Stat label="Thesauri values created" value={i.thesauriValuesCreated} />
             <Stat label="Related entities created" value={i.relatedEntitiesCreated} />
           </dl>
+          {i.real && (
+            <p data-part="session-note" className="-mt-3 text-xs text-ink-tertiary text-pretty">
+              {held
+                ? "This prototype keeps the entities an import creates for this session only: a reload loses\u00a0them."
+                : "The page was reloaded since, and the entities this import created were lost with it: this prototype keeps them for the session\u00a0only."}
+            </p>
+          )}
 
           {i.status === "failed" && i.failure && (
             <section
