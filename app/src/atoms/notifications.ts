@@ -35,6 +35,9 @@ export interface Notification {
   /** More than one action, in the order drawn ("Created …": Open, Undo).
    *  Read in place of `action`. */
   actions?: NotificationAction[];
+  /** One quiet line under the detail: an action's scope ("Undo removes all
+   *  of them. It works until one is edited, linked or published."). */
+  note?: string;
 }
 
 export interface NotificationAction {
@@ -42,8 +45,10 @@ export interface NotificationAction {
   /** `undo`: the Library's change layer (`undoAtom`). `settings-undo`: a
    *  child removed in an open Settings editor (`atoms/settingsUndo.ts`).
    *  `uploads`: shows an upload's failed files (`ref` is its queue id).
-   *  `open`: opens an entity (`ref` is its id). */
-  kind: "undo" | "settings-undo" | "uploads" | "open";
+   *  `open`: opens an entity (`ref` is its id). `batch-show`: the Library
+   *  filtered to a Batch entry run (`ref` is its batch id). `batch-resume`,
+   *  `batch-discard`: the kept batch draft (`atoms/batchEntry.ts`). */
+  kind: "undo" | "settings-undo" | "uploads" | "open" | "batch-show" | "batch-resume" | "batch-discard";
   ref: string;
 }
 

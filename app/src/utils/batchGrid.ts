@@ -1,0 +1,596 @@
+import { LANGUAGES, type Language } from "../atoms/language";
+import { bindingKey, labelsForKeys, localizeValues, type ThesaurusRecord } from "../atoms/thesauri";
+import type { StagedState } from "../atoms/fileUploads";
+import type { Corpus } from "../data/entityChanges";
+import type { Entity } from "../data/entities";
+import type { FileKind } from "../data/files";
+import type { AnyMetadataField, MetadataField } from "../data/metadata";
+import type { ThesaurusValue } from "../data/settings";
+import type { PropertyDef } from "../data/templates/types";
+import { templateMirror } from "../data/templates/mirror";
+import { templateFields } from "./createEntity";
+import { fieldIssue, foldLabel, requiredNames, thesaurusValueFor, valueKindOf } from "./createRules";
+import { parseDateValue } from "./dateValue";
+import { blankRelationship } from "./templateProjection";
+
+/** Batch entry's rules, apart from its drawing: what a template's grid holds,
+ *  what each cell's value means, each row's status, and the fields a row
+ *  becomes. The grid, the phone list sheet and the run that creates the
+ *  entities read the same functions, so they cannot disagree about a row. */
+
+/* ── Rows ───────────────────────────────────────────────────────────────── */
+
+/** Where a row came from. A typed row blocks on a missing required value; a
+ *  row from a file or an import may be created Incomplete (decision 5). */
+export type BatchOrigin = "typed" | "file" | "import";
+
+/** A file on a row: its upload item's key (`atoms/fileUploads.ts`, staged)
+ *  and what the cell prints without asking the queue. */
+export interface BatchFileRef {
+  key: string;
+  name: string;
+  size: number;
+  kind: FileKind;
+}
+
+export interface BatchRow {
+  key: string;
+  typeId: string;
+  origin: BatchOrigin;
+  /** Cell text by column id (`title`, then property names). */
+  cells: Record<string, string>;
+  /** The Document cell's file. Not a PDF: it becomes a supporting file. */
+  doc?: BatchFileRef;
+  files?: BatchFileRef[];
+  /** Per column, the folded labels the reader accepted as new: a thesaurus
+   *  value to add, or a related entity to create although a title is close. */
+  asNew?: Record<string, string[]>;
+  /** The reason a run refused this row; cleared by the next edit. */
+  refused?: string;
+}
+
+/** A row handed to the grid from outside (Upload with several files, an
+ *  import's parsed rows): Phase 4 feeds these to `openBatchAtom`. */
+export interface BatchSeedRow {
+  /** Default: the batch's template. */
+  typeId?: string;
+  title?: string;
+  /** Property values by property name, as text ("a; b" for several). */
+  cells?: Record<string, string>;
+  origin?: BatchOrigin;
+}
+
+export const TITLE = "title";
+export const DOC = "__doc";
+export const FILES = "__files";
+
+/* ── Columns ────────────────────────────────────────────────────────────── */
+
+/** The property types a text cell can hold. A country picker, media,
+ *  geolocation and list-valued dates do not fit in one; they are named above
+ *  the grid, to be added from each entity's form afterwards. */
+const CELL_TYPES = new Set<MetadataField["type"]>(["text", "multiline", "date", "link", "select", "multiselect"]);
+
+interface ColumnBase {
+  id: string;
+  label: string;
+  required: boolean;
+  /** A literal width class: the table is `table-fixed`. */
+  width: string;
+}
+export type BatchColumn = ColumnBase &
+  (
+    | { kind: "title" }
+    | { kind: "doc" }
+    | { kind: "files" }
+    | { kind: "field"; field: MetadataField }
+    | { kind: "relation"; prop: PropertyDef; targetTypeId: string }
+  );
+
+const WIDTH: Partial<Record<MetadataField["type"], string>> = {
+  date: "w-[7.5rem]",
+  link: "w-[12rem]",
+  select: "w-[11rem]",
+  multiselect: "w-[13rem]",
+};
+
+export interface TemplateGrid {
+  typeId: string;
+  /** Title, Document, the template's properties in template order, then
+   *  Supporting files. */
+  columns: BatchColumn[];
+  /** Labels of the properties no cell holds. */
+  left: string[];
+  /** Those of them the template requires: such an entity is created
+   *  Incomplete whatever the row holds. */
+  requiredLeft: string[];
+}
+
+/** A template's grid. Relationship fields get a column where the form can
+ *  edit connections (the Sample); the imported corpora keep theirs read-only,
+ *  so there the property is named with the ones left out. */
+export function templateGrid(corpus: Corpus, typeId: string, language: Language): TemplateGrid {
+  const template = templateMirror(corpus, typeId);
+  const required = requiredNames(template);
+  const fields = (templateFields(typeId, corpus)[language] ?? []).filter((f) => f.id !== "description");
+  const byName = new Map(fields.map((f) => [f.id, f]));
+  const columns: BatchColumn[] = [
+    { id: TITLE, kind: "title", label: "Title", required: true, width: "w-[14rem]" },
+    { id: DOC, kind: "doc", label: "Document", required: false, width: "w-[12.5rem]" },
+  ];
+  const left: string[] = [];
+  const requiredLeft: string[] = [];
+  const seen = new Set<string>();
+  const connections = new Set<string>();
+  const leave = (label: string, name: string) => {
+    left.push(label);
+    if (required.has(name)) requiredLeft.push(label);
+  };
+  for (const p of template?.properties ?? []) {
+    seen.add(p.name);
+    if (p.type === "relationship") {
+      // Properties that share a connection are one field with several
+      // inherited columns (`connectionKey`): the first names the entities,
+      // the rest are read from them.
+      const group = p.x?.connectionKey;
+      if (group && connections.has(group)) continue;
+      if (group) connections.add(group);
+      const blank = blankRelationship(corpus, p, language);
+      if (p.content && !blank.readOnly)
+        columns.push({ id: p.name, kind: "relation", label: blank.label, required: required.has(p.name), width: "w-[10.5rem]", prop: p, targetTypeId: p.content });
+      else leave(blank.label, p.name);
+      continue;
+    }
+    const f = byName.get(p.name);
+    if (!f) continue;
+    if (CELL_TYPES.has(f.type) && !f.list)
+      columns.push({ id: f.id, kind: "field", label: f.label, required: required.has(f.id), width: WIDTH[f.type] ?? "w-[12rem]", field: f });
+    else leave(f.label, f.id);
+  }
+  // Fields the template's property list does not describe keep their place
+  // at the end, as the form draws them.
+  for (const f of fields) {
+    if (seen.has(f.id)) continue;
+    if (CELL_TYPES.has(f.type) && !f.list)
+      columns.push({ id: f.id, kind: "field", label: f.label, required: required.has(f.id), width: WIDTH[f.type] ?? "w-[12rem]", field: f });
+    else leave(f.label, f.id);
+  }
+  columns.push({ id: FILES, kind: "files", label: "Supporting files", required: false, width: "w-[10.5rem]" });
+  return { typeId, columns, left, requiredLeft };
+}
+
+/** The ids of the columns a pasted block or a template move can carry. */
+export const valueColumns = (grid: TemplateGrid) => grid.columns.filter((c) => c.kind === "title" || c.kind === "field" || c.kind === "relation");
+
+/* ── Lookups ────────────────────────────────────────────────────────────── */
+
+export interface GridLookups {
+  corpus: Corpus;
+  language: Language;
+  typeName: (typeId: string) => string;
+  /** A select's values, groups flattened, in the grid's language. */
+  options: (typeId: string, field: MetadataField) => ThesaurusValue[];
+  thesaurus: (typeId: string, field: MetadataField) => ThesaurusRecord | null;
+  /** The entities a relationship field may link to, by folded title. */
+  targets: (typeId: string) => { id: string; title: string; fold: string }[];
+  file: (key: string) => StagedState | undefined;
+}
+
+export function gridLookups({
+  corpus,
+  language,
+  thesauri,
+  bindings,
+  entities,
+  staged,
+  typeName,
+}: {
+  corpus: Corpus;
+  language: Language;
+  thesauri: ThesaurusRecord[];
+  bindings: Record<string, string>;
+  entities: Entity[];
+  staged: Map<string, StagedState>;
+  typeName: (typeId: string) => string;
+}): GridLookups {
+  const optionCache = new Map<string, ThesaurusValue[]>();
+  const targetCache = new Map<string, { id: string; title: string; fold: string }[]>();
+  const thesaurus = (typeId: string, f: MetadataField) => {
+    const id = bindings[bindingKey(typeId, f.id)] ?? f.thesaurus;
+    return thesauri.find((x) => x.id === id) ?? null;
+  };
+  return {
+    corpus,
+    language,
+    typeName,
+    thesaurus,
+    options: (typeId, f) => {
+      const key = `${typeId}:${f.id}`;
+      let hit = optionCache.get(key);
+      if (!hit) {
+        const t = thesaurus(typeId, f);
+        hit = t ? localizeValues(t.values, corpus, language).flatMap((v) => (v.values ? v.values : [v])) : [];
+        optionCache.set(key, hit);
+      }
+      return hit;
+    },
+    targets: (typeId) => {
+      let hit = targetCache.get(typeId);
+      if (!hit) {
+        hit = entities.filter((e) => e.typeId === typeId).map((e) => ({ id: e.id, title: e.title, fold: foldLabel(e.title) }));
+        targetCache.set(typeId, hit);
+      }
+      return hit;
+    },
+    file: (key) => staged.get(key),
+  };
+}
+
+/* ── Values ─────────────────────────────────────────────────────────────── */
+
+/** "a; b" → ["a", "b"]. */
+export const splitValues = (v: string) =>
+  v
+    .split(";")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** Edit distance, capped: enough to rank "Merito" near "Méritos". */
+function distance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 4) return 99;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+/** Up to three labels near `label`, nearest first. */
+function near(labels: { label: string; fold: string }[], label: string): string[] {
+  const q = foldLabel(label);
+  return labels
+    .map((v) => ({ label: v.label, score: v.fold.startsWith(q) || q.startsWith(v.fold) ? 0 : v.fold.includes(q) || q.includes(v.fold) ? 1 : distance(q, v.fold) }))
+    .filter((x) => x.score <= 3)
+    .sort((a, b) => a.score - b.score)
+    .slice(0, 3)
+    .map((x) => x.label);
+}
+
+const accepted = (row: BatchRow, colId: string, label: string) => !!row.asNew?.[colId]?.includes(foldLabel(label));
+
+/** One title typed in a relationship cell, resolved: an existing entity, a
+ *  new one the run will create, or a title close to several that the reader
+ *  has to settle. */
+export interface RelationPart {
+  text: string;
+  id?: string;
+  isNew?: boolean;
+  /** Entities whose title contains the text, when none is the text. */
+  close?: string[];
+  closeCount?: number;
+  near?: string[];
+}
+
+export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relation" }, value: string, L: GridLookups): RelationPart[] {
+  const targets = L.targets(col.targetTypeId);
+  return splitValues(value).map((text) => {
+    const q = foldLabel(text);
+    const exact = targets.find((t) => t.fold === q);
+    if (exact) return { text, id: exact.id };
+    if (accepted(row, col.id, text)) return { text, isNew: true };
+    const close = targets.filter((t) => t.fold.includes(q));
+    if (close.length) return { text, close: close.slice(0, 3).map((t) => t.title), closeCount: close.length };
+    return { text, isNew: true, near: near(targets.map((t) => ({ label: t.title, fold: t.fold })), text).slice(0, 1) };
+  });
+}
+
+/* ── Cells ──────────────────────────────────────────────────────────────── */
+
+/** What the focused cell's line offers. The grid runs it by `kind`. */
+export interface CellAction {
+  kind: "use" | "as-new" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files";
+  label: string;
+  /** `use`: the text to replace and what replaces it. `as-new`: the label. */
+  from?: string;
+  to?: string;
+  /** Carbon text: the action adds something (a thesaurus value, an entity). */
+  adds?: boolean;
+}
+
+/** Something the run will create that is not a row. */
+export interface NewItem {
+  kind: "entity" | "value";
+  label: string;
+  /** The target template's id, or the thesaurus's. */
+  groupId: string;
+  groupName: string;
+}
+
+export interface CellInfo {
+  /** `warn`: the value blocks its row. `fail`: something failed. */
+  tint: "" | "warn" | "fail";
+  /** Counts in the row's "N to fix". */
+  blocks: boolean;
+  /** Required and empty, on a row that may be created without it. */
+  missing: boolean;
+  /** "required", in an empty required cell. */
+  placeholder?: string;
+  /** The focused cell's line, after "Row N, Column: ". */
+  message?: string;
+  actions?: CellAction[];
+  news?: NewItem[];
+}
+
+const OK: CellInfo = { tint: "", blocks: false, missing: false };
+const KIND_WORD: Record<FileKind, string> = { pdf: "PDF", image: "image", audio: "audio file", video: "video", document: "file", link: "link" };
+/** The chip a non-PDF shows in place of the document icon. */
+export const KIND_LABEL: Record<FileKind, string> = { pdf: "PDF", image: "Image", audio: "Audio", video: "Video", document: "File", link: "Link" };
+
+function fileInfo(ref: BatchFileRef, L: GridLookups): CellInfo {
+  const s = L.file(ref.key);
+  if (!s || s.state === "missing")
+    return {
+      tint: "fail",
+      blocks: true,
+      missing: false,
+      message: `the browser no longer has ${ref.name}. Add it again or remove it.`,
+      actions: [
+        { kind: "add-again", label: "Add again" },
+        { kind: "remove-file", label: "Remove file" },
+      ],
+    };
+  if (s.state === "failed")
+    return {
+      tint: "fail",
+      blocks: true,
+      missing: false,
+      message: `${ref.name} did not upload${s.error ? ` (${s.error.replace(/\.$/, "")})` : ""}.`,
+      actions: [...(s.retry ? [{ kind: "retry" as const, label: "Retry" }] : []), { kind: "remove-file", label: "Remove file" }],
+    };
+  return {
+    ...OK,
+    ...(ref.kind === "pdf" ? {} : { message: `${/^[aeiou]/.test(KIND_WORD[ref.kind]) ? "an" : "a"} ${KIND_WORD[ref.kind]}. It will be this entity's supporting file in Uwazi.` }),
+    actions: [{ kind: "remove-file", label: "Remove file" }],
+  };
+}
+
+/** Whether a row holds anything. An empty row has no status and no checks. */
+export function rowFilled(row: BatchRow, grid: TemplateGrid, valueOf: (colId: string) => string): boolean {
+  if (row.doc || row.files?.length) return true;
+  return grid.columns.some((c) => (c.kind === "title" || c.kind === "field" || c.kind === "relation") && !!valueOf(c.id).trim());
+}
+
+/** One cell's state. `value` is what the cell holds now (a column set to
+ *  "All rows" hands every row the first row's value). */
+export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: GridLookups): CellInfo {
+  const v = value.trim();
+  const typeName = L.typeName(row.typeId);
+  if (col.kind === "doc") {
+    if (!row.doc) return { ...OK, message: "drop a PDF on the row, or press Enter to choose one.", actions: [{ kind: "choose", label: "Choose a file" }] };
+    return fileInfo(row.doc, L);
+  }
+  if (col.kind === "files") {
+    const list = row.files ?? [];
+    if (!list.length) return { ...OK, message: "drop files on the row, or press Enter to choose them.", actions: [{ kind: "choose", label: "Choose files" }] };
+    const infos = list.map((f) => fileInfo(f, L));
+    const bad = infos.find((i) => i.blocks);
+    if (bad) return { ...bad, actions: [...(bad.actions ?? []).filter((a) => a.kind === "retry"), { kind: "remove-files", label: list.length === 1 ? "Remove file" : "Remove all" }] };
+    return {
+      ...OK,
+      message: `${list.map((f) => f.name).join(", ")}.`,
+      actions: [
+        { kind: "choose", label: "Add files" },
+        { kind: "remove-files", label: list.length === 1 ? "Remove file" : "Remove all" },
+      ],
+    };
+  }
+  if (col.kind === "title") return v ? OK : { tint: "warn", blocks: true, missing: false, placeholder: "required", message: "every entity needs a title." };
+  if (!v) {
+    if (!col.required) return OK;
+    return row.origin === "typed"
+      ? { tint: "warn", blocks: true, missing: false, placeholder: "required", message: `required by ${typeName}.` }
+      : {
+          tint: "",
+          blocks: false,
+          missing: true,
+          placeholder: "required",
+          message: `required by ${typeName}. This row came from ${row.origin === "file" ? "a file" : "an import"}, so it can be created as Incomplete.`,
+        };
+  }
+  if (col.kind === "relation") {
+    const parts = relationParts(row, col, v, L);
+    const target = L.typeName(col.targetTypeId);
+    const open = parts.find((p) => p.close);
+    if (open)
+      return {
+        tint: "warn",
+        blocks: true,
+        missing: false,
+        message:
+          open.closeCount === 1
+            ? `“${open.text}” is part of one ${target}'s title. Use it, or create a new one.`
+            : `“${open.text}” matches ${open.closeCount!.toLocaleString()} ${target}: choose one.`,
+        actions: [
+          ...open.close!.map((t) => ({ kind: "use" as const, label: `Use “${t}”`, from: open.text, to: t })),
+          { kind: "as-new", label: `Create “${open.text}” as a new ${target}`, to: open.text, adds: true },
+        ],
+      };
+    const fresh = parts.filter((p) => p.isNew);
+    if (!fresh.length) return OK;
+    const first = fresh[0];
+    return {
+      ...OK,
+      message: `“${first.text}” matches no ${target}. Creating this batch will also create it as a new ${target}.`,
+      actions: (first.near ?? []).map((t) => ({ kind: "use" as const, label: `Use “${t}”`, from: first.text, to: t })),
+      news: fresh.map((p) => ({ kind: "entity", label: p.text, groupId: col.targetTypeId, groupName: target })),
+    };
+  }
+  const f = col.field;
+  if (f.type === "select" || f.type === "multiselect") {
+    const labels = f.type === "select" ? [v] : splitValues(v);
+    const options = L.options(row.typeId, f);
+    const unknown = labels.filter((x) => !thesaurusValueFor(options, x));
+    if (!unknown.length) return OK;
+    const t = L.thesaurus(row.typeId, f);
+    const bad = unknown.find((x) => !accepted(row, col.id, x));
+    if (bad)
+      return {
+        tint: "warn",
+        blocks: true,
+        missing: false,
+        message: `“${bad}” is not a value of ${col.label}.`,
+        actions: [
+          ...near(options.map((o) => ({ label: o.label, fold: foldLabel(o.label) })), bad).map((s) => ({ kind: "use" as const, label: `Use “${s}”`, from: bad, to: s })),
+          ...(t ? [{ kind: "as-new" as const, label: `Add “${bad}” to ${t.name}`, to: bad, adds: true }] : []),
+        ],
+      };
+    return {
+      ...OK,
+      message: `“${unknown[0]}” will be added to ${t?.name ?? col.label} when this batch is created.`,
+      news: unknown.map((x) => ({ kind: "value", label: x, groupId: t?.id ?? "", groupName: t?.name ?? col.label })),
+    };
+  }
+  // Warnings (a far-off date, an http link) do not hold a row back.
+  const issue = fieldIssue(f, v);
+  if (issue?.severity !== "error") return OK;
+  return {
+    tint: "warn",
+    blocks: true,
+    missing: false,
+    message: valueKindOf(f) === "date" ? `“${v}” is not a date; use dd/mm/yyyy.` : issue.message.charAt(0).toLowerCase() + issue.message.slice(1),
+  };
+}
+
+/* ── Rows' status ───────────────────────────────────────────────────────── */
+
+export type RowStatus =
+  | { kind: "ready" }
+  /** Would be created without a value its template requires. `choice`: the
+   *  reader decides (the row came from a file or an import); otherwise the
+   *  grid has no column for the property and the row is created as it is. */
+  | { kind: "incomplete"; missing: string[]; choice: boolean }
+  | { kind: "fix"; n: number }
+  | { kind: "refused"; reason: string };
+
+export interface RowCheck {
+  filled: boolean;
+  status: RowStatus | null;
+  infos: Record<string, CellInfo>;
+  /** The first column that blocks, for "go to the first". */
+  firstBad?: string;
+}
+
+export function checkRow(row: BatchRow, grid: TemplateGrid, valueOf: (colId: string) => string, L: GridLookups): RowCheck {
+  const filled = rowFilled(row, grid, valueOf);
+  if (!filled) return { filled, status: null, infos: {} };
+  const infos: Record<string, CellInfo> = {};
+  let n = 0;
+  let firstBad: string | undefined;
+  const missing: string[] = [];
+  for (const c of grid.columns) {
+    const info = cellInfo(row, c, c.kind === "doc" || c.kind === "files" ? "" : valueOf(c.id), L);
+    infos[c.id] = info;
+    if (info.blocks) {
+      n++;
+      firstBad ??= c.id;
+    }
+    if (info.missing) missing.push(c.label);
+  }
+  const status: RowStatus = n
+    ? { kind: "fix", n }
+    : row.refused
+      ? { kind: "refused", reason: row.refused }
+      : missing.length || grid.requiredLeft.length
+        ? { kind: "incomplete", missing: [...missing, ...grid.requiredLeft], choice: missing.length > 0 }
+        : { kind: "ready" };
+  return { filled, status, infos, firstBad };
+}
+
+/* ── A row as an entity ─────────────────────────────────────────────────── */
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** A row's values as the fields of its record, in every language.
+ *  `valueIdFor` resolves a thesaurus label (the run has added the new values
+ *  by then) and `relationIds` the entities a relationship cell names. */
+export function rowFields(
+  row: BatchRow,
+  grid: TemplateGrid,
+  valueOf: (colId: string) => string,
+  L: GridLookups,
+  relationIds: (col: BatchColumn & { kind: "relation" }) => string[],
+): Record<Language, AnyMetadataField[]> {
+  const fresh = templateFields(row.typeId, L.corpus, { newEntity: true });
+  const byLang = Object.fromEntries(LANGUAGES.map((l) => [l, fresh[l].map((f) => ({ ...f }) as AnyMetadataField)])) as Record<Language, AnyMetadataField[]>;
+  for (const c of grid.columns) {
+    const raw = c.kind === "field" || c.kind === "relation" ? valueOf(c.id).trim() : "";
+    if (!raw) continue;
+    if (c.kind === "relation") {
+      const ids = relationIds(c);
+      if (!ids.length) continue;
+      for (const l of LANGUAGES) {
+        const target = templateMirror(L.corpus, c.targetTypeId);
+        byLang[l] = [...byLang[l].filter((x) => x.id !== c.id), { ...blankRelationship(L.corpus, c.prop, l, target), connectedEntityIds: ids }];
+      }
+      continue;
+    }
+    if (c.kind !== "field") continue;
+    const f = c.field;
+    if (f.type === "select" || f.type === "multiselect") {
+      const options = L.options(row.typeId, f);
+      const labels = f.type === "select" ? [raw] : splitValues(raw);
+      const keys = labels.map((x) => thesaurusValueFor(options, x)?.id).filter((k): k is string => !!k);
+      const t = L.thesaurus(row.typeId, f);
+      const { byLang: lab, ids } = labelsForKeys(keys, t ? t.values : null, L.corpus);
+      for (const l of LANGUAGES) {
+        const target = byLang[l].find((x) => x.id === f.id) as MetadataField | undefined;
+        if (!target) continue;
+        target.value = lab[l].join(", ");
+        if (f.type === "multiselect") target.values = lab[l];
+        target.valueIds = ids.filter((x): x is string => !!x);
+      }
+      continue;
+    }
+    let value = raw;
+    if (f.type === "date") {
+      const d = parseDateValue(raw);
+      if (d) value = `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
+    }
+    for (const l of LANGUAGES) {
+      const target = byLang[l].find((x) => x.id === f.id) as MetadataField | undefined;
+      if (target) target.value = value;
+    }
+  }
+  return byLang;
+}
+
+/* ── Copy ───────────────────────────────────────────────────────────────── */
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** "9 Diligencia and 4 Documento". */
+export function byTemplateText(counts: [name: string, n: number][]): string {
+  const parts = counts.filter(([, n]) => n > 0).map(([name, n]) => `${n.toLocaleString()} ${name}`);
+  return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+/** Where a batch's rows came from, as its notification and log entry say it. */
+export interface BatchSource {
+  kind: "typed" | "files" | "import";
+  /** Files dropped or picked; an import's filename. */
+  files?: number;
+  name?: string;
+}
+export function sourceText(s: BatchSource): string {
+  if (s.kind === "import") return s.name ? `from ${s.name}` : "from an import";
+  if (s.kind === "files") return `from ${plural(s.files ?? 0, "dropped file")}`;
+  return "from typed rows";
+}
+
+/** "30 Nov, 14:32": how a batch is named in the Status facet and its chip. */
+export function batchLabel(at: number): string {
+  const d = new Date(at);
+  const month = d.toLocaleString("en", { month: "short" });
+  return `Batch · ${d.getDate()} ${month}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}

@@ -33,7 +33,7 @@ import { fromDateInputValue, toDateInputValue } from "../../utils/dateValue";
 import { DateInput } from "../shared/DateInput";
 import { BULK_TASK_THRESHOLD, runBulkApply } from "../../utils/libraryTasks";
 import { FacetSection } from "../shared/FacetSection";
-import { BAR_GHOST } from "../shared/warmButton";
+import { BAR_GHOST, COMMIT_FILL } from "../shared/warmButton";
 import { BulkFieldRow } from "./BulkFieldRow";
 import { AddThesaurusValueModal, ThesaurusPicker } from "./ThesaurusPicker";
 
@@ -350,8 +350,8 @@ export function BulkEditBody({
           onClick={openReview}
           aria-disabled={!dirty || undefined}
           title={dirty ? undefined : "Change a field first"}
-          className={`px-4 py-1.5 text-xs font-medium rounded-md text-white bg-success transition-colors ${
-            dirty ? "hover:bg-success/90 cursor-pointer" : "opacity-50 cursor-not-allowed"
+          className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors ${
+            dirty ? `${COMMIT_FILL} cursor-pointer` : "bg-action/40 text-on-action cursor-not-allowed"
           }`}
         >
           Save

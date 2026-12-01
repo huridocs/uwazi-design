@@ -181,8 +181,3 @@ export function discardNewEntityMessage({
   ].filter(Boolean);
   return lost.length ? `${who} has not been saved. Its ${lost.join(" and ")} will be\u00a0lost.` : `${who} has not been saved.`;
 }
-
-/** The same for Batch entry's grid: "Discard the 4 Diligencia rows?" */
-export function discardBatchPrompt(templateName: string | undefined, rows: number): string {
-  return `Discard the ${rows === 1 ? "" : `${rows.toLocaleString()} `}${templateName ?? "new"} ${rows === 1 ? "row" : "rows"}?`;
-}

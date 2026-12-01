@@ -403,8 +403,8 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   Corte IDH (2,739) pans at 60 fps headless.
 
 ### Creating entities
-Phases 1 and 2 of the entity creation proposal (2026-11-30, six decisions approved by Juan; later
-phases add the batch grid's file and relationship columns and the Upload and Import routes).
+Phases 1 to 3 of the entity creation proposal (2026-11-30, six decisions approved by Juan; Phase 4
+adds the Upload and Import routes into the grid).
 - One rule set, `utils/createRules.ts`, for the single form (`MetadataView`), Batch entry's grid,
   Upload and the relationship picker's New entity. Required = the template's Required flag plus
   Title; Description is not required. Values are checked by property type (numeric, date, link),
@@ -420,8 +420,8 @@ phases add the batch grid's file and relationship columns and the Upload and Imp
   draws it on the card footer and the List title cell (icon) and at the record's head (line,
   naming the fields); the Status facet's Incomplete value (`wantIncomplete`) is ANDed with
   Published / Restricted. The single form and typed grid rows block on it; Upload creates
-  incomplete entities, and so does Batch entry when a required property has no grid column (the
-  grid's note says so). Seed records of every collection are complete today.
+  incomplete entities, and so does Batch entry for rows from files or an import and when a
+  required property has no grid column (the grid's note says so). Seed records of every collection are complete today.
 - Intake facts: `Entity.intake` (`createdBy`, an ISO `createdAt`, `batch` {id, size} for a run of
   several, `source`: form, batch row, upload filename, reference) is written at creation by
   `intakeNow`. Uploaded files get a SHA-256 in the browser (`utils/fileHash.ts`, files up to
@@ -435,16 +435,17 @@ phases add the batch grid's file and relationship columns and the Upload and Imp
   filled values and 2 files (a.pdf, b.m4a) will be lost." (two files named, the rest counted;
   `discardNewEntityPrompt`, `discardNewEntityMessage`). Its Cancel asks in a `ConfirmDialog` with
   `scope="pane"`, so the drawer is covered and the Library is not. An untouched draft closes
-  without asking. Batch entry's Escape, × and Cancel ask "Discard the 4 Diligencia rows?"
-  (`discardBatchPrompt`).
+  without asking. Batch entry does not ask: it closes at once and keeps its draft (below).
 - The Create menu (`components/library/CreateMenu.tsx`) is the Library footer's one way in. Its
   main half names the template `templateChoiceAtom` gives ("New Diligencia") and opens the draft;
   with none it reads "New entity…" and opens the template list. The chevron, "More ways to
   create", opens two groups: New entity (the button's template, the other recents, three rows at
   most, then "All templates…") and Many at once (Batch entry, Upload files, Import spreadsheet
-  for admins). `resume` is the slot for a waiting batch draft (Phase 3). There is no Upload or
+  for admins). While a batch draft waits, "Resume batch entry" ("14 rows, 3 files") is the last
+  row, and Batch entry opens that draft too. There is no Upload or
   Import CSV button on the bar and no single-key shortcut. Phones: the Actions sheet has a
-  "Create" group (New <template>, Another template…, Upload files) and one line saying Batch entry
+  "Create" group (New <template>, Another template…, Upload files, and "Resume upload" for a
+  list-sheet draft) and one line saying Batch entry
   and spreadsheet import need a wider screen; the sheet is a layer on the sheet stack, so the
   template list opens on it with Back.
 - The single form (`MetadataView`'s `EntityEditBody` with `draft`): Template, Title, Files, then
@@ -478,6 +479,67 @@ phases add the batch grid's file and relationship columns and the Upload and Imp
   required field that takes a passage (not dates or thesaurus values), and after a fill the next
   one. Over a draft the floating menu offers Fill and Copy only. After Save the entity view opens
   on the saved entity.
+- Batch entry (`components/library/BatchEntryModal.tsx`, rules in `utils/batchGrid.ts`, state in
+  `atoms/batchEntry.ts`): `Modal` size `grid` at a fixed height. From the top: template tabs, the
+  grid (with the optional row preview), the focused cell's line (`h-10`), the counts strip
+  (`CountStrip`, `h-12`), the footer. The last three are always mounted.
+  - One tab per template in the batch (dot, name, count of rows that hold anything; an amber dot
+    on a closed tab with rows to fix) and "+ Template". Rows move between templates from a row
+    selection (click a row number, Shift for a range): the line becomes "3 rows selected", Move
+    to ▾, Remove, Clear. A move that would drop values names the columns first.
+  - Columns: row number, Status, Title*, Document, the template's properties in template order
+    (* on Required), Supporting files. Row number, Status and Title are pinned. A relationship
+    field has a column where the form can edit connections (the Sample); properties that share a
+    `connectionKey` are one column. A cell names existing entities by title, several with ";". A
+    title that matches none is marked `NewChip` and counted; a title that is part of other titles
+    is "to fix" until the reader picks one or chooses "Create … as a new …". New related entities
+    are created only by Create, through `createEntityAtom` with a title only.
+  - A thesaurus value its thesaurus lacks is "to fix" with near matches and "Add … to
+    <thesaurus>". Add marks the cell new and counts it; the value is written by Create and taken
+    back by the batch's Undo.
+  - Status (`RowStatusChip`): Ready, Incomplete, "N to fix", Not created. A value that is not
+    valid, a failed or missing file and a missing Title block any row. A missing Required value
+    blocks a typed row and leaves a row from a file or an import Incomplete. Tints:
+    `bg-warning-light` blocks the row, `bg-seal-tint` failed.
+  - Files are staged uploads (`UploadItem.staged`, `stageUploadsAtom`): their bytes go up while
+    the rows are reviewed, in the same queue and Beacon task, and no entity exists yet. A cell
+    shows `FileCell` (percent and a 2px carbon bar; Retry; Add again). Dropped on the grid, files
+    add a row each, titled with `proposedTitle`; dropped on a row they attach (a PDF as its
+    Document when it has none, anything else a supporting file); a Document cell's file dragged
+    onto another row becomes that row's supporting file and its own row goes. Same name and size
+    is left out; the batch holds 300 rows. Create binds each file to its row's entity
+    (`bindStagedAtom`); one still on its way keeps uploading as that entity's file.
+  - Preview (toolbar toggle, remembered in the draft): a 20rem panel at the grid's end for the
+    focused row: page 1, "Page 1 of 34 · Spanish · 2.1 MB" and the first lines
+    (`utils/pdfFacts.ts`, read from the file's bytes).
+  - The counts strip is the review; there is no review step. Ready, incomplete, to fix, new
+    related entities, new thesaurus values, files. "To fix" and "incomplete" go to the first; the
+    two "new" counts open the list of what Create will also create. The footer's "Also create the
+    N incomplete rows" is ticked by default and shown only for rows from files or an import.
+  - Create makes what can be made and removes those rows; rows to fix stay and the line reads "13
+    entities created as Diligencia and Documento. 3 rows are left to fix." with Show them. With
+    none left the dialog closes. A run that fails creates nothing and the commit reads "Try
+    again"; a row the server refuses stays as Not created (`window.__batch` in dev sets
+    `batchFailAtom` and `batchRefuseAtom`; there is no server to refuse anything).
+  - Close, Escape and × close at once and keep the draft (sessionStorage; the upload manifest in
+    IndexedDB keeps the files' handles). The Beacon gets "Batch entry kept as a draft" with
+    Resume and Discard. After a reload Resume reads the files back through their handles; the
+    ones the browser cannot give back read "File missing" with Add again.
+  - A run is one batch record (`batchRecordsAtom`): every entity's `intake.batch.id`, one
+    notification ("13 entities created", what else was created, rows left; Show them and Undo;
+    `Notification.note` states Undo's scope) and one Activity log entry whose detail lists
+    Source, Entities, Also created, Files, Undo's state and a "Rows not created" table. A later
+    run of the same draft joins the record while its Undo is the current one. Show them
+    (`showBatchAtom`) clears the Library's filters and ticks the batch's value in the Status
+    facet ("Batch · 30 Nov, 14:32", key `batch:<id>` in `libraryStatusFiltersAtom`,
+    `LibraryFilterState.batchIds`). Undo (the `uncreate` op with `batch`) also removes the
+    thesaurus values, returns the rows to the draft, turns the card into "Batch undone" and
+    writes a DELETE entry (`batchUndoneAtom`).
+  - `openBatchAtom({ typeId, rows, source, list })` accepts a prefilled row set (`BatchSeedRow`,
+    with staged `doc` and `files`): the way in for Phase 4's Upload (2+ files) and Import.
+  - Phones have no grid. A list draft (`list: true`) opens `BatchListSheet`: one template for
+    all files, a card per file (upload, status, Title), the count line and the commit. Until
+    Phase 4 routes Upload there, nothing on a phone starts one.
 - Every path creates through the entity store: the relationship picker's New entity uses
   `createEntityAtom` (template record, intake, recents, Undo). An `uncreate` Undo is refused once
   an entity it created is edited, published (a patch) or linked (a reference at either end).

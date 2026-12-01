@@ -2,6 +2,7 @@ import { groupsAtom, usersAtom } from "../atoms/users";
 import { useMemo } from "react";
 import { CONTENT_GROUPS, CONTENT_GROUP_LABEL, contentRowLabel } from "../utils/entityContent";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { libraryBatchesAtom } from "../atoms/batchEntry";
 import {
   libraryQueryAtom,
   clearLibrarySearchAtom,
@@ -64,6 +65,7 @@ export function useActiveFilters(): ActiveFilter[] {
   const [typeFilters, setTypeFilters] = useAtom(libraryTypeFiltersAtom);
   const [hasDocOnly, setHasDocOnly] = useAtom(libraryHasDocAtom);
   const [statusFilters, setStatusFilters] = useAtom(libraryStatusFiltersAtom);
+  const batches = useAtomValue(libraryBatchesAtom);
   const [countryFilters, setCountryFilters] = useAtom(libraryCountryFiltersAtom);
   const [permissionFilters, setPermissionFilters] = useAtom(libraryPermissionFiltersAtom);
   const permissionsAllowed = useAtomValue(libraryPermissionsAllowedAtom);
@@ -159,7 +161,13 @@ export function useActiveFilters(): ActiveFilter[] {
         out.push({
           id: `status-${id}`,
           group: "Status",
-          label: id === "published" ? "Published" : id === "incomplete" ? "Incomplete" : "Restricted",
+          label: id.startsWith("batch:")
+            ? (batches.find((b) => b.id === id.slice(6))?.label ?? "Batch")
+            : id === "published"
+              ? "Published"
+              : id === "incomplete"
+                ? "Incomplete"
+                : "Restricted",
           remove: drop(setStatusFilters, id),
           facetKey: "status",
         });
@@ -303,6 +311,7 @@ export function useActiveFilters(): ActiveFilter[] {
     typeFilters,
     hasDocOnly,
     statusFilters,
+    batches,
     permissionFilters,
     permissionsAllowed,
     users,

@@ -1,3 +1,6 @@
+import { batchRecordsAtom, showBatchAtom, type BatchLogDetail } from "../../../atoms/batchEntry";
+import { undoConflictsAtom, undoOpAtom } from "../../../atoms/entityChanges";
+import { WARM_BUTTON } from "../../shared/warmButton";
 import { Fragment, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { Activity, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, ChevronsUpDown, CloudOff, Download, X } from "lucide-react";
@@ -245,7 +248,7 @@ export function ActivityLogPage() {
 
   const detail = (e: ActivityEntry) => (
     <div data-part="detail" className="flex flex-col gap-3 py-3">
-      <dl className="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1.5 text-sm">
+      <dl className={`grid ${e.batch ? "grid-cols-[8rem_1fr]" : "grid-cols-[5rem_1fr]"} gap-x-3 gap-y-1.5 text-sm`}>
         <dt className="text-ink-tertiary">Action</dt>
         <dd>
           <MethodPill method={e.method} />
@@ -258,8 +261,11 @@ export function ActivityLogPage() {
         <dd dir="ltr" className="text-ink-secondary tabular-nums">
           {formatLogTime(e.at)}
         </dd>
+        {e.batch && <BatchLogRows detail={e.batch} />}
       </dl>
-      {e.changes?.length ? (
+      {e.batch ? (
+        <BatchLogTable detail={e.batch} />
+      ) : e.changes?.length ? (
         <table className="w-full text-xs">
           <caption className="text-start text-meta font-semibold uppercase tracking-wider text-ink-tertiary pb-1">Changes</caption>
           <thead>
@@ -459,5 +465,96 @@ export function ActivityLogPage() {
     >
       {body}
     </SettingsListPage>
+  );
+}
+
+/** A Batch entry run's record, as extra rows of the entry's detail list:
+ *  where the rows came from, what was created by template, what else the run
+ *  added, its files, and where its Undo stands now. */
+function BatchLogRows({ detail }: { detail: BatchLogDetail }) {
+  const record = useAtomValue(batchRecordsAtom).find((r) => r.id === detail.id);
+  const op = useAtomValue(undoOpAtom);
+  const conflicts = useAtomValue(undoConflictsAtom);
+  const current = op?.kind === "uncreate" && op.batch === detail.id;
+  const undo = !record
+    ? "Not available: the batch is from an earlier visit."
+    : record.undone
+      ? `Used ${formatLogTime(record.undone)}.`
+      : !current
+        ? "Ended: a later change replaced it."
+        : conflicts > 0
+          ? `Ended: ${conflicts.toLocaleString()} of its entities ${conflicts === 1 ? "was" : "were"} edited, linked or published.`
+          : "Available until an entity in the batch is edited, linked or published.";
+  const rows: [string, string][] = [
+    ["Source", detail.source],
+    ["Entities", detail.entities],
+    ["Also created", detail.also],
+    ["Files", detail.files],
+    ["Undo", undo],
+  ];
+  return (
+    <>
+      {rows.map(([k, v]) => (
+        <Fragment key={k}>
+          <dt className="text-ink-tertiary">{k}</dt>
+          <dd data-part={`batch-${k.toLowerCase().replace(/ /g, "-")}`} className="text-ink-secondary">{v}</dd>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** The rows a run left in the grid, with the grid's own messages, and the
+ *  way to the entities it did create. */
+function BatchLogTable({ detail }: { detail: BatchLogDetail }) {
+  const live = useAtomValue(batchRecordsAtom).some((r) => r.id === detail.id && !r.undone);
+  const show = useSetAtom(showBatchAtom);
+  const download = () => {
+    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = [["Row", "Property", "Message"], ...detail.notCreated.map((r) => [r.row, r.property, r.message])].map((r) => r.map(esc).join(",")).join("\n");
+    downloadCsv(csv, `rows-not-created-${detail.id}.csv`);
+  };
+  return (
+    <>
+      {detail.notCreated.length > 0 && (
+        <table data-part="batch-not-created" className="w-full text-xs">
+          <caption className="text-start text-meta font-semibold uppercase tracking-wider text-ink-tertiary pb-1">
+            Rows not created ({detail.notCreated.length.toLocaleString()})
+          </caption>
+          <thead>
+            <tr className="text-ink-tertiary">
+              <th scope="col" className="w-16 text-start font-medium py-1 pe-3">Row</th>
+              <th scope="col" className="w-48 text-start font-medium py-1 pe-3">Property</th>
+              <th scope="col" className="text-start font-medium py-1">Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {detail.notCreated.map((r) => (
+              <tr key={r.row} className="border-t border-border-soft align-top">
+                <th scope="row" className="text-start font-medium text-ink py-1.5 pe-3 tabular-nums">{r.row}</th>
+                <td className="text-ink-secondary py-1.5 pe-3">{r.property || "—"}</td>
+                <td className="text-ink py-1.5 break-words">{r.message}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => live && show(detail.id)}
+          aria-disabled={!live || undefined}
+          title={live ? undefined : "This batch is no longer in the library"}
+          className={`h-8 px-3 text-xs font-medium rounded-md ${WARM_BUTTON} ${live ? "cursor-pointer" : "opacity-50 cursor-not-allowed"}`}
+        >
+          Show them
+        </button>
+        {detail.notCreated.length > 0 && (
+          <button type="button" onClick={download} className={`h-8 px-3 text-xs font-medium rounded-md cursor-pointer ${WARM_BUTTON}`}>
+            Download rows not created
+          </button>
+        )}
+      </div>
+    </>
   );
 }

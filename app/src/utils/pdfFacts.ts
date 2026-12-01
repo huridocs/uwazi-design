@@ -8,6 +8,9 @@ export interface PdfFacts {
   pages: number;
   /** English name of the language, absent when the text does not say. */
   language?: string;
+  /** The start of page 1's text, for a preview; absent when the page has
+   *  none (a scan). */
+  firstLines?: string;
 }
 
 /** The commonest words of each language the collections hold. A page is
@@ -49,18 +52,22 @@ export function pdfFacts(file: File): Promise<PdfFacts | null> {
 }
 
 async function read(file: File): Promise<PdfFacts> {
-  const url = URL.createObjectURL(file);
-  const task = pdfjs.getDocument({ url });
+  // The bytes, not a blob URL: pdf.js reads a URL through its network
+  // stream, which fails on a blob's empty response headers in Chromium
+  // ("Failed to construct 'Headers'") and on a URL revoked mid-read.
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
   try {
     const doc = await task.promise;
     let text = "";
+    let firstLines = "";
     for (let n = 1; n <= Math.min(2, doc.numPages) && text.length < 4000; n++) {
       const content = await (await doc.getPage(n)).getTextContent();
-      text += ` ${content.items.map((i) => ("str" in i ? i.str : "")).join(" ")}`;
+      const page = content.items.map((i) => ("str" in i ? i.str : "")).join(" ");
+      if (n === 1) firstLines = page.replace(/\s+/g, " ").trim().slice(0, 420);
+      text += ` ${page}`;
     }
-    return { pages: doc.numPages, language: guessLanguage(text) };
+    return { pages: doc.numPages, language: guessLanguage(text), ...(firstLines ? { firstLines } : {}) };
   } finally {
     void task.destroy();
-    URL.revokeObjectURL(url);
   }
 }

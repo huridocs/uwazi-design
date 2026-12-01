@@ -24,7 +24,10 @@ interface SettingsButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
  *  body sits on paper and keeps the warm fill and its edge. */
 export const SettingsBarContext = createContext(false);
 
-const SUCCESS = "bg-success text-white hover:bg-success/90";
+/** `success` was the green Save. A commit is ink everywhere now
+ *  (`COMMIT_FILL`): white on the success fill measured 3.8:1. The variant
+ *  stays as an alias so callers keep working. */
+const SUCCESS = COMMIT_FILL;
 
 const inBar: Record<Variant, string> = {
   commit: COMMIT_FILL,

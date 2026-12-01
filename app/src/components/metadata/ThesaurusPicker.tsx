@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { FacetSection } from "../shared/FacetSection";
 import { BAR_GHOST, WARM_BUTTON } from "../shared/warmButton";
-import { Modal, MODAL_BUTTON } from "../shared/Modal";
+import { Modal, MODAL_BUTTON, MODAL_COMMIT, MODAL_COMMIT_DISABLED } from "../shared/Modal";
 import { MODAL_INPUT, ModalField } from "../shared/ModalParts";
 import { foldLabel, isPseudoKey } from "../../atoms/thesauri";
 import type { ThesaurusValue } from "../../data/settings";
@@ -371,9 +371,7 @@ export function AddThesaurusValueModal({
             type="button"
             onClick={save}
             aria-disabled={!clean || undefined}
-            className={`${MODAL_BUTTON} text-white bg-success ${
-              clean ? "hover:bg-success/90 cursor-pointer" : "opacity-50 cursor-not-allowed"
-            }`}
+            className={clean ? MODAL_COMMIT : MODAL_COMMIT_DISABLED}
           >
             Save
           </button>

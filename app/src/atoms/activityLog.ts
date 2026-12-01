@@ -3,6 +3,7 @@ import { atomFamily, atomWithStorage, createJSONStorage, RESET } from "jotai/uti
 import { seedActivityLog, type LogMethod, type SettingsLogEntry } from "../data/settings";
 import { registerSettingsReset } from "./settingsCollection";
 import { signedInUserAtom } from "./users";
+import type { BatchLogDetail } from "./batchEntry";
 
 /** The Activity log: the seed, plus an entry for every Settings create,
  *  update and delete made in this session (`useSettingsNotify`). Settings ›
@@ -21,6 +22,9 @@ export interface ActivityEntry extends SettingsLogEntry {
   /** What a save changed, field by field, read back by the log's detail row.
    *  Absent when the entry did not record it (seed rows, creates, deletes). */
   changes?: ActivityChange[];
+  /** A Batch entry run: its record, read back by the log's detail row in
+   *  place of the Changes table. */
+  batch?: BatchLogDetail;
 }
 
 export interface ActivityChange {
@@ -109,7 +113,7 @@ export const appendActivityAtom = atom(
   (
     get,
     set,
-    e: { method: LogMethod; summary: string; domain: string; targetId?: string; scope: string; changes?: ActivityChange[] },
+    e: { method: LogMethod; summary: string; domain: string; targetId?: string; scope: string; changes?: ActivityChange[]; batch?: BatchLogDetail },
   ) => {
     seq += 1;
     const at = Date.now();

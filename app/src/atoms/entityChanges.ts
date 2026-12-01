@@ -76,6 +76,10 @@ export type UndoOp =
        *  PDF writes `preview`). A patch that differs is a later edit. Absent:
        *  the creation wrote none. */
       baseline?: Record<string, Partial<Entity> | undefined>;
+      /** A Batch entry run (`atoms/batchEntry.ts`): undoing it also takes
+       *  back the thesaurus values the run added and returns its rows to the
+       *  draft. */
+      batch?: string;
     }
   | {
       ref: string;
@@ -713,7 +717,7 @@ export function intakeNow(get: Getter, source: IntakeSource, batch?: EntityIntak
 export const newBatchId = () => `batch-${Date.now().toString(36)}-${++seq}`;
 
 /** The template just used leads the corpus's recents. */
-function leadRecents(set: Setter, corpus: Corpus, typeId: string) {
+export function leadRecents(set: Setter, corpus: Corpus, typeId: string) {
   set(recentTemplatesAtom, (prev) => ({
     ...prev,
     [corpus]: [typeId, ...(prev[corpus] ?? []).filter((t) => t !== typeId)].slice(0, 3),
@@ -815,10 +819,16 @@ export const createEntityAtom = atom(
   (
     get,
     set,
-    { corpus, typeId, title, source }: { corpus: Corpus; typeId: string; title: string; source: IntakeSource },
+    {
+      corpus,
+      typeId,
+      title,
+      source,
+      batch,
+    }: { corpus: Corpus; typeId: string; title: string; source: IntakeSource; /** The run it was created in. */ batch?: EntityIntake["batch"] },
   ): { id: string; ref: string } => {
     const id = newEntityId();
-    const entity: Entity = { id, title, typeId, createdAt: today(), published: false, intake: intakeNow(get, source) };
+    const entity: Entity = { id, title, typeId, createdAt: today(), published: false, intake: intakeNow(get, source, batch) };
     if (corpus !== "mock") {
       entity.fields = [];
       entity.searchFields = [];
@@ -847,13 +857,28 @@ export const discardDraftAtom = atom(null, (get, set, id: string) => {
  *  saved draft's "Created …" notification. Called after the draft's files
  *  are attached, so the patch that attaching wrote is the baseline and not
  *  read as an edit. Returns the ref the notification's Undo names. */
-export const recordCreatedUndoAtom = atom(null, (get, set, { corpus, ids }: { corpus: Corpus; ids: string[] }): string => {
-  undoSeq += 1;
-  const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
-  const patched = get(overlayValueAtom)[corpus].patched;
-  set(undoOpAtom, { ref, kind: "uncreate", corpus, ids, baseline: Object.fromEntries(ids.map((id) => [id, patched[id]])) });
-  return ref;
-});
+export const recordCreatedUndoAtom = atom(
+  null,
+  (get, set, { corpus, ids, batch }: { corpus: Corpus; ids: string[]; /** A Batch entry run's id. */ batch?: string }): string => {
+    undoSeq += 1;
+    const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
+    const patched = get(overlayValueAtom)[corpus].patched;
+    const baseline = Object.fromEntries(ids.map((id) => [id, patched[id]]));
+    // A second run of the same batch joins the first: one Undo for both,
+    // each entity against the baseline its own run left.
+    const was = get(undoOpAtom);
+    const joins = batch && was?.kind === "uncreate" && was.batch === batch && was.corpus === corpus ? was : null;
+    set(undoOpAtom, {
+      ref,
+      kind: "uncreate",
+      corpus,
+      ids: joins ? [...joins.ids, ...ids] : ids,
+      baseline: joins ? { ...joins.baseline, ...baseline } : baseline,
+      ...(batch ? { batch } : {}),
+    });
+    return ref;
+  },
+);
 
 /* ── Upload ─────────────────────────────────────────────────────────────── */
 

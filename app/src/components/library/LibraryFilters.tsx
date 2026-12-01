@@ -15,7 +15,8 @@ import {
 } from "../../utils/entityContent";
 import { templatesAtom } from "../../atoms/templates";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { Play, Search, Lock, Globe, X, ChevronRight, Link2, Plus, CircleDashed, type LucideIcon } from "lucide-react";
+import { Play, Search, Lock, Globe, X, ChevronRight, Link2, Plus, CircleDashed, Rows3, type LucideIcon } from "lucide-react";
+import { libraryBatchesAtom } from "../../atoms/batchEntry";
 import { isIncomplete } from "../../utils/createRules";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom } from "../../atoms/dataSource";
 import { libraryTemplateFacetsAtom } from "../../atoms/settingsSingletons";
@@ -267,6 +268,7 @@ export function LibraryFilters() {
       wantPublished: !!statusFilters.published,
       wantRestricted: !!statusFilters.restricted,
       wantIncomplete: !!statusFilters.incomplete,
+      batchIds: Object.keys(statusFilters).filter((k) => k.startsWith("batch:") && statusFilters[k]).map((k) => k.slice(6)),
       countries: on(countryFilters),
       countryMode,
       countryCarriers: countryCarriersOf(entities, dataSource, language),
@@ -354,6 +356,14 @@ export function LibraryFilters() {
   const publishedCount = useMemo(() => statusBase.filter((e) => e.published).length, [statusBase]);
   const restrictedCount = statusBase.length - publishedCount;
   const incompleteCount = useMemo(() => statusBase.filter(isIncomplete).length, [statusBase]);
+  // Batch entry's runs of this session: one Status value each.
+  const batches = useAtomValue(libraryBatchesAtom);
+  const batchCounts = useMemo(() => {
+    const out = new Map<string, number>();
+    if (!batches.length) return out;
+    for (const e of statusBase) if (e.intake?.batch) out.set(e.intake.batch.id, (out.get(e.intake.batch.id) ?? 0) + 1);
+    return out;
+  }, [statusBase, batches]);
   // Each keyword facet's value counts, and how many records that can carry
   // the value have none (what `missing` would keep), over the records passing
   // every other facet.
@@ -666,6 +676,18 @@ export function LibraryFilters() {
             count={incompleteCount}
             bold
           />
+          {/* A Batch entry run of this session: what "Show them" ticks. */}
+          {batches.map((b) => (
+            <FacetRow
+              key={b.id}
+              checked={!!statusFilters[`batch:${b.id}`]}
+              onToggle={() => toggleStatus(`batch:${b.id}`)}
+              label={b.label}
+              icon={Rows3}
+              count={batchCounts.get(b.id) ?? 0}
+              bold
+            />
+          ))}
         </FacetCard>
 
         {dataSource === "cejil" ? (

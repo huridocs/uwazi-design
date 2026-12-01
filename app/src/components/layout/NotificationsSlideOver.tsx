@@ -1,3 +1,4 @@
+import { batchDraftSummaryAtom, batchRecordsAtom, batchUndoneAtom, discardBatchAtom, resumeBatchAtom, showBatchAtom } from "../../atoms/batchEntry";
 import { useEffect, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
@@ -406,6 +407,7 @@ function NotifCard({
             <h4 data-part="title" className="text-sm font-semibold text-ink">{n.title}</h4>
           </div>
           {n.detail && <div className="text-xs leading-normal text-ink-secondary mt-0.5">{n.detail}</div>}
+          {n.note && <p data-part="note" className="mt-1 text-meta text-ink-secondary text-pretty">{n.note}</p>}
 
           {n.details && (
             <>
@@ -479,7 +481,48 @@ function NotifCard({
 function NotifAction({ action }: { action: NotificationAction }) {
   if (action.kind === "uploads") return <UploadsAction action={action} />;
   if (action.kind === "open") return <OpenAction action={action} />;
+  if (action.kind === "batch-show" || action.kind === "batch-resume" || action.kind === "batch-discard") return <BatchAction action={action} />;
   return <UndoAction action={action} />;
+}
+
+/** A Batch entry notification's actions (`atoms/batchEntry.ts`). "Show them"
+ *  filters the Library to the run; it stays mounted, disabled, once the run
+ *  was undone. Resume and Discard act on the kept draft and go disabled when
+ *  there is none. */
+function BatchAction({ action }: { action: NotificationAction }) {
+  const records = useAtomValue(batchRecordsAtom);
+  const draft = useAtomValue(batchDraftSummaryAtom);
+  const show = useSetAtom(showBatchAtom);
+  const resume = useSetAtom(resumeBatchAtom);
+  const discard = useSetAtom(discardBatchAtom);
+  const isShow = action.kind === "batch-show";
+  const live = isShow ? records.some((r) => r.id === action.ref && !r.undone) : !!draft;
+  const reason = isShow ? "This batch was undone" : "The draft is no longer there";
+  return (
+    <Hint text={live ? action.label : reason} describe={!live}>
+      {(hint) => (
+        <button
+          {...hint}
+          type="button"
+          data-part="action"
+          data-action={action.kind}
+          aria-disabled={!live || undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!live) return;
+            if (isShow) show(action.ref);
+            else if (action.kind === "batch-resume") void resume();
+            else discard();
+          }}
+          className={`touch-target flex items-center gap-1 px-2 h-6 text-meta font-medium text-ink-secondary bg-paper/70 border border-border-soft rounded-md transition-colors ${
+            live ? "hover:bg-paper cursor-pointer" : "opacity-50 cursor-not-allowed"
+          }`}
+        >
+          {action.label}
+        </button>
+      )}
+    </Hint>
+  );
 }
 
 /** "Open": the entity the notification names, in the entity view. Stays
@@ -561,8 +604,12 @@ function UndoAction({ action }: { action: NotificationAction }) {
     // Taking created entities back: their files stop uploading, and a
     // surface showing one of them closes.
     const created = op?.kind === "uncreate" ? op.ids : [];
+    const batch = op?.kind === "uncreate" ? op.batch : undefined;
     if (!undoEntities(ref) || !created.length) return;
     cancelUploadsOf(created);
+    // A Batch entry run: its thesaurus values go and its rows return to the
+    // draft.
+    if (batch) store.set(batchUndoneAtom, batch);
     if (created.includes(store.get(libraryOpenEntityIdAtom) ?? "")) store.set(libraryOpenEntityIdAtom, null);
     if (store.get(appViewAtom) === "entity" && created.includes(store.get(focusedEntityIdAtom))) store.set(appViewAtom, "library");
   };

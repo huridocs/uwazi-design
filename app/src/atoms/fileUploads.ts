@@ -102,6 +102,10 @@ export interface UploadItem {
   intake?: EntityIntake;
   /** Hex SHA-256 of the file, once the browser has computed it. */
   sha256?: string;
+  /** Batch entry's file: its bytes upload while the grid is reviewed and no
+   *  entity exists yet (`entityId` is empty). Create binds it to its row's
+   *  entity (`bindStagedAtom`); discarding the row drops it. */
+  staged?: boolean;
 }
 
 export interface UploadQueue {
@@ -174,7 +178,7 @@ export const uploadEntityStateAtom = atom((get) => {
   const online = get(uploadOnlineAtom);
   const out = new Map<string, UploadMark>();
   for (const i of q?.items ?? []) {
-    if (i.state === "ready" || i.state === "cancelled") continue;
+    if (i.state === "ready" || i.state === "cancelled" || i.staged) continue;
     const mark: UploadMark =
       i.state === "failed"
         ? "failed"
@@ -300,7 +304,7 @@ export const enqueueUploadsAtom = atom(
     // A file continued after a reload is hashed now if it was not before.
     for (const i of [...sending, ...resumed.filter((x) => !x.sha256)])
       void sha256Of(files.get(i.key)!).then((hex) => hex && writeHash(set, i, hex));
-    for (const i of resumed) attachUrl(set, i, URL.createObjectURL(files.get(i.key)!));
+    for (const i of resumed) if (!i.staged) attachUrl(set, i, URL.createObjectURL(files.get(i.key)!));
     if (!resumed.length && !added.length) return unmatched;
     const resumedKeys = new Set(resumed.map((i) => i.key));
     set(uploadQueueAtom, (prev) => ({
@@ -332,7 +336,7 @@ function attachToRecord(get: Getter, set: Setter, corpus: Corpus, entityId: stri
     const { group, entry } = recordFileOf({
       fileId,
       groupId: `${fileId}-g`,
-      file: { name: i.name, size: i.size, kind: i.kind, url: URL.createObjectURL(files.get(i.key)!), primary: role === "document", sha256: i.sha256 },
+      file: { name: i.name, size: i.size, kind: i.kind, url: files.has(i.key) ? URL.createObjectURL(files.get(i.key)!) : undefined, primary: role === "document", sha256: i.sha256 },
       order: order++,
     });
     groups.push(group);
@@ -359,7 +363,12 @@ function reseedIfFocused(get: Getter, set: Setter, entityId: string, groups: Doc
 /** A file's hash, once computed: on its upload item (so a record rebuilt
  *  after a reload keeps it) and on its record's file entry. */
 function writeHash(set: Setter, i: UploadItem, hex: string) {
-  set(uploadQueueAtom, (q) => q && { ...q, items: q.items.map((x) => (x.key === i.key ? { ...x, sha256: hex } : x)) });
+  // The item as it is now: a staged file may have been bound to its entity
+  // while the hash was computed.
+  let now = i;
+  set(uploadQueueAtom, (q) => q && { ...q, items: q.items.map((x) => (x.key === i.key ? (now = { ...x, sha256: hex }) : x)) });
+  if (now.staged) set(stagedDoneAtom, (prev) => (prev[i.key] ? { ...prev, [i.key]: { ...prev[i.key], sha256: hex } } : prev));
+  i = now;
   const record = overlayRecord(i.entityId);
   const fileId = i.attach ? i.attach.fileId : `${i.entityId}-f`;
   if (!record?.files?.some((f) => f.id === fileId)) return;
@@ -388,6 +397,199 @@ export const attachUploadsAtom = atom(null, (_get, set, { corpus, entityId, file
 export const uploadFilesAtom = atom(null, (get, set, { picked, typeId }: { picked: PickedFile[]; typeId: string }) =>
   set(enqueueUploadsAtom, { corpus: get(dataSourceAtom), picked, typeId }),
 );
+
+
+/* ── Staged files (Batch entry) ─────────────────────────────────────────
+   The grid's files upload while the rows are reviewed. A staged item is in
+   the same queue (the Beacon counts it, the connection rules are the same)
+   and makes no entity. Create binds it; a removed row or a discarded draft
+   drops it. Ready files move to `stagedDoneAtom` when the queue ends, so the
+   grid can still bind them. */
+
+const STAGED_KEY = "uwazi:batch:staged";
+function loadStaged(): Record<string, UploadItem> {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(STAGED_KEY) ?? "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+const stagedDoneBase = atom<Record<string, UploadItem>>(loadStaged());
+/** Staged files the server holds, whose queue has ended, by item key. */
+export const stagedDoneAtom = atom(
+  (get) => get(stagedDoneBase),
+  (get, set, next: Record<string, UploadItem> | ((prev: Record<string, UploadItem>) => Record<string, UploadItem>)) => {
+    const value = typeof next === "function" ? next(get(stagedDoneBase)) : next;
+    set(stagedDoneBase, value);
+    try {
+      sessionStorage.setItem(STAGED_KEY, JSON.stringify(value));
+    } catch {
+      // Storage blocked or full: the files stay bound for this page only.
+    }
+  },
+);
+registerSettingsReset((set) => set(stagedDoneAtom, {}));
+
+function keepStaged(set: Setter, items: UploadItem[]) {
+  const done = items.filter((i) => i.staged && i.state === "ready");
+  if (done.length) set(stagedDoneAtom, (prev) => ({ ...prev, ...Object.fromEntries(done.map((i) => [i.key, i])) }));
+}
+
+/** What a grid cell shows for a staged file. `missing`: the browser no
+ *  longer has the file and the server never got all of it. */
+export interface StagedState {
+  state: "queued" | "uploading" | "uploaded" | "failed" | "missing";
+  /** 0–100, bytes sent. */
+  percent: number;
+  error?: string;
+  retry: boolean;
+}
+
+/** Every staged file's state, by item key. A key not in the map is a file
+ *  nothing knows any more (its upload was cancelled or taken back). */
+export const stagedStatesAtom = atom((get) => {
+  const out = new Map<string, StagedState>();
+  for (const [key] of Object.entries(get(stagedDoneAtom))) out.set(key, { state: "uploaded", percent: 100, retry: false });
+  for (const i of get(uploadQueueAtom)?.items ?? []) {
+    if (!i.staged || i.state === "cancelled") continue;
+    const percent = i.size ? Math.min(100, Math.round((i.sent / i.size) * 100)) : 0;
+    out.set(
+      i.key,
+      i.state === "failed"
+        ? { state: "failed", percent, error: i.error, retry: canRetry(i) }
+        : i.state === "interrupted"
+          ? { state: "missing", percent, retry: false }
+          : i.state === "queued"
+            ? { state: "queued", percent, retry: false }
+            : i.state === "uploading"
+              ? { state: "uploading", percent, retry: false }
+              : { state: "uploaded", percent: 100, retry: false },
+    );
+  }
+  return out;
+});
+
+/** The local file behind an upload item, while the page has it. */
+export const uploadFileOf = (key: string): File | undefined => files.get(key);
+
+/** Queue files with no entity. Returns one item key per picked file, in
+ *  order. */
+export const stageUploadsAtom = atom(null, (_get, set, { corpus, picked }: { corpus: Corpus; picked: PickedFile[] }): string[] => {
+  const added = picked.map(({ file: f, handle }): UploadItem => {
+    const fp = fingerprintOf(f);
+    const key = `${fp}#${++seq}`;
+    files.set(key, f);
+    if (handle) handles.set(key, handle);
+    const error = f.size === 0 ? "The file is empty." : f.size > FILE_LIMIT ? `Larger than the ${FILE_LIMIT_LABEL} limit for one file.` : undefined;
+    return {
+      key,
+      fingerprint: fp,
+      name: f.name,
+      size: f.size,
+      type: f.type,
+      lastModified: f.lastModified,
+      kind: fileKindOf(f.name, f.type),
+      entityId: "",
+      title: titleFromFilename(f.name),
+      corpus,
+      typeId: "",
+      offset: 0,
+      sent: 0,
+      attempts: 0,
+      staged: true,
+      ...(error ? { state: "failed" as const, error, refused: true } : { state: "queued" as const }),
+    };
+  });
+  if (!added.length) return [];
+  for (const i of added.filter((x) => x.state === "queued")) void sha256Of(files.get(i.key)!).then((hex) => hex && writeHash(set, i, hex));
+  set(uploadQueueAtom, (prev) => ({
+    id: prev?.id ?? `file-upload-${Date.now().toString(36)}`,
+    paused: prev?.paused ?? false,
+    ...(prev?.reportedReady !== undefined ? { reportedReady: prev.reportedReady } : {}),
+    ...(prev?.resumed ? { resumed: prev.resumed } : {}),
+    ...(prev?.earlier ? { earlier: prev.earlier } : {}),
+    items: [...(prev?.items ?? []), ...added],
+  }));
+  return added.map((i) => i.key);
+});
+
+/** Bind staged files to the entity their row became, in the order given:
+ *  each joins its record as a document or a supporting file. A file still on
+ *  its way keeps uploading as that entity's file. Returns how many were
+ *  bound; a key nothing knows is skipped. */
+export const bindStagedAtom = atom(
+  null,
+  (get, set, { corpus, entityId, files: list }: { corpus: Corpus; entityId: string; files: { key: string; role: DraftFile["role"] }[] }): number => {
+    const done = get(stagedDoneAtom);
+    const queued = new Map((get(uploadQueueAtom)?.items ?? []).filter((i) => i.staged && i.state !== "cancelled").map((i) => [i.key, i]));
+    const typeId = overlayRecord(entityId)?.typeId ?? "";
+    const bound: { i: UploadItem; role: DraftFile["role"] }[] = [];
+    list.forEach(({ key, role }, n) => {
+      const was = queued.get(key) ?? done[key];
+      if (!was) return;
+      bound.push({ i: { ...was, staged: undefined, entityId, corpus, typeId, attach: { fileId: `${entityId}-s${n}` } }, role });
+    });
+    if (!bound.length) return 0;
+    const byKey = new Map(bound.map((b) => [b.i.key, b.i]));
+    set(uploadQueueAtom, (q) => q && { ...q, items: q.items.map((i) => byKey.get(i.key) ?? i) });
+    set(stagedDoneAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !byKey.has(k))));
+    attachToRecord(get, set, corpus, entityId, bound);
+    return bound.length;
+  },
+);
+
+/** Drop staged files: a removed row, a replaced file, a discarded draft.
+ *  They leave the queue (they made nothing, so nothing is listed as
+ *  cancelled). */
+export const discardStagedAtom = atom(null, (get, set, keys: string[]) => {
+  if (!keys.length) return;
+  const gone = new Set(keys);
+  for (const k of keys) {
+    files.delete(k);
+    handles.delete(k);
+  }
+  set(stagedDoneAtom, (prev) => (keys.some((k) => k in prev) ? Object.fromEntries(Object.entries(prev).filter(([k]) => !gone.has(k))) : prev));
+  const q = get(uploadQueueAtom);
+  if (!q || !q.items.some((i) => i.staged && gone.has(i.key))) return;
+  const items = q.items.filter((i) => !(i.staged && gone.has(i.key)));
+  if (!items.length) {
+    set(tasksAtom, (prev) => prev.filter((t) => t.id !== q.id));
+    set(uploadQueueAtom, null);
+  } else set(uploadQueueAtom, { ...q, items });
+});
+
+/** Drop every staged file the batch draft no longer names (`keep`: the keys
+ *  its rows hold). A file removed from a row keeps uploading while the grid
+ *  is open, so the grid's Undo can bring it back; this clears them when the
+ *  grid closes or creates. */
+export const pruneStagedAtom = atom(null, (get, set, keep: string[]) => {
+  const kept = new Set(keep);
+  const all = [
+    ...Object.keys(get(stagedDoneAtom)),
+    ...(get(uploadQueueAtom)?.items ?? []).filter((i) => i.staged).map((i) => i.key),
+  ];
+  set(discardStagedAtom, all.filter((k) => !kept.has(k)));
+});
+
+/** After a reload: read the staged files back through their handles (one
+ *  permission prompt, so this runs from a click). The ones the browser cannot
+ *  give back stay `missing`. */
+export const resumeStagedAtom = atom(null, async (get, set) => {
+  const waiting = (get(uploadQueueAtom)?.items ?? []).filter((i) => i.staged && i.state === "interrupted");
+  const back: PickedFile[] = [];
+  for (const i of waiting) {
+    const h = handles.get(i.key) as (FileSystemFileHandle & { requestPermission?: (o: { mode: "read" }) => Promise<PermissionState> }) | undefined;
+    if (!h?.requestPermission) continue;
+    try {
+      if ((await h.requestPermission({ mode: "read" })) !== "granted") continue;
+      back.push({ file: await h.getFile(), handle: h });
+    } catch {
+      // Moved or deleted since: the cell asks for it again.
+    }
+  }
+  if (back.length) set(enqueueUploadsAtom, { corpus: waiting[0].corpus, picked: back, resumeOnly: true });
+});
 
 /** Continue after a reload: files with a handle are read back after the
  *  browser's permission prompt; the rest are asked for again with a file
@@ -474,6 +676,7 @@ function removeEntities(get: Getter, set: Setter, items: UploadItem[]) {
   for (const i of items) {
     files.delete(i.key);
     handles.delete(i.key);
+    if (i.staged) continue;
     if (i.attach) {
       detachFromRecord(get, set, i);
       continue;
@@ -595,6 +798,9 @@ function syncTask(_get: Getter, set: Setter, q: UploadQueue, online: boolean) {
           ...prev.filter((t) => t.id !== q.id),
           { id: q.id, label: `Uploading ${plural(n, "file")}`, current: 1, total: 1, driven: true, uploads: true, done: { title, ...(extra ? { detail: extra } : {}) } },
         ]);
+      // Batch entry's files outlive the queue: the grid still has to bind
+      // them to the entities its rows become.
+      keepStaged(set, q.items);
       set(uploadQueueAtom, null);
       return;
     }
@@ -664,6 +870,7 @@ export function useFileUploadRunner() {
       // gone with the reload. The server keeps what it had: uploaded and
       // processing files finish; unfinished ones wait for their files. A
       // created entity's own files go with it: the entity is not rebuilt.
+      keepStaged(store.set, m.items);
       const items = m.items
         .filter((i) => i.state !== "ready" && i.state !== "cancelled" && !i.attach)
         .map((i): UploadItem =>
@@ -679,7 +886,7 @@ export function useFileUploadRunner() {
       }
       for (const [k, h] of Object.entries(m.handles ?? {})) handles.set(k, h);
       const byCorpus = new Map<string, UploadItem[]>();
-      for (const i of items.filter((x) => !x.refused))
+      for (const i of items.filter((x) => !x.refused && !x.staged))
         byCorpus.set(`${i.corpus}|${i.typeId}`, [...(byCorpus.get(`${i.corpus}|${i.typeId}`) ?? []), i]);
       for (const list of byCorpus.values())
         store.set(addUploadedDocumentsAtom, {

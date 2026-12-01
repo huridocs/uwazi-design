@@ -22,6 +22,10 @@ import { StyleGuide } from "../components/catalog/StyleGuide";
 import { EntityPill } from "../components/shared/EntityPill";
 import { IncompleteMark } from "../components/library/IncompleteMark";
 import { SplitCommit } from "../components/shared/SplitCommit";
+import { CountStrip } from "../components/shared/CountStrip";
+import { RowStatusChip } from "../components/shared/RowStatusChip";
+import { NewChip } from "../components/shared/NewChip";
+import { FileCell } from "../components/shared/FileCell";
 import { CreateMenu } from "../components/library/CreateMenu";
 import { DraftFilesSection } from "../components/entity/DraftFilesSection";
 import { ProvenanceLine } from "../components/shared/ProvenanceLine";
@@ -1818,6 +1822,67 @@ sendFill(selection.text);                                    // commits, then di
                       onUpload={() => {}}
                       onImport={() => {}}
                     />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-count-strip" ref={reg("sh-count-strip")}>
+                <CatalogEntry
+                  name="CountStrip"
+                  description="The counts that say what a commit will do, on the warm ground directly above the bar that holds the commit (Batch entry's review). Figure `text-xl font-semibold tabular-nums`, label `text-xs text-ink-tertiary`; a zero is tertiary, a count of failures seal. A count with somewhere to go is a button (go to the first, or open its list above it through `popover`); the rest are text. Always mounted at `h-12` in equal columns."
+                  code={`<CountStrip label="What Create will do" className="bleed" items={[
+  { id: "ready", value: 11, label: "ready" },
+  { id: "fix", value: 3, label: "to fix", onClick: goToFirst },
+  { id: "entities", value: 1, label: "new related entity", onClick: toggle, expanded: open, popover: list },
+]} />`}
+                >
+                  <div className="w-full">
+                    <CountStrip
+                      label="What Create will do"
+                      className="px-4"
+                      items={[
+                        { id: "ready", value: 11, label: "ready" },
+                        { id: "incomplete", value: 2, label: "incomplete", onClick: () => {} },
+                        { id: "fix", value: 3, label: "to fix", onClick: () => {} },
+                        { id: "values", value: 0, label: "new thesaurus values" },
+                        { id: "files", value: 13, label: "files, 1 failed", onClick: () => {}, failed: true },
+                      ]}
+                    />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-row-status-chip" ref={reg("sh-row-status-chip")}>
+                <CatalogEntry
+                  name="RowStatusChip · NewChip · FileCell"
+                  description="What a row of a reviewed list shows before it is committed (Batch entry's grid, the phone's upload list). `RowStatusChip`: Ready, Incomplete, 'N to fix', Not created, on the badge recipe; the words carry the state. `NewChip`: the carbon 'new' before a value the commit will create (a related entity, a thesaurus value). `FileCell`: a file on one line at the cell's height, its kind as an icon or a chip, its upload as a percent and a 2px carbon bar on the cell's bottom edge, and Retry or Add again when it failed or the browser lost it."
+                  code={`<RowStatusChip tone="fix" label="2 to fix" />
+<NewChip />
+<FileCell name="acta.pdf" state="uploading" percent={38} />
+<FileCell name="video.mp4" kind="Video" state="failed" action={{ label: "Retry", onClick: retry }} />`}
+                >
+                  <div className="w-full flex flex-col gap-3">
+                    <div className="flex items-center gap-2">
+                      <RowStatusChip tone="ready" label="Ready" />
+                      <RowStatusChip tone="quiet" label="Incomplete" />
+                      <RowStatusChip tone="fix" label="2 to fix" />
+                      <RowStatusChip tone="failed" label="Not created" />
+                      <NewChip />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {[
+                        <FileCell key="a" name="acta-allanamiento.pdf" state="uploading" percent={38} />,
+                        <FileCell key="b" name="declaracion-testigo-14.pdf" state="uploaded" />,
+                        <FileCell key="c" name="video-captura-01.mp4" kind="Video" state="queued" />,
+                      ].map((c) => (
+                        <div key={c.key} className="relative flex items-center gap-1.5 h-8 w-64 px-2 text-xs text-ink border border-border-soft overflow-hidden">
+                          {c}
+                        </div>
+                      ))}
+                      <div className="relative flex items-center gap-1.5 h-8 w-64 px-2 text-xs text-ink border border-border-soft overflow-hidden bg-seal-tint">
+                        <FileCell name="informe-forense.pdf" state="failed" action={{ label: "Retry", onClick: () => {} }} />
+                      </div>
+                    </div>
                   </div>
                 </CatalogEntry>
               </div>

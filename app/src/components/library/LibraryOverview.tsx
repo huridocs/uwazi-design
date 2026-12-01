@@ -858,7 +858,9 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
         {heroKind && (
           <figure data-part="hero-visual" className="m-0 border-t border-border">
             {heroKind === "map" ? (
-              <div className="relative h-[20rem] @3xl:h-[26rem] bg-vellum">{ready && mapView}</div>
+              // `isolate`: Leaflet's panes sit at z-index 400 and, without a
+              // stacking context of their own, drew over every dialog.
+              <div className="relative isolate h-[20rem] @3xl:h-[26rem] bg-vellum">{ready && mapView}</div>
             ) : (
               <div className={`${SHEET_X} pt-8 pb-4`}>
                 {heroKind === "network" ? (

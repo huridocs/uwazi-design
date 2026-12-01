@@ -252,6 +252,10 @@ export interface LibraryFilterState {
    *  which are one OR between them: "Restricted" and "Incomplete" ticked
    *  keeps restricted records that are incomplete. */
   wantIncomplete?: boolean;
+  /** The Status facet's Batch values: records a Batch entry run created
+   *  (`Entity.intake.batch.id`). Several ticked are one OR; ANDed with the
+   *  rest of the card. */
+  batchIds?: string[];
   countries: string[];
   countryMode: LibraryMatch;
   /** Types that carry a country; read by `none` and `missing`. */
@@ -441,6 +445,7 @@ function withDefaults(s: LibraryFilterState | null | undefined): LibraryFilterSt
     wantPublished: s.wantPublished ?? false,
     wantRestricted: s.wantRestricted ?? false,
     wantIncomplete: s.wantIncomplete ?? false,
+    batchIds: s.batchIds ?? [],
     countries: s.countries ?? [],
     countryMode: s.countryMode ?? "any",
     countryCarriers: s.countryCarriers,
@@ -511,6 +516,10 @@ function compile(s: LibraryFilterState): FilterNode[] {
     leaf("status", (e) => (s.wantPublished && e.published) || (s.wantRestricted && !e.published));
   // Same key: the Status card's counts skip both nodes.
   if (s.wantIncomplete) leaf("status", isIncomplete);
+  if (s.batchIds?.length) {
+    const ids = new Set(s.batchIds);
+    leaf("status", (e) => !!e.intake?.batch && ids.has(e.intake.batch.id));
+  }
   if (facetActive(s.countryMode, s.countries.length)) {
     const sel = new Set(s.countries);
     const carriers = s.countryCarriers;

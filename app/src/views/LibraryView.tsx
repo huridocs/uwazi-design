@@ -4,7 +4,7 @@ import { FULL_TEXT_MIN } from "../utils/searchScope";
 import { dateBoundMs } from "../utils/timeline";
 import { contentSelectionOf } from "../utils/entityContent";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { CheckSquare, ChevronDown, Clock, FileDown, Filter, MessageSquare, MoreHorizontal, Plus, Search, TextSearch, Upload, X } from "lucide-react";
+import { CheckSquare, ChevronDown, Clock, FileDown, Filter, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, TextSearch, Upload, X } from "lucide-react";
 import { settingsAccessAtom } from "../atoms/settings";
 import { appViewAtom } from "../atoms/navigation";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom, cejilReadyAtom, nepalReadyAtom, travesiaReadyAtom, vegasReadyAtom } from "../atoms/dataSource";
@@ -15,6 +15,8 @@ import { editSessionOpenAtom } from "../atoms/dirtyGuard";
 import { CreateEntityDialog } from "../components/library/CreateEntityDialog";
 import { CreateMenu } from "../components/library/CreateMenu";
 import { BatchEntryModal } from "../components/library/BatchEntryModal";
+import { BatchListSheet } from "../components/library/batch/BatchListSheet";
+import { batchDraftSummaryAtom, batchOpenAtom, openBatchAtom, resumeBatchAtom } from "../atoms/batchEntry";
 import { runCsvExport, runPanesCsvExport } from "../utils/libraryTasks";
 import { uploadFilesAtom } from "../atoms/fileUploads";
 import { pickFiles, type PickedFile } from "../utils/pickFiles";
@@ -483,8 +485,12 @@ export function LibraryView() {
     registerImport(filename, templateId);
   };
   const [createOpen, setCreateOpen] = useState(false);
-  /** Batch entry's grid, open on this template. */
-  const [batchOpen, setBatchOpen] = useState<string | null>(null);
+  /** Batch entry: the grid (the list sheet on phones) over the kept draft
+   *  (`atoms/batchEntry.ts`). */
+  const batchOpen = useAtomValue(batchOpenAtom);
+  const openBatch = useSetAtom(openBatchAtom);
+  const resumeBatch = useSetAtom(resumeBatchAtom);
+  const batchDraft = useAtomValue(batchDraftSummaryAtom);
   /** A creation path waiting for the reader to choose a template, because
    *  `templateChoiceAtom` settled on none: the list's title and what runs
    *  with the choice. */
@@ -739,6 +745,12 @@ export function LibraryView() {
   const wantPublished = !!statusFilters.published;
   const wantRestricted = !!statusFilters.restricted;
   const wantIncomplete = !!statusFilters.incomplete;
+  // The Status facet's Batch values (`atoms/batchEntry.ts`), as one string
+  // so the memos below can depend on it.
+  const batchKey = Object.keys(statusFilters)
+    .filter((k) => k.startsWith("batch:") && statusFilters[k])
+    .map((k) => k.slice(6))
+    .join(",");
   const statusActive = wantPublished || wantRestricted;
   const q = query.trim().toLowerCase();
   const hasQuery = q.length > 0;
@@ -828,6 +840,7 @@ export function LibraryView() {
       wantPublished,
       wantRestricted,
       wantIncomplete,
+      batchIds: batchKey ? batchKey.split(",") : [],
       countries: activeCountries,
       countryMode,
       countryCarriers: countryCarriersOf(entities, dataSource, language),
@@ -860,6 +873,7 @@ export function LibraryView() {
       wantPublished,
       wantRestricted,
       wantIncomplete,
+      batchKey,
       entities,
       activeCountries.join(","),
       countryMode,
@@ -893,6 +907,7 @@ export function LibraryView() {
     wantPublished,
     wantRestricted,
     wantIncomplete,
+    batchKey,
     activeCountries.join(","),
     countryMode,
     activeDescriptors.join(","),
@@ -1034,7 +1049,7 @@ export function LibraryView() {
     return [...list].sort(cmp);
     // `cejilReady`: once the corpus loads, full-text blobs go empty→real, so the
     // filtered set must recompute to surface document-body-only matches.
-  }, [entities, matchTypeBase, categoriesOf, scoreOf, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, fromMs, toMs, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, sort, sortDir, countByEntity, searchIndex, cejilReady, matchTypes, searchScope, searchMatch]);
+  }, [entities, matchTypeBase, categoriesOf, scoreOf, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, fromMs, toMs, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, sort, sortDir, countByEntity, searchIndex, cejilReady, matchTypes, searchScope, searchMatch]);
   const mapBounds = useAtomValue(libraryMapBoundsAtom);
   const filtered = useMemo(
     () => (mapBounds ? unbounded.filter((e) => entityInMapBounds(e, mapBounds)) : unbounded),
@@ -1107,7 +1122,7 @@ export function LibraryView() {
             entities.filter((e) => matchesAll(e, boundedState, "date")),
           )
         : [],
-    [entities, mapBounds, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, showBrush, searchScope, searchMatch],
+    [entities, mapBounds, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, showBrush, searchScope, searchMatch],
   );
   // …and the Lanes grid drops the template facet too, so drilling into one lane
   // doesn't shrink the grid to that single lane.
@@ -1118,7 +1133,7 @@ export function LibraryView() {
             entities.filter((e) => matchesAll(e, { ...filterState, typeIds: [] }, "date")),
           )
         : [],
-    [entities, dataSource, hasDocOnly, wantPublished, wantRestricted, wantIncomplete, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, viewMode, cejilLoading, searchScope, searchMatch],
+    [entities, dataSource, hasDocOnly, wantPublished, wantRestricted, wantIncomplete, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, viewMode, cejilLoading, searchScope, searchMatch],
   );
 
   /* Thumbnail Auto reads how many of these results can draw a preview. A layout
@@ -1629,7 +1644,10 @@ export function LibraryView() {
             types={libraryTypes}
             onCreate={handleCreate}
             onAll={() => setCreateOpen(true)}
-            onBatch={() => withTemplate("Batch entry", setBatchOpen)}
+            // A draft that is waiting opens as it is; a new batch starts on
+            // the settled template, or asks for one.
+            onBatch={() => (batchDraft ? void resumeBatch() : withTemplate("Batch entry", (typeId) => openBatch({ typeId })))}
+            resume={batchDraft && !batchDraft.list ? { hint: batchDraft.hint, onSelect: () => void resumeBatch() } : undefined}
             onUpload={() => void handleUpload()}
             onImport={canImport ? () => guard(() => setImportOpen(true)) : undefined}
           />
@@ -2194,15 +2212,8 @@ export function LibraryView() {
       {/* The footer's dialogs and file input, mounted whichever bar shows the
         actions (in Split the bar is shared and follows the active pane). */}
       <NewImportModal open={importOpen} onClose={() => setImportOpen(false)} onImport={handleImportCsv} />
-      {batchOpen && (
-        <BatchEntryModal
-          corpus={dataSource}
-          types={libraryTypes}
-          initialTypeId={batchOpen}
-          language={language}
-          onClose={() => setBatchOpen(null)}
-        />
-      )}
+      {/* One owner: in Split the right pane mounts none. */}
+      {batchOpen && paneSide !== "right" && (isMobile ? <BatchListSheet types={libraryTypes} language={language} /> : <BatchEntryModal types={libraryTypes} language={language} />)}
       {askTemplate && (
         <CreateEntityDialog
           types={libraryTypes}
@@ -2268,6 +2279,11 @@ export function LibraryView() {
                   keepOpen: true,
                 },
                 { label: "Upload files", icon: <Upload size={14} />, hint: "one entity per file", onClick: () => void handleUpload() },
+                // A list-sheet draft that is waiting (phones have no grid, so
+                // a grid's draft is not offered here).
+                ...(batchDraft?.list
+                  ? [{ label: "Resume upload", icon: <RotateCcw size={14} />, hint: batchDraft.hint, onClick: () => void resumeBatch() }]
+                  : []),
               ],
               note: "Batch entry and spreadsheet import need a\u00a0wider screen.",
             },

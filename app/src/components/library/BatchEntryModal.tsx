@@ -1,82 +1,82 @@
-import { useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import { NativeSelect } from "../shared/NativeSelect";
-import { useAtomValue, useSetAtom, useStore } from "jotai";
-import { ArrowLeft, CopyPlus, Plus, Undo2, X } from "lucide-react";
-import type { Corpus } from "../../data/entityChanges";
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useAtom, useAtomValue, useStore } from "jotai";
+import { selectAtom } from "jotai/utils";
+import { ChevronDown, CircleCheck, CircleX, PanelRight, Plus, Undo2, Upload } from "lucide-react";
 import type { EntityType } from "../../data/entities";
-import type { MetadataField } from "../../data/metadata";
-import type { ThesaurusValue } from "../../data/settings";
-import { LANGUAGES, type Language } from "../../atoms/language";
-import { createBatchAtom } from "../../atoms/entityChanges";
+import type { Language } from "../../atoms/language";
 import {
-  addThesaurusValueAtom,
-  bindingKey,
-  labelsForKeys,
-  localizeValues,
-  thesauriAtom,
-  thesaurusBindingsAtom,
-} from "../../atoms/thesauri";
-import { notificationsAtom } from "../../atoms/notifications";
-import { libraryOpenEntityIdAtom, selectIdsAtom, clearSelectionAtom } from "../../atoms/library";
-import { templateFields } from "../../utils/createEntity";
-import { discardBatchPrompt, fieldIssue, foldLabel, requiredNames, thesaurusValueFor, valueKindOf } from "../../utils/createRules";
+  BATCH_MAX_ROWS,
+  batchDraftAtom,
+  batchFailAtom,
+  batchOpenAtom,
+  batchRefuseAtom,
+  batchRestoringAtom,
+  closeBatchAtom,
+  newBatchRow,
+  runBatchAtom,
+  showBatchAtom,
+  type BatchDraft,
+} from "../../atoms/batchEntry";
+import { libraryEntitiesAtom } from "../../atoms/dataSource";
+import { recentTemplatesAtom } from "../../atoms/entityChanges";
+import { retryUploadsAtom, stageUploadsAtom, stagedStatesAtom, type StagedState } from "../../atoms/fileUploads";
+import { thesauriAtom, thesaurusBindingsAtom } from "../../atoms/thesauri";
+import { fileKindOf, proposedTitle } from "../../utils/createEntity";
+import { foldLabel, requiredNames } from "../../utils/createRules";
 import { templateMirror } from "../../data/templates/mirror";
-import { useRegisterDirtyForm } from "../../hooks/useDirtyGuard";
-import { parseDateValue } from "../../utils/dateValue";
+import { dragHasFiles, droppedFiles, pickFiles, type PickedFile } from "../../utils/pickFiles";
+import {
+  DOC,
+  FILES,
+  TITLE,
+  checkRow,
+  gridLookups,
+  plural,
+  splitValues,
+  templateGrid,
+  valueColumns,
+  type BatchColumn,
+  type BatchFileRef,
+  type BatchRow,
+  type CellAction,
+  type NewItem,
+  type RowCheck,
+  type TemplateGrid,
+} from "../../utils/batchGrid";
 import { Modal, MODAL_BUTTON, MODAL_COMMIT, MODAL_COMMIT_DISABLED } from "../shared/Modal";
-import { MODAL_LABEL } from "../shared/ModalParts";
-import { TemplateSelect } from "../shared/TemplateSelect";
 import { ConfirmDialog } from "../shared/ConfirmDialog";
+import { Checkbox } from "../shared/Checkbox";
+import { CountStrip, type CountStripItem } from "../shared/CountStrip";
+import { NativeSelect } from "../shared/NativeSelect";
+import { SectionLabel } from "../shared/SectionLabel";
+import { UwaziLoader } from "../shared/UwaziLoader";
 import { BAR_GHOST } from "../shared/warmButton";
+import { TOOL_BUTTON, TOOL_BUTTON_ON, TOOL_SHAPE } from "../shared/toolButton";
+import { CreateEntityDialog } from "./CreateEntityDialog";
+import { BatchGridRow, STICK, type BatchRowApi } from "./batch/BatchGridRow";
+import { BatchPreviewPanel } from "./batch/BatchPreviewPanel";
 
-/** The property types a grid cell can hold honestly. A country picker, files,
- *  media, connections and list-valued dates don't fit in a cell; they are
- *  named above the grid, to be added from each entity's form afterwards. */
-const GRID_TYPES = new Set<MetadataField["type"]>(["text", "multiline", "date", "link", "select", "multiselect"]);
-const START_ROWS = 10;
-const MAX_ROWS = 300;
 const HISTORY = 50;
+/** An internal drag: a Document cell's file, on its way to another row. */
+const ROW_DRAG = "application/x-uwazi-batch-row";
+const MENU = "p-1 bg-paper rounded-md border border-border shadow-lg";
+const MENU_ITEM = "w-full flex items-center gap-2 px-2.5 py-1.5 text-start text-xs text-ink rounded-sm hover:bg-parchment focus:bg-parchment focus:outline-none cursor-pointer";
+const LINE_BUTTON = "shrink-0 px-2 h-6 rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40";
 
-/** Column widths by what the column holds: a date is short, a title long. */
-const WIDTH: Partial<Record<MetadataField["type"] | "title", string>> = {
-  title: "w-[20rem]",
-  date: "w-[8.5rem]",
-  link: "w-[12rem]",
-  select: "w-[13rem]",
-  multiselect: "w-[15rem]",
-};
+/** The staged files' states without their progress: what a row's status
+ *  depends on. A tick of the upload queue changes percentages only, and must
+ *  not recheck every row. */
+const stagedShapeAtom = selectAtom(stagedStatesAtom, (m) =>
+  [...m].map(([k, s]) => `${k}:${s.state}:${s.retry ? 1 : 0}`).join("|"),
+);
 
-type Cells = Record<string, string>;
-interface Row {
-  key: string;
-  cells: Cells;
+interface Snap {
+  label: string;
+  rows: BatchRow[];
+  same: BatchDraft["same"];
+  tabs: string[];
+  active: string;
 }
-let rowSeq = 0;
-const newRow = (cells: Cells = {}): Row => ({ key: `r${++rowSeq}`, cells });
-const blankRows = (n: number) => Array.from({ length: n }, () => newRow());
-
-/** Case- and accent-insensitive (`createRules`). */
-const fold = foldLabel;
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** Edit distance, capped: enough to rank "Merito" near "Méritos". */
-function distance(a: string, b: string): number {
-  if (Math.abs(a.length - b.length) > 4) return 99;
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++)
-    for (let j = 1; j <= b.length; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return d[a.length][b.length];
-}
-
-interface Issue {
-  message: string;
-  /** For a thesaurus value the thesaurus doesn't hold: the unknown label,
-   *  near matches to use instead, and the thesaurus it could be added to. */
-  unknown?: { label: string; suggestions: string[]; thesaurusId: string | null; thesaurusName?: string };
-}
-
 /** A pasted block waiting to be placed: its cells, whether its first row is a
  *  header, and which grid column each pasted column goes to (null = skip). */
 interface PasteDraft {
@@ -85,250 +85,431 @@ interface PasteDraft {
   mapping: (string | null)[];
   at: number;
 }
+interface Notice {
+  tone: "ok" | "err" | "info";
+  text: string;
+  /** With "Show them". */
+  batchId?: string;
+}
 
-/** Batch entry: many entities of one template, as rows of a grid.
+const hasContent = (r: BatchRow) => !!r.doc || !!r.files?.length || Object.values(r.cells).some((v) => v.trim());
+const refOf = (key: string, f: File): BatchFileRef => ({ key, name: f.name, size: f.size, kind: fileKindOf(f.name, f.type) });
+const lowerFirst = (l: string) => l.charAt(0).toLowerCase() + l.slice(1);
+
+/** Batch entry: many entities at once, as rows of a grid.
  *
- *  A spreadsheet-shaped form for a run of similar records. One row per new
- *  entity, a column per property a cell can hold (Title first and pinned
- *  beside the row numbers while the grid scrolls sideways).
+ *  One row per new entity, a tab per template in the batch. Columns: row
+ *  number, Status, Title, Document, the template's properties in template
+ *  order (a relationship field names existing entities by title; a title
+ *  that matches none is marked new and created with the batch), Supporting
+ *  files. Row number, Status and Title stay put while the rest scrolls.
  *
- *  - Keys: Tab / Shift+Tab across; Enter / Shift+Enter and the arrow keys
- *    down and up (Enter on the last row adds one); Left / Right leave a cell
- *    at its text's edge; Cmd/Ctrl+D fills a cell from the one above;
- *    Cmd/Ctrl+Z undoes the last grid change once the cell's own edit is
- *    undone. Rows duplicate and remove from their end cell.
- *  - Paste a block from a spreadsheet and it opens a preview first: a header
- *    row is detected and its columns mapped to properties by name (or, with no
- *    header, from the cell it was pasted into), every mapping can be changed
- *    or skipped, and the first rows show with their problems before anything
- *    is written.
+ *  - Rows come from typing, from a pasted block (mapped to columns first),
+ *    from files dropped on the grid (a row per file, titled from its
+ *    filename; dropped on a row they attach to it) or from a caller's row
+ *    set (`openBatchAtom`). Files upload while the rows are reviewed.
  *  - Every cell is checked as it is read, by the rules every creation path
- *    shares (`utils/createRules.ts`): a row with anything in it needs a title
- *    and every property its template marks Required; a date must parse, a
- *    number be a number, a link a URL; a thesaurus value must be one the
- *    thesaurus holds. A required property the grid has no column for does not
- *    block: the entity is created and the Library marks it Incomplete. The focused cell's problem is spelled out in the always-mounted
- *    line above the footer, with near matches to use or "Add to <thesaurus>"
- *    for an unknown value; the footer counts ready and to-fix rows.
- *  - "Review" shows what will be created before it is; after Create the new
- *    entities are SELECTED in the Library and the notification offers Undo.
- *  - Escape, × and Cancel ask before a grid with content is discarded, and the
- *    grid registers with the dirty guard, which asks the same question. */
-export function BatchEntryModal({
-  corpus,
+ *    shares (`utils/createRules.ts`, `utils/batchGrid.ts`). The focused
+ *    cell's line, always mounted above the counts, says what is wrong and
+ *    offers the way out.
+ *  - The counts strip above the commit is the review: ready, incomplete, to
+ *    fix, new related entities, new thesaurus values, files. Create makes
+ *    what can be made; rows to fix stay.
+ *  - Close, Escape and × close at once and keep the draft
+ *    (`atoms/batchEntry.ts`); the Beacon offers Discard.
+ *  - Keys: Tab / Shift+Tab across; Enter / Shift+Enter and the arrows down
+ *    and up (Enter on the last row adds one); Left / Right leave a cell at
+ *    its text's edge; Cmd/Ctrl+D fills from above; Cmd/Ctrl+Z undoes the
+ *    last grid change once the cell's own edit is undone. */
+export function BatchEntryModal({ types, language }: { types: EntityType[]; language: Language }) {
+  const [draft, setDraft] = useAtom(batchDraftAtom);
+  if (!draft) return null;
+  return <BatchGrid draft={draft} setDraft={setDraft} types={types} language={language} />;
+}
+
+function BatchGrid({
+  draft,
+  setDraft,
   types,
-  initialTypeId,
   language,
-  onClose,
 }: {
-  corpus: Corpus;
+  draft: BatchDraft;
+  setDraft: (next: BatchDraft | null | ((prev: BatchDraft | null) => BatchDraft | null)) => void;
   types: EntityType[];
-  initialTypeId: string;
   language: Language;
-  onClose: () => void;
 }) {
   const uid = useId();
   const store = useStore();
-  const createBatch = useSetAtom(createBatchAtom);
-  const addValue = useSetAtom(addThesaurusValueAtom);
+  const corpus = draft.corpus;
   const thesauri = useAtomValue(thesauriAtom(corpus));
   const bindings = useAtomValue(thesaurusBindingsAtom(corpus));
-  const [typeId, setTypeId] = useState(initialTypeId);
-  const [rows, setRows] = useState<Row[]>(() => blankRows(START_ROWS));
-  const [same, setSame] = useState<Set<string>>(new Set());
-  const [history, setHistory] = useState<{ label: string; rows: Row[]; same: Set<string>; typeId: string }[]>([]);
-  const [focus, setFocus] = useState<{ r: number; c: number } | null>(null);
-  const [view, setView] = useState<"grid" | "map" | "review">("grid");
+  const entities = useAtomValue(libraryEntitiesAtom);
+  const stagedShape = useAtomValue(stagedShapeAtom);
+  const restoring = useAtomValue(batchRestoringAtom);
+  const recents = useAtomValue(recentTemplatesAtom)[corpus] ?? [];
+  const typeById = useMemo(() => new Map(types.map((t) => [t.id, t])), [types]);
+  const typeName = useMemo(() => (id: string) => typeById.get(id)?.name ?? "entity", [typeById]);
+  const targetColor = useMemo(() => (id: string) => typeById.get(id)?.color, [typeById]);
+
+  const [history, setHistory] = useState<Snap[]>([]);
+  const [focus, setFocus] = useState<{ key: string; col: string } | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [view, setView] = useState<"grid" | "map">("grid");
   const [paste, setPaste] = useState<PasteDraft | null>(null);
-  const [pendingType, setPendingType] = useState<{ typeId: string; dropped: string[] } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [lastRun, setLastRun] = useState<number | null>(null);
+  const [drag, setDrag] = useState<{ count: number; row: string | null } | null>(null);
+  const [menu, setMenu] = useState<"move" | "entities" | "values" | null>(null);
+  const [pick, setPick] = useState<"tab" | "move" | null>(null);
+  const [pendingMove, setPendingMove] = useState<{ typeId: string; dropped: string[] } | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
-  /** The value a cell held when it took focus: Cmd+Z undoes the grid only
-   *  once the cell's own typing is back to this. */
   const focusValue = useRef("");
+  const focusSnap = useRef<Omit<Snap, "label"> | null>(null);
+  const anchor = useRef<string | null>(null);
+  const holdNotice = useRef(false);
 
-  const fieldsOf = (tid: string) => (templateFields(tid, corpus)[language] ?? []).filter((f) => f.id !== "description");
-  const fields = useMemo(() => fieldsOf(typeId), [typeId, corpus, language]); // eslint-disable-line react-hooks/exhaustive-deps
-  const columns = fields.filter((f) => GRID_TYPES.has(f.type) && !f.list);
-  const left = fields.filter((f) => !columns.includes(f));
-  const required = requiredNames(templateMirror(corpus, typeId));
-  /** Required properties the grid cannot hold: created empty, so Incomplete. */
-  const requiredLeft = left.filter((f) => required.has(f.id));
-  const leftNote = left.length
-    ? `Not in the grid, add from each entity's form: ${left.map((f) => f.label).join(", ")}${
-        requiredLeft.length
-          ? `. ${requiredLeft.map((f) => f.label).join(", ")} ${requiredLeft.length === 1 ? "is" : "are"} required, so the entities are created as Incomplete`
-          : ""
-      }`
-    : "";
-  const colIds = ["title", ...columns.map((f) => f.id)];
-  const colLabel = (id: string) => (id === "title" ? "Title" : (columns.find((f) => f.id === id)?.label ?? id));
-  const typeName = types.find((t) => t.id === typeId)?.name ?? "entities";
-  /** "Edit Fecha" → "edit Fecha": the verb goes lower case, a property keeps its own. */
-  const lowerFirst = (l: string) => l.charAt(0).toLowerCase() + l.slice(1);
+  /* ── What the rows mean ── */
+  const L = useMemo(
+    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: store.get(stagedStatesAtom), typeName }),
+    [corpus, language, thesauri, bindings, entities, stagedShape, typeName, store], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const tabsKey = draft.tabs.join(",");
+  const grids = useMemo(
+    () => new Map(draft.tabs.map((t) => [t, templateGrid(corpus, t, language)])),
+    [tabsKey, corpus, language], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const grid = grids.get(draft.active) ?? templateGrid(corpus, draft.active, language);
+  const firstOf = useMemo(() => {
+    const m = new Map<string, BatchRow>();
+    for (const r of draft.rows) if (!m.has(r.typeId)) m.set(r.typeId, r);
+    return m;
+  }, [draft.rows]);
+  const lockedOf = (typeId: string) => draft.same[typeId] ?? NONE;
+  const valueOf = (row: BatchRow) => (colId: string) =>
+    (colId !== TITLE && lockedOf(row.typeId).includes(colId) ? firstOf.get(row.typeId)?.cells[colId] : row.cells[colId]) ?? "";
+  // One check per row object: a keystroke rechecks its own row only.
+  const cache = useRef(new WeakMap<BatchRow, { L: unknown; grid: TemplateGrid; locked: string[]; first?: BatchRow; check: RowCheck }>());
+  const checks = useMemo(() => {
+    const out = new Map<string, RowCheck>();
+    for (const row of draft.rows) {
+      const g = grids.get(row.typeId);
+      if (!g) continue;
+      const locked = lockedOf(row.typeId);
+      const first = locked.length ? firstOf.get(row.typeId) : undefined;
+      const hit = cache.current.get(row);
+      if (hit && hit.L === L && hit.grid === g && hit.locked === locked && hit.first === first) out.set(row.key, hit.check);
+      else {
+        const check = checkRow(row, g, valueOf(row), L);
+        cache.current.set(row, { L, grid: g, locked, first, check });
+        out.set(row.key, check);
+      }
+    }
+    return out;
+  }, [draft.rows, draft.same, L, grids]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── History ── */
-  const snapshot = (label: string) =>
-    setHistory((h) => [...h.slice(-(HISTORY - 1)), { label, rows, same, typeId }]);
+  const tabRows = useMemo(() => draft.rows.filter((r) => r.typeId === draft.active), [draft.rows, draft.active]);
+  const numberOf = (rowKey: string, typeId = draft.active) => draft.rows.filter((r) => r.typeId === typeId).findIndex((r) => r.key === rowKey) + 1;
+
+  const totals = useMemo(() => {
+    let ready = 0;
+    let incomplete = 0;
+    let choice = 0;
+    let fix = 0;
+    let files = 0;
+    let uploaded = 0;
+    let failedFiles = 0;
+    const news = new Map<string, { item: NewItem; rowKey: string; colId: string; typeId: string }>();
+    const perTab = new Map<string, { n: number; fix: number }>();
+    let firstBad: { key: string; col: string; typeId: string } | null = null;
+    let firstIncomplete: { key: string; col: string; typeId: string } | null = null;
+    let firstFailedFile: { key: string; col: string; typeId: string } | null = null;
+    for (const row of draft.rows) {
+      const c = checks.get(row.key);
+      if (!c?.status) continue;
+      const tab = perTab.get(row.typeId) ?? { n: 0, fix: 0 };
+      tab.n++;
+      const g = grids.get(row.typeId)!;
+      if (c.status.kind === "ready") ready++;
+      else if (c.status.kind === "incomplete") {
+        incomplete++;
+        if (c.status.choice) choice++;
+        firstIncomplete ??= { key: row.key, col: g.columns.find((x) => c.infos[x.id]?.missing)?.id ?? TITLE, typeId: row.typeId };
+      } else {
+        fix++;
+        tab.fix++;
+        firstBad ??= { key: row.key, col: c.firstBad ?? TITLE, typeId: row.typeId };
+      }
+      perTab.set(row.typeId, tab);
+      for (const f of [...(row.doc ? [row.doc] : []), ...(row.files ?? [])]) {
+        files++;
+        const s = L.file(f.key);
+        if (s?.state === "uploaded") uploaded++;
+        else if (!s || s.state === "failed" || s.state === "missing") {
+          failedFiles++;
+          firstFailedFile ??= { key: row.key, col: row.doc?.key === f.key ? DOC : FILES, typeId: row.typeId };
+        }
+      }
+      if (c.status.kind === "fix" || c.status.kind === "refused") continue;
+      for (const col of g.columns)
+        for (const item of c.infos[col.id]?.news ?? []) {
+          const k = `${item.kind}|${item.groupId}|${foldLabel(item.label)}`;
+          if (!news.has(k)) news.set(k, { item, rowKey: row.key, colId: col.id, typeId: row.typeId });
+        }
+    }
+    const list = [...news.values()];
+    return {
+      ready,
+      incomplete,
+      choice,
+      fix,
+      files,
+      uploaded,
+      failedFiles,
+      perTab,
+      firstBad,
+      firstIncomplete,
+      firstFailedFile,
+      entities: list.filter((x) => x.item.kind === "entity"),
+      values: list.filter((x) => x.item.kind === "value"),
+    };
+  }, [draft.rows, checks, grids, L]);
+  const willCreate = totals.ready + (totals.incomplete - totals.choice) + (draft.includeIncomplete ? totals.choice : 0);
+  const filled = totals.ready + totals.incomplete + totals.fix;
+
+  /* ── Changing the draft ── */
+  const snapNow = (): Omit<Snap, "label"> => ({ rows: draft.rows, same: draft.same, tabs: draft.tabs, active: draft.active });
+  const push = (label: string, snap = snapNow()) => setHistory((h) => [...h.slice(-(HISTORY - 1)), { label, ...snap }]);
+  const change = (label: string | null, fn: (d: BatchDraft) => BatchDraft) => {
+    if (label) push(label);
+    setDraft((prev) => (prev ? fn(prev) : prev));
+  };
   const undo = () => {
     const last = history[history.length - 1];
     if (!last) return;
     setHistory((h) => h.slice(0, -1));
-    setRows(last.rows);
-    setSame(last.same);
-    setTypeId(last.typeId);
+    setDraft((prev) => prev && { ...prev, rows: last.rows, same: last.same, tabs: last.tabs, active: last.active });
   };
+  const patchRow = (d: BatchDraft, rowKey: string, fn: (r: BatchRow) => BatchRow) => ({ ...d, rows: d.rows.map((r) => (r.key === rowKey ? fn(r) : r)) });
+  /** Replace one template's rows; the other templates' rows keep theirs. */
+  const withTabRows = (d: BatchDraft, typeId: string, fn: (rows: BatchRow[]) => BatchRow[]): BatchDraft => ({
+    ...d,
+    rows: [...d.rows.filter((r) => r.typeId !== typeId), ...fn(d.rows.filter((r) => r.typeId === typeId))],
+  });
+  const roomFor = (d: BatchDraft) => BATCH_MAX_ROWS - d.rows.length;
 
-  /* ── Thesauri ── */
-  const thesaurusOf = (f: MetadataField) => {
-    const id = bindings[bindingKey(typeId, f.id)] ?? f.thesaurus;
-    return thesauri.find((x) => x.id === id) ?? null;
-  };
-  const flat = (vals: ThesaurusValue[]) => vals.flatMap((v) => (v.values ? v.values : [v]));
-  const optionsOf = (f: MetadataField) => {
-    const t = thesaurusOf(f);
-    return t ? flat(localizeValues(t.values, corpus, language)) : [];
-  };
-  const keyFor = (f: MetadataField, label: string) => thesaurusValueFor(optionsOf(f), label)?.id ?? null;
-  const suggest = (f: MetadataField, label: string) => {
-    const q = fold(label);
-    return optionsOf(f)
-      .map((v) => {
-        const l = fold(v.label);
-        const score = l.startsWith(q) || q.startsWith(l) ? 0 : l.includes(q) || q.includes(l) ? 1 : distance(q, l);
-        return { label: v.label, score };
-      })
-      .filter((x) => x.score <= 3)
-      .sort((a, b) => a.score - b.score)
-      .slice(0, 3)
-      .map((x) => x.label);
-  };
-
-  /* ── Cells and checks ── */
-  const cell = (r: number, id: string) => (same.has(id) ? rows[0]?.cells[id] : rows[r]?.cells[id]) ?? "";
-  const rowFilled = (r: number) =>
-    !!rows[r]?.cells.title?.trim() || columns.some((f) => !same.has(f.id) && !!rows[r]?.cells[f.id]?.trim());
-  const issueOf = (r: number, id: string): Issue | null => {
-    if (id === "title") return rowFilled(r) && !cell(r, "title").trim() ? { message: "Every entity needs a title." } : null;
-    const f = columns.find((x) => x.id === id);
-    if (!f || !rowFilled(r)) return null;
-    const v = cell(r, id).trim();
-    if (!v) return required.has(id) ? { message: `${f.label} is required.` } : null;
-    if (f.type === "select" || f.type === "multiselect") {
-      const parts = f.type === "select" ? [v] : v.split(";").map((x) => x.trim()).filter(Boolean);
-      const bad = parts.find((x) => !keyFor(f, x));
-      if (!bad) return null;
-      const t = thesaurusOf(f);
-      return {
-        message: `“${bad}” is not a value of ${f.label}.`,
-        unknown: { label: bad, suggestions: suggest(f, bad), thesaurusId: t?.id ?? null, thesaurusName: t?.name },
-      };
-    }
-    // Warnings (a far-off date, an http link) do not hold a row back.
-    const issue = fieldIssue(f, v);
-    if (issue?.severity !== "error") return null;
-    return valueKindOf(f) === "date" ? { message: `“${v}” is not a date. Write it as dd/mm/yyyy.` } : { message: issue.message };
-  };
-  const rowIssues = (r: number) => colIds.map((id) => issueOf(r, id)).filter(Boolean).length;
-  const filledRows = rows.map((_, r) => r).filter(rowFilled);
-  const readyRows = filledRows.filter((r) => rowIssues(r) === 0);
-  const fixRows = filledRows.length - readyRows.length;
-
-  const setCell = (r: number, id: string, value: string) =>
-    setRows((prev) => prev.map((row, i) => (i === r ? { ...row, cells: { ...row.cells, [id]: value } } : row)));
+  // A tab always has a row to type in.
+  useEffect(() => {
+    if (!tabRows.length && !restoring) setDraft((prev) => prev && { ...prev, rows: [...prev.rows, ...Array.from({ length: 5 }, () => newBatchRow(prev.active))] });
+  }, [tabRows.length, restoring, setDraft]);
 
   /* ── Focus movement ── */
-  const focusCell = (r: number, c: number) => {
-    const el = gridRef.current?.querySelector<HTMLInputElement>(`[data-cell="${r}:${c}"]`);
-    if (el) {
-      el.focus();
-      el.select();
-    }
+  const focusCell = (rowKey: string, colId: string) => {
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${CSS.escape(`${rowKey}:${colId}`)}"]`);
+    if (!el) return;
+    el.focus();
+    if (el instanceof HTMLInputElement) el.select();
   };
-  const move = (r: number, c: number) => {
-    if (r >= rows.length) {
-      snapshot("Add row");
-      setRows((prev) => (prev.length < MAX_ROWS ? [...prev, newRow()] : prev));
-      requestAnimationFrame(() => focusCell(r, c));
-      return;
-    }
-    focusCell(Math.max(0, r), Math.max(0, Math.min(colIds.length - 1, c)));
+  const goTo = (at: { key: string; col: string; typeId: string } | null) => {
+    if (!at) return;
+    setMenu(null);
+    if (at.typeId !== draft.active) setDraft((prev) => prev && { ...prev, active: at.typeId });
+    requestAnimationFrame(() => focusCell(at.key, at.col));
   };
-  const onCellKey = (r: number, c: number, e: KeyboardEvent<HTMLInputElement>) => {
-    const el = e.currentTarget;
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === "d") {
-      e.preventDefault();
-      if (r === 0) return;
-      snapshot("Fill down");
-      setCell(r, colIds[c], cell(r - 1, colIds[c]));
+  const move = (rowKey: string, colId: string, dr: number, dc: number) => {
+    const r = tabRows.findIndex((x) => x.key === rowKey) + dr;
+    const c = Math.max(0, Math.min(grid.columns.length - 1, grid.columns.findIndex((x) => x.id === colId) + dc));
+    if (r >= tabRows.length) {
+      if (roomFor(draft) <= 0) return;
+      const row = newBatchRow(draft.active);
+      change("Add row", (d) => ({ ...d, rows: [...d.rows, row] }));
+      requestAnimationFrame(() => focusCell(row.key, grid.columns[c].id));
       return;
     }
-    if (mod && e.key.toLowerCase() === "z" && !e.shiftKey && el.value === focusValue.current && history.length) {
-      e.preventDefault();
-      undo();
-      return;
-    }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      move(e.shiftKey ? r - 1 : r + 1, c);
-    } else if (e.key === "ArrowDown" && !el.list) {
-      e.preventDefault();
-      move(r + 1, c);
-    } else if (e.key === "ArrowUp" && !el.list) {
-      e.preventDefault();
-      move(r - 1, c);
-    } else if (e.key === "ArrowLeft" && el.selectionStart === 0 && el.selectionEnd === 0 && c > 0) {
-      e.preventDefault();
-      focusCell(r, c - 1);
-    } else if (e.key === "ArrowRight" && el.selectionStart === el.value.length && c < colIds.length - 1) {
-      e.preventDefault();
-      focusCell(r, c + 1);
-    }
+    focusCell(tabRows[Math.max(0, r)].key, grid.columns[c].id);
   };
 
-  /* ── Rows ── */
-  const addRows = (n: number) => {
-    snapshot(n === 1 ? "Add row" : `Add ${n} rows`);
-    setRows((prev) => [...prev, ...blankRows(Math.min(n, MAX_ROWS - prev.length))]);
+  /* ── Files ── */
+  const stage = (picked: PickedFile[]) => store.set(stageUploadsAtom, { corpus, picked }).map((key, i) => refOf(key, picked[i].file));
+  const known = () => new Set(draft.rows.flatMap((r) => [...(r.doc ? [r.doc] : []), ...(r.files ?? [])]).map((f) => `${f.name}:${f.size}`));
+  const fresh = (picked: PickedFile[]) => {
+    const seen = known();
+    const out: PickedFile[] = [];
+    const dupes: string[] = [];
+    for (const p of picked) {
+      const k = `${p.file.name}:${p.file.size}`;
+      if (seen.has(k)) dupes.push(p.file.name);
+      else {
+        seen.add(k);
+        out.push(p);
+      }
+    }
+    return { out, dupes };
   };
-  const duplicateRow = (r: number) => {
-    snapshot("Duplicate row");
-    setRows((prev) => [...prev.slice(0, r + 1), newRow({ ...prev[r].cells }), ...prev.slice(r + 1)].slice(0, MAX_ROWS));
-  };
-  const removeRow = (r: number) => {
-    snapshot("Remove row");
-    setRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== r) : [newRow()]));
-  };
-  const toggleSame = (id: string) => {
-    snapshot("Same for all rows");
-    setSame((prev) => {
-      const n = new Set(prev);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
+  const leftOut = (dupes: string[]) => (dupes.length ? ` Left out: ${dupes.slice(0, 2).join(", ")}${dupes.length > 2 ? ` and ${dupes.length - 2} more` : ""} (already in this batch).` : "");
+  const countSource = (d: BatchDraft, n: number): BatchDraft["source"] =>
+    d.source.kind === "import" ? d.source : { kind: "files", files: (d.source.kind === "files" ? (d.source.files ?? 0) : 0) + n };
+
+  /** A row per file, after the tab's last row that holds anything. */
+  const addFileRows = (picked: PickedFile[]) => {
+    const { out, dupes } = fresh(picked);
+    const used = draft.rows.filter(hasContent).length;
+    const take = out.slice(0, Math.max(0, BATCH_MAX_ROWS - used));
+    const over = out.length - take.length;
+    if (take.length) {
+      const refs = stage(take);
+      const rows = refs.map((ref) => newBatchRow(draft.active, { origin: "file", cells: { [TITLE]: proposedTitle(ref.name) }, doc: ref }));
+      change(`Add ${plural(rows.length, "row")}`, (d) => {
+        const next = withTabRows(d, d.active, (mine) => {
+          const last = mine.reduce((at, r, i) => (hasContent(r) ? i : at), -1);
+          return [...mine.slice(0, last + 1), ...rows, ...mine.slice(last + 1)];
+        });
+        // Empty rows give way first when the batch is full.
+        let extra = next.rows.length - BATCH_MAX_ROWS;
+        const trimmed = extra > 0 ? [...next.rows].reverse().filter((r) => hasContent(r) || extra-- <= 0).reverse() : next.rows;
+        return { ...next, rows: trimmed, source: countSource(d, rows.length) };
+      });
+      requestAnimationFrame(() => focusCell(rows[0].key, TITLE));
+    }
+    setNotice({
+      tone: "info",
+      text: `Added ${plural(take.length, "row")}.${leftOut(dupes)}${over ? ` ${plural(over, "file")} ${over === 1 ? "was" : "were"} left out: the batch holds ${BATCH_MAX_ROWS} rows.` : ""}`,
     });
   };
-
-  /* ── Template switch: keep what the new template also has ── */
-  const requestType = (next: string) => {
-    if (next === typeId) return;
-    const keep = new Set(fieldsOf(next).filter((f) => GRID_TYPES.has(f.type) && !f.list).map((f) => f.id));
-    const dropped = columns.filter((f) => !keep.has(f.id) && rows.some((row) => row.cells[f.id]?.trim())).map((f) => f.label);
-    if (dropped.length) setPendingType({ typeId: next, dropped });
-    else switchType(next);
+  /** Files onto a row: a PDF is its Document when it has none, anything else
+   *  (and any further PDF) a supporting file. */
+  const attachToRow = (rowKey: string, picked: PickedFile[], supportingOnly = false) => {
+    const { out, dupes } = fresh(picked);
+    if (out.length) {
+      const refs = stage(out);
+      change("Attach files", (d) => ({
+        ...patchRow(d, rowKey, (r) => {
+          let doc = r.doc;
+          const files = [...(r.files ?? [])];
+          for (const ref of refs) {
+            if (!doc && !supportingOnly && ref.kind === "pdf") doc = ref;
+            else if (!doc && !supportingOnly && !hasContent(r) && refs.length === 1) doc = ref;
+            else files.push(ref);
+          }
+          return { ...r, doc, files, refused: undefined, cells: r.cells[TITLE]?.trim() || !doc ? r.cells : { ...r.cells, [TITLE]: proposedTitle(doc.name) }, origin: hasContent(r) ? r.origin : "file" };
+        }),
+        source: countSource(d, refs.length),
+      }));
+    }
+    setNotice({ tone: "info", text: `Attached ${plural(out.length, "file")} to row ${numberOf(rowKey)}.${leftOut(dupes)}` });
   };
-  const switchType = (next: string) => {
-    snapshot("Change template");
-    const keep = new Set(["title", ...fieldsOf(next).map((f) => f.id)]);
-    setRows((prev) =>
-      prev.map((row) => ({ ...row, cells: Object.fromEntries(Object.entries(row.cells).filter(([k]) => keep.has(k))) })),
+  const choose = async (rowKey: string, colId: string) => {
+    const picked = await pickFiles();
+    if (picked?.length) attachToRow(rowKey, picked, colId === FILES);
+  };
+  const replaceFile = async (rowKey: string, colId: string) => {
+    const picked = await pickFiles();
+    const p = picked?.[0];
+    if (!p) return;
+    const [ref] = stage([p]);
+    change("Add file again", (d) =>
+      patchRow(d, rowKey, (r) => {
+        if (colId === DOC) return { ...r, doc: ref };
+        const at = (r.files ?? []).findIndex((f) => !["queued", "uploading", "uploaded"].includes(L.file(f.key)?.state ?? ""));
+        return { ...r, files: (r.files ?? []).map((f, i) => (i === at ? ref : f)) };
+      }),
     );
-    setSame((prev) => new Set([...prev].filter((k) => keep.has(k))));
-    setTypeId(next);
+  };
+  const badFile = (row: BatchRow, colId: string) =>
+    (colId === DOC ? (row.doc ? [row.doc] : []) : (row.files ?? [])).find((f) => {
+      const s = L.file(f.key);
+      return !s || s.state === "failed" || s.state === "missing";
+    });
+
+  /* ── Rows ── */
+  const setCell = (rowKey: string, colId: string, value: string) => {
+    const row = draft.rows.find((r) => r.key === rowKey);
+    if (!row) return;
+    // A column set to "All rows" is written on the tab's first row.
+    const target = colId !== TITLE && lockedOf(row.typeId).includes(colId) ? (firstOf.get(row.typeId)?.key ?? rowKey) : rowKey;
+    setDraft((prev) => prev && patchRow(prev, target, (r) => ({ ...r, cells: { ...r.cells, [colId]: value }, refused: undefined })));
+    if (notice) setNotice(null);
+    if (failed) setFailed(false);
+  };
+  const addRows = (n: number) => {
+    const count = Math.min(n, roomFor(draft));
+    if (count > 0) change(count === 1 ? "Add row" : `Add ${count} rows`, (d) => ({ ...d, rows: [...d.rows, ...Array.from({ length: count }, () => newBatchRow(d.active))] }));
+  };
+  const duplicateRow = (rowKey: string) => {
+    if (roomFor(draft) <= 0) return;
+    // The copy takes the values, not the files: a file belongs to one entity.
+    change("Duplicate row", (d) => {
+      const at = d.rows.findIndex((r) => r.key === rowKey);
+      const src = d.rows[at];
+      return { ...d, rows: [...d.rows.slice(0, at + 1), newBatchRow(src.typeId, { cells: { ...src.cells }, origin: "typed", asNew: src.asNew }), ...d.rows.slice(at + 1)] };
+    });
+  };
+  const removeRows = (keys: ReadonlySet<string>, label = "Remove row") => {
+    change(keys.size === 1 ? label : `Remove ${keys.size} rows`, (d) => ({ ...d, rows: d.rows.filter((r) => !keys.has(r.key)) }));
+    setSelected((prev) => new Set([...prev].filter((k) => !keys.has(k))));
+  };
+  const toggleSame = (colId: string) =>
+    change("Same for all rows", (d) => {
+      const mine = d.same[d.active] ?? [];
+      return { ...d, same: { ...d.same, [d.active]: mine.includes(colId) ? mine.filter((x) => x !== colId) : [...mine, colId] } };
+    });
+  const select = (rowKey: string, range: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (range && anchor.current) {
+        const a = tabRows.findIndex((r) => r.key === anchor.current);
+        const b = tabRows.findIndex((r) => r.key === rowKey);
+        if (a >= 0 && b >= 0) for (const r of tabRows.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(r.key);
+      } else if (next.has(rowKey)) next.delete(rowKey);
+      else next.add(rowKey);
+      return next;
+    });
+    anchor.current = rowKey;
+  };
+
+  /* ── Templates: tabs, and moving rows between them ── */
+  const openTab = (typeId: string) => {
+    setSelected(new Set());
+    setDraft((prev) => prev && { ...prev, active: typeId });
+  };
+  const addTab = (typeId: string) => {
+    setPick(null);
+    if (draft.tabs.includes(typeId)) return openTab(typeId);
+    change("Add template", (d) => ({ ...d, tabs: [...d.tabs, typeId], active: typeId, rows: [...d.rows, ...Array.from({ length: Math.min(5, Math.max(1, roomFor(d))) }, () => newBatchRow(typeId))] }));
+    setSelected(new Set());
+  };
+  const selectedRows = tabRows.filter((r) => selected.has(r.key));
+  const requestMove = (typeId: string) => {
+    setMenu(null);
+    setPick(null);
+    if (typeId === draft.active || !selectedRows.length) return;
+    const keep = new Set(valueColumns(grids.get(typeId) ?? templateGrid(corpus, typeId, language)).map((c) => c.id));
+    const dropped = valueColumns(grid)
+      .filter((c) => !keep.has(c.id) && selectedRows.some((r) => r.cells[c.id]?.trim()))
+      .map((c) => c.label);
+    if (dropped.length) setPendingMove({ typeId, dropped });
+    else moveRows(typeId);
+  };
+  const moveRows = (typeId: string) => {
+    const keep = new Set(valueColumns(templateGrid(corpus, typeId, language)).map((c) => c.id));
+    const keys = new Set(selectedRows.map((r) => r.key));
+    change(`Move ${plural(keys.size, "row")}`, (d) => {
+      const moved = d.rows.filter((r) => keys.has(r.key)).map((r) => ({ ...r, typeId, asNew: undefined, refused: undefined, cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => keep.has(k))) }));
+      const there = d.rows.filter((r) => r.typeId === typeId);
+      const last = there.reduce((at, r, i) => (hasContent(r) ? i : at), -1);
+      return {
+        ...d,
+        tabs: d.tabs.includes(typeId) ? d.tabs : [...d.tabs, typeId],
+        rows: [...d.rows.filter((r) => !keys.has(r.key) && r.typeId !== typeId), ...there.slice(0, last + 1), ...moved, ...there.slice(last + 1)],
+      };
+    });
+    setSelected(new Set());
+    setNotice({ tone: "info", text: `Moved ${plural(keys.size, "row")} to ${typeName(typeId)}.` });
   };
 
   /* ── Paste ── */
-  const onPaste = (r: number, c: number, e: ClipboardEvent<HTMLInputElement>) => {
+  const pasteCols = valueColumns(grid);
+  const onPaste = (rowKey: string, colId: string, e: ClipboardEvent<HTMLInputElement>) => {
     const text = e.clipboardData.getData("text/plain");
     if (!text.includes("\t") && !text.includes("\n")) return;
     e.preventDefault();
@@ -339,146 +520,344 @@ export function BatchEntryModal({
       .map((line) => line.split("\t").map((v) => v.trim()));
     // A header row names the properties: match each pasted cell to a column
     // label (or "Title"/"Título"), folded.
-    const byLabel = new Map<string, string>([
-      ["title", "title"],
-      ["titulo", "title"],
-      ["titre", "title"],
-      ...columns.map((f) => [fold(f.label), f.id] as [string, string]),
-    ]);
-    const first = block[0].map((v) => byLabel.get(fold(v)) ?? null);
+    const byLabel = new Map<string, string>([["titulo", TITLE], ["titre", TITLE], ...pasteCols.map((c) => [foldLabel(c.label), c.id] as [string, string])]);
+    const first = block[0].map((v) => byLabel.get(foldLabel(v)) ?? null);
     const header = first.filter(Boolean).length >= Math.max(1, Math.ceil(block[0].length / 2));
-    const mapping = header ? first : block[0].map((_, j) => colIds[c + j] ?? null);
-    setPaste({ block, header, mapping, at: header ? r : r });
+    const from = Math.max(0, pasteCols.findIndex((c) => c.id === colId));
+    setPaste({ block, header, mapping: header ? first : block[0].map((_, j) => pasteCols[from + j]?.id ?? null), at: Math.max(0, tabRows.findIndex((r) => r.key === rowKey)) });
     setView("map");
   };
   const pasteRows = (d: PasteDraft) => (d.header ? d.block.slice(1) : d.block);
   const applyPaste = () => {
     if (!paste) return;
-    snapshot("Paste");
     const data = pasteRows(paste);
-    setRows((prev) => {
-      const next = prev.slice();
-      data.forEach((cells, i) => {
-        const at = paste.at + i;
-        if (at >= MAX_ROWS) return;
-        while (next.length <= at) next.push(newRow());
-        const row = { ...next[at], cells: { ...next[at].cells } };
-        cells.forEach((v, j) => {
-          const id = paste.mapping[j];
-          if (id) row.cells[id] = v;
+    change("Paste", (d) =>
+      withTabRows(d, d.active, (mine) => {
+        const next = mine.slice();
+        let room = roomFor(d);
+        data.forEach((cells, i) => {
+          const at = paste.at + i;
+          while (next.length <= at && room > 0) {
+            next.push(newBatchRow(d.active));
+            room--;
+          }
+          if (!next[at]) return;
+          const row = { ...next[at], cells: { ...next[at].cells }, refused: undefined };
+          cells.forEach((v, j) => {
+            const id = paste.mapping[j];
+            if (id) row.cells[id] = v;
+          });
+          next[at] = row;
         });
-        next[at] = row;
-      });
-      return next;
-    });
+        return next;
+      }),
+    );
     setPaste(null);
     setView("grid");
   };
 
-  /* ── Closing ── A grid holding anything asks first, naming what goes. */
-  const [confirmClose, setConfirmClose] = useState(false);
-  const hasContent = filledRows.length > 0 || !!paste;
-  const closePrompt = discardBatchPrompt(typeName === "entities" ? undefined : typeName, Math.max(1, filledRows.length));
-  useRegisterDirtyForm("batch-entry", "Batch entry", hasContent, closePrompt);
-  const requestClose = () => (hasContent ? setConfirmClose(true) : onClose());
+  /* ── Keys ── */
+  const onKey = (rowKey: string, colId: string, e: KeyboardEvent<HTMLElement>) => {
+    const el = e.currentTarget;
+    const input = el instanceof HTMLInputElement ? el : null;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "d" && input) {
+      e.preventDefault();
+      const r = tabRows.findIndex((x) => x.key === rowKey);
+      if (r <= 0) return;
+      push("Fill down");
+      const filled = valueOf(tabRows[r - 1])(colId);
+      setCell(rowKey, colId, filled);
+      // The fill is its own history entry: leaving the cell adds no second.
+      focusValue.current = filled;
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "z" && !e.shiftKey && (!input || input.value === focusValue.current) && history.length) {
+      e.preventDefault();
+      undo();
+      return;
+    }
+    if (e.key === "Enter" && input) {
+      e.preventDefault();
+      move(rowKey, colId, e.shiftKey ? -1 : 1, 0);
+    } else if (e.key === "ArrowDown" && !input?.list) {
+      e.preventDefault();
+      move(rowKey, colId, 1, 0);
+    } else if (e.key === "ArrowUp" && !input?.list) {
+      e.preventDefault();
+      move(rowKey, colId, -1, 0);
+    } else if (e.key === "ArrowLeft" && (!input || (input.selectionStart === 0 && input.selectionEnd === 0))) {
+      e.preventDefault();
+      move(rowKey, colId, 0, -1);
+    } else if (e.key === "ArrowRight" && (!input || input.selectionStart === input.value.length)) {
+      e.preventDefault();
+      move(rowKey, colId, 0, 1);
+    }
+  };
+
+  /* ── One stable set of handlers for the rows ── */
+  const live = { setCell, onKey, onPaste, select, duplicateRow, removeRows, choose, replaceFile, snapNow, draft, grid, badFile };
+  const latest = useRef(live);
+  latest.current = live;
+  const api = useMemo<BatchRowApi>(
+    () => ({
+      setCell: (k, c, v) => latest.current.setCell(k, c, v),
+      focus: (k, c, v) => {
+        // A run's result stays through the focus the run itself moves; the
+        // reader's next move gives the line back to the cell.
+        if (holdNotice.current) holdNotice.current = false;
+        else setNotice((n) => (n?.tone === "info" ? n : null));
+        setFocus({ key: k, col: c });
+        focusValue.current = v;
+        focusSnap.current = latest.current.snapNow();
+      },
+      blur: (_k, c, v) => {
+        if (v === focusValue.current || !focusSnap.current) return;
+        const col = latest.current.grid.columns.find((x) => x.id === c);
+        // Read now: the updater runs after the next cell's focus has taken
+        // its own snapshot.
+        const snap = focusSnap.current;
+        setHistory((h) => [...h.slice(-(HISTORY - 1)), { label: `Edit ${col?.label ?? "cell"}`, ...snap }]);
+      },
+      key: (k, c, e) => latest.current.onKey(k, c, e),
+      paste: (k, c, e) => latest.current.onPaste(k, c, e),
+      select: (k, range) => latest.current.select(k, range),
+      duplicate: (k) => latest.current.duplicateRow(k),
+      remove: (k) => latest.current.removeRows(new Set([k])),
+      choose: (k, c) => void latest.current.choose(k, c),
+      fileAction: (k, c, state: StagedState["state"]) => {
+        const row = latest.current.draft.rows.find((r) => r.key === k);
+        const file = row && latest.current.badFile(row, c);
+        if (state === "failed" && file) store.set(retryUploadsAtom, [file.key]);
+        else void latest.current.replaceFile(k, c);
+      },
+      dragFile: (k, e) => {
+        e.dataTransfer.setData(ROW_DRAG, k);
+        e.dataTransfer.effectAllowed = "move";
+      },
+    }),
+    [store],
+  );
+
+  /* ── Dropping files ── */
+  const rowUnder = (e: DragEvent) => {
+    const key = (e.target as Element).closest?.("tr[data-row]")?.getAttribute("data-row") ?? null;
+    const row = key ? draft.rows.find((r) => r.key === key) : null;
+    return row && hasContent(row) ? row.key : null;
+  };
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    const inner = Array.from(e.dataTransfer.types).includes(ROW_DRAG);
+    if (!inner && !dragHasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const row = rowUnder(e);
+    const count = inner ? 0 : e.dataTransfer.items.length;
+    setDrag((prev) => (prev?.row === row && prev.count === count ? prev : { count, row }));
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    const from = e.dataTransfer.getData(ROW_DRAG);
+    if (!from && !dragHasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const row = rowUnder(e);
+    setDrag(null);
+    if (from) {
+      // A Document cell's file onto another row: it becomes that row's
+      // supporting file, and the row it came from goes (decision 3).
+      const src = draft.rows.find((r) => r.key === from);
+      if (!row || row === from || !src?.doc) return;
+      const n = numberOf(row);
+      const moved = [src.doc, ...(src.files ?? [])];
+      change("Attach file to row", (d) => ({
+        ...d,
+        rows: d.rows.filter((r) => r.key !== from).map((r) => (r.key === row ? { ...r, files: [...(r.files ?? []), ...moved], refused: undefined } : r)),
+      }));
+      setNotice({ tone: "info", text: `${src.doc.name} is now a supporting file of row ${n > numberOf(from) ? n - 1 : n}. Its own row was removed.` });
+      return;
+    }
+    void droppedFiles(e.dataTransfer).then((picked) => {
+      if (!picked.length) return;
+      if (row) attachToRow(row, picked);
+      else addFileRows(picked);
+    });
+  };
+
+  /* ── The focused cell's line ── */
+  const focusRow = focus ? (draft.rows.find((r) => r.key === focus.key) ?? null) : null;
+  const focusColumn = focusRow && focus ? ((grids.get(focusRow.typeId)?.columns.find((c) => c.id === focus.col) as BatchColumn | undefined) ?? null) : null;
+  const focusInfo = focusRow && focusColumn ? checks.get(focusRow.key)?.infos[focusColumn.id] : undefined;
+  const focusCheck = focusRow ? checks.get(focusRow.key) : undefined;
+  const runAction = (a: CellAction) => {
+    if (!focusRow || !focusColumn) return;
+    const key = focusRow.key;
+    const col = focusColumn.id;
+    if (a.kind === "use" && a.from !== undefined && a.to !== undefined) {
+      const raw = valueOf(focusRow)(col);
+      const many = focusColumn.kind === "relation" || (focusColumn.kind === "field" && focusColumn.field.type === "multiselect");
+      push("Use suggestion");
+      const next = many ? splitValues(raw).map((x) => (x === a.from ? a.to! : x)).join("; ") : a.to;
+      setCell(key, col, next);
+      focusValue.current = next;
+    } else if (a.kind === "as-new" && a.to) {
+      const label = foldLabel(a.to);
+      change(focusColumn.kind === "relation" ? "New related entity" : "Add value", (d) => patchRow(d, key, (r) => ({ ...r, asNew: { ...r.asNew, [col]: [...new Set([...(r.asNew?.[col] ?? []), label])] } })));
+    } else if (a.kind === "retry") {
+      const f = badFile(focusRow, col);
+      if (f) store.set(retryUploadsAtom, [f.key]);
+    } else if (a.kind === "add-again") void replaceFile(key, col);
+    else if (a.kind === "choose") void choose(key, col);
+    else if (a.kind === "remove-file" || a.kind === "remove-files")
+      change(a.kind === "remove-file" ? "Remove file" : "Remove files", (d) => patchRow(d, key, (r) => (col === DOC ? { ...r, doc: undefined } : { ...r, files: [] })));
+    requestAnimationFrame(() => focusCell(key, col));
+  };
 
   /* ── Create ── */
   const create = () => {
-    if (!readyRows.length) return;
-    const out = readyRows.map((r) => {
-      // Each new entity draws its own generated ids.
-      const fresh = templateFields(typeId, corpus, { newEntity: true });
-      const byLang = Object.fromEntries(
-        LANGUAGES.map((l) => [l, fresh[l].map((f) => ({ ...f }))]),
-      ) as Record<Language, MetadataField[]>;
-      for (const f of columns) {
-        const raw = cell(r, f.id).trim();
-        if (!raw) continue;
-        if (f.type === "select" || f.type === "multiselect") {
-          const labels = f.type === "select" ? [raw] : raw.split(";").map((x) => x.trim()).filter(Boolean);
-          const keys = labels.map((l) => keyFor(f, l)).filter((k): k is string => !!k);
-          const t = thesaurusOf(f);
-          const { byLang: lab, ids } = labelsForKeys(keys, t ? t.values : null, corpus);
-          for (const l of LANGUAGES) {
-            const target = byLang[l].find((x) => x.id === f.id);
-            if (!target) continue;
-            target.value = lab[l].join(", ");
-            if (f.type === "multiselect") target.values = lab[l];
-            target.valueIds = ids.filter((x): x is string => !!x);
-          }
-        } else {
-          let value = raw;
-          if (f.type === "date") {
-            const d = parseDateValue(raw)!;
-            value = `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
-          }
-          for (const l of LANGUAGES) {
-            const target = byLang[l].find((x) => x.id === f.id);
-            if (target) target.value = value;
-          }
-        }
-      }
-      return { title: cell(r, "title").trim(), fieldsByLang: byLang, row: r + 1 };
-    });
-    const { ids, ref } = createBatch({ corpus, typeId, rows: out, language });
-    // The new entities, selected: the selection bar is what to do next with
-    // them (bulk edit, share, export), and it says how many there are.
-    store.set(libraryOpenEntityIdAtom, null);
-    store.set(clearSelectionAtom);
-    store.set(selectIdsAtom, ids);
-    store.set(notificationsAtom, (prev) => [
-      {
-        id: `n-batch-${Date.now()}`,
-        kind: "success",
-        title: `${ids.length} ${ids.length === 1 ? "entity" : "entities"} created as ${typeName}.`,
-        detail: "They are selected in the Library. Undo removes them until your next bulk change or delete.",
-        time: Date.now(),
-        read: false,
-        ...(ref ? { action: { label: "Undo", kind: "undo" as const, ref } } : {}),
-      },
-      ...prev,
-    ]);
-    onClose();
+    if (!willCreate) return;
+    const res = store.set(runBatchAtom, { language, typeName });
+    if (!res.ok) {
+      setFailed(true);
+      setNotice({ tone: "err", text: `Nothing was created: ${res.error}. Your rows are unchanged.` });
+      return;
+    }
+    setFailed(false);
+    setHistory([]);
+    setSelected(new Set());
+    setFocus(null);
+    if (!res.left) {
+      store.set(batchOpenAtom, false);
+      return;
+    }
+    setLastRun(res.created);
+    holdNotice.current = true;
+    setNotice({ tone: "ok", text: res.line, batchId: res.batchId });
   };
+  // After a run, focus goes to the first cell left to fix.
+  const ranRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (lastRun === null || ranRef.current === lastRun) return;
+    ranRef.current = lastRun;
+    goTo(totals.firstBad ?? totals.firstIncomplete);
+  }, [lastRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── The focused cell's problem, spelled out ── */
-  const focusIssue = focus ? issueOf(focus.r, colIds[focus.c]) : null;
-  const firstBad = (() => {
-    for (const r of filledRows) for (let c = 0; c < colIds.length; c++) if (issueOf(r, colIds[c])) return { r, c };
-    return null;
-  })();
-  const useSuggestion = (label: string) => {
-    if (!focus) return;
-    const id = colIds[focus.c];
-    const f = columns.find((x) => x.id === id);
-    snapshot("Use suggestion");
-    const raw = cell(focus.r, id);
-    const bad = focusIssue?.unknown?.label ?? "";
-    const next =
-      f?.type === "multiselect"
-        ? raw.split(";").map((x) => (x.trim() === bad ? label : x.trim())).join("; ")
-        : label;
-    setCell(same.has(id) ? 0 : focus.r, id, next);
-  };
-  const addToThesaurus = () => {
-    const u = focusIssue?.unknown;
-    if (!u?.thesaurusId) return;
-    addValue({ corpus, thesaurusId: u.thesaurusId, label: u.label });
-  };
+  const close = () => store.set(closeBatchAtom);
+  // Dev: there is no server, so its two failures are switched on by hand.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { __batch?: unknown }).__batch = {
+      fail: (on = true) => store.set(batchFailAtom, on),
+      refuse: (rows: number[]) => store.set(batchRefuseAtom, rows),
+    };
+  }, [store]);
+  // A resumed draft says once how many files the browser could not give back.
+  const told = useRef(false);
+  useEffect(() => {
+    if (restoring || told.current) return;
+    told.current = true;
+    const gone = draft.rows.flatMap((r) => [...(r.doc ? [r.doc] : []), ...(r.files ?? [])]).filter((f) => (L.file(f.key)?.state ?? "missing") === "missing").length;
+    if (gone) setNotice({ tone: "info", text: `${plural(gone, "file")} ${gone === 1 ? "needs" : "need"} adding again.` });
+  }, [restoring]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* ── Drawing ── */
   const hintId = `${uid}-hint`;
-  const cellClass = (bad: boolean, locked: boolean) =>
-    `w-full h-8 px-2 text-xs text-ink bg-transparent border-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-carbon/40 ${
-      bad ? "bg-warning-light" : ""
-    } ${locked ? "text-ink-tertiary" : ""}`;
-  const stick = "sticky z-[1] bg-paper";
+  const listId = (colId: string) => {
+    const c = grid.columns.find((x) => x.id === colId);
+    return c?.kind === "relation" || (c?.kind === "field" && (c.field.type === "select" || c.field.type === "multiselect")) ? `${uid}-${colId}` : undefined;
+  };
+  const leftNote = grid.left.length
+    ? `Not in the grid, add from each entity's form: ${grid.left.join(", ")}${
+        grid.requiredLeft.length ? `. ${grid.requiredLeft.join(", ")} ${grid.requiredLeft.length === 1 ? "is" : "are"} required, so the entities are created as Incomplete` : ""
+      }`
+    : "";
+  const lastLabel = history.length ? lowerFirst(history[history.length - 1].label) : "";
+  const subtitle = restoring
+    ? "restoring the draft"
+    : view === "map"
+      ? "place the pasted columns"
+      : lastRun !== null
+        ? `${plural(filled, "row")} left to fix`
+        : draft.source.kind === "files"
+          ? `from ${plural(draft.source.files ?? 0, "dropped file")}`
+          : draft.source.kind === "import"
+            ? `from ${draft.source.name ?? "an import"}`
+            : "one row per new entity; type, paste or drop files";
+  const focusN = focusRow ? numberOf(focusRow.key, focusRow.typeId) : 0;
+  const dragRowN = drag?.row ? numberOf(drag.row) : 0;
+  const otherTabs = draft.tabs.filter((t) => t !== draft.active);
+  const moveExtras = [...new Set([...recents, ...types.map((t) => t.id)])].filter((t) => !draft.tabs.includes(t)).slice(0, 2);
+
+  const newList = (kind: "entities" | "values") => {
+    const list = totals[kind];
+    return (
+      <div
+        role="dialog"
+        aria-label={kind === "entities" ? "New related entities" : "New thesaurus values"}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          setMenu(null);
+        }}
+        className={`absolute bottom-full start-0 mb-3 z-30 w-80 max-h-64 overflow-auto ${MENU} text-start`}
+      >
+        <p className="px-2.5 pt-1.5 pb-1">
+          <SectionLabel as="span">Create will also {kind === "entities" ? "create" : "add"}</SectionLabel>
+        </p>
+        {list.map(({ item, rowKey, colId, typeId }) => (
+          <button key={`${item.groupId}:${item.label}`} type="button" autoFocus={list[0].item === item} onClick={() => goTo({ key: rowKey, col: colId, typeId })} className={MENU_ITEM}>
+            {kind === "entities" && <span aria-hidden className="w-2 h-2 shrink-0 rounded-[2px]" style={{ backgroundColor: targetColor(item.groupId) }} />}
+            <span className="font-medium truncate">{item.label}</span>
+            <span className="ms-auto ps-2 text-meta text-ink-tertiary whitespace-nowrap">
+              {item.groupName} · row {numberOf(rowKey, typeId)}
+            </span>
+          </button>
+        ))}
+        <p className="px-2.5 py-1.5 text-meta text-ink-tertiary text-pretty">
+          {kind === "entities"
+            ? list.some((x) => requiredNames(templateMirror(corpus, x.item.groupId)).size > 1)
+              ? "Created with a title only. One whose template requires more is marked Incomplete."
+              : "Created with a title only."
+            : "Added to its thesaurus when the batch is created, and removed again by the batch's Undo."}
+        </p>
+      </div>
+    );
+  };
+
+  const counts: CountStripItem[] = restoring
+    ? ["ready", "incomplete", "to fix", "new related entities", "new thesaurus values", "files"].map((label) => ({ id: label, value: "–", label }))
+    : [
+        { id: "ready", value: totals.ready, label: "ready" },
+        { id: "incomplete", value: totals.incomplete, label: "incomplete", onClick: () => goTo(totals.firstIncomplete) },
+        { id: "fix", value: totals.fix, label: "to fix", onClick: () => goTo(totals.firstBad) },
+        {
+          id: "entities",
+          value: totals.entities.length,
+          label: totals.entities.length === 1 ? "new related entity" : "new related entities",
+          onClick: () => setMenu((m) => (m === "entities" ? null : "entities")),
+          expanded: menu === "entities",
+          popover: newList("entities"),
+        },
+        {
+          id: "values",
+          value: totals.values.length,
+          label: totals.values.length === 1 ? "new thesaurus value" : "new thesaurus values",
+          onClick: () => setMenu((m) => (m === "values" ? null : "values")),
+          expanded: menu === "values",
+          popover: newList("values"),
+        },
+        {
+          id: "files",
+          value: totals.files,
+          label: `${totals.files === 1 ? "file" : "files"}${totals.failedFiles ? `, ${totals.failedFiles} failed` : totals.files ? `, ${totals.uploaded} uploaded` : ""}`,
+          onClick: totals.failedFiles ? () => goTo(totals.firstFailedFile) : undefined,
+          failed: totals.failedFiles > 0,
+        },
+      ];
 
   const footer =
     view === "map" ? (
       <>
-        <span className="me-auto text-meta text-ink-tertiary">
-          {paste ? `${pasteRows(paste).length} rows from row ${paste.at + 1}` : ""}
-        </span>
+        <span className="me-auto text-meta text-ink-tertiary">{paste ? `${pasteRows(paste).length} rows from row ${paste.at + 1}` : ""}</span>
         <button
           type="button"
           onClick={() => {
@@ -493,88 +872,98 @@ export function BatchEntryModal({
           Put in the grid
         </button>
       </>
-    ) : view === "review" ? (
-      <>
-        <button
-          type="button"
-          onClick={() => setView("grid")}
-          data-gutter-align="box"
-          className={`me-auto inline-flex items-center gap-1.5 ${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}
-        >
-          <ArrowLeft size={12} aria-hidden /> Back to the grid
-        </button>
-        <button type="button" onClick={create} className={MODAL_COMMIT}>
-          Create {readyRows.length} {readyRows.length === 1 ? "entity" : "entities"}
-        </button>
-      </>
     ) : (
       <>
-        <span role="status" className="me-auto text-meta text-ink-tertiary tabular-nums">
-          {readyRows.length} ready{fixRows ? ` · ${fixRows} to fix` : ""}
-          {fixRows > 0 && firstBad && (
-            <>
-              {" · "}
-              <button
-                type="button"
-                onClick={() => focusCell(firstBad.r, firstBad.c)}
-                className="text-carbon hover:underline cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-carbon/40"
-              >
-                Go to the first
-              </button>
-            </>
+        <span className="me-auto flex items-center gap-4 min-w-0">
+          {totals.choice > 0 && !restoring && (
+            <label className="inline-flex items-center gap-2 text-xs text-ink-secondary cursor-pointer whitespace-nowrap">
+              <Checkbox checked={draft.includeIncomplete} onChange={() => setDraft((prev) => prev && { ...prev, includeIncomplete: !prev.includeIncomplete })} />
+              Also create the {totals.choice.toLocaleString()} incomplete {totals.choice === 1 ? "row" : "rows"}
+              {totals.incomplete > totals.choice ? " from files" : ""}
+            </label>
           )}
+          <span className="min-w-0 truncate text-meta text-ink-tertiary">
+            {restoring
+              ? ""
+              : lastRun !== null
+                ? `Undo for the ${lastRun.toLocaleString()} created is in Notifications.`
+                : filled
+                  ? "Recorded as one batch, with Undo."
+                  : "Nothing is created until you press Create."}
+          </span>
         </span>
-        <button type="button" onClick={requestClose} className={`${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}>
-          Cancel
+        <button type="button" onClick={close} className={`${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}>
+          Close
         </button>
-        <button
-          type="button"
-          onClick={() => readyRows.length && setView("review")}
-          aria-disabled={!readyRows.length || undefined}
-          className={readyRows.length ? MODAL_COMMIT : MODAL_COMMIT_DISABLED}
-        >
-          {readyRows.length ? `Review ${readyRows.length} ${readyRows.length === 1 ? "entity" : "entities"}` : "Review"}
+        <button type="button" data-part="batch-create" onClick={create} aria-disabled={!willCreate || restoring || undefined} className={willCreate && !restoring ? MODAL_COMMIT : MODAL_COMMIT_DISABLED}>
+          {failed && willCreate ? "Try again" : willCreate && !restoring ? `Create ${plural(willCreate, "entity", "entities")}` : "Create"}
         </button>
       </>
     );
 
+  const head = "px-2 py-1.5 text-start font-medium text-ink-secondary border-b border-e border-border";
   return (
-    <Modal
-      component="BatchEntryModal"
-      size="grid"
-      height="md:h-[min(44rem,100%)]"
-      onClose={requestClose}
-      dismissOnScrim={false}
-      title="Batch entry"
-      subtitle={
-        view === "map"
-          ? "place the pasted columns"
-          : view === "review"
-            ? `${readyRows.length} ${typeName} to create`
-            : "one row per new entity; paste from a spreadsheet"
-      }
-      flush
-      footer={footer}
-    >
-      {/* Toolbar: template, what the grid leaves out, undo. Mounted in every
-          view so the grid below never moves. */}
+    <Modal component="BatchEntryModal" size="grid" height="md:h-[min(44rem,100%)]" onClose={close} dismissOnScrim={false} title="Batch entry" subtitle={subtitle} flush footer={footer}>
+      {/* Toolbar: the batch's templates, what the grid leaves out, the upload
+          readout, Preview, Undo. Mounted in every view so the grid below
+          never moves. */}
       <div className="bleed shrink-0 flex items-center gap-2 py-2 border-b border-border">
-        <span className={MODAL_LABEL}>Template</span>
-        <div className={`w-[15rem] shrink-0 ${view === "grid" ? "" : "pointer-events-none opacity-60"}`}>
-          <TemplateSelect value={typeId} onChange={requestType} types={types} />
+        <div className={`flex items-center gap-1 shrink-0 ${view === "grid" ? "" : "pointer-events-none opacity-60"}`}>
+        <div role="tablist" aria-label="Templates in this batch" className="flex items-center gap-1">
+          {draft.tabs.map((t) => {
+            const on = t === draft.active;
+            const tab = totals.perTab.get(t);
+            return (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => openTab(t)}
+                className={`relative flex items-center gap-1.5 px-2.5 h-7 text-xs font-medium rounded-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40 ${
+                  on ? "bg-vellum text-ink" : "text-ink-secondary hover:bg-warm"
+                }`}
+              >
+                <span aria-hidden className="w-2 h-2 rounded-[2px]" style={{ backgroundColor: targetColor(t) }} />
+                <span className="max-w-[10rem] truncate">{typeName(t)}</span>
+                <span className="text-meta tabular-nums text-ink-tertiary">{restoring ? "–" : (tab?.n ?? 0)}</span>
+                {!on && !!tab?.fix && (
+                  <>
+                    <span aria-hidden className="absolute top-0.5 end-0.5 w-1.5 h-1.5 rounded-full bg-warning" />
+                    <span className="sr-only">, has rows to fix</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+          <button type="button" onClick={() => setPick("tab")} aria-haspopup="dialog" aria-label="Add a template" className={`inline-flex items-center gap-1 px-2 h-7 text-xs font-medium rounded-md cursor-pointer ${BAR_GHOST}`}>
+            <Plus size={12} aria-hidden />
+            Template
+          </button>
         </div>
         <p className="min-w-0 flex-1 truncate text-meta text-ink-tertiary" title={leftNote}>
           {leftNote}
         </p>
+        <UploadReadout rows={draft.rows} />
+        <button
+          type="button"
+          aria-pressed={draft.preview}
+          onClick={() => setDraft((prev) => prev && { ...prev, preview: !prev.preview })}
+          className={`${TOOL_SHAPE} ${draft.preview ? TOOL_BUTTON_ON : TOOL_BUTTON} shrink-0 h-8 px-2.5 gap-1.5 text-xs font-medium`}
+        >
+          <PanelRight size={14} aria-hidden />
+          Preview
+        </button>
         <button
           type="button"
           onClick={undo}
           disabled={!history.length || view !== "grid"}
-          title={history.length ? `Undo ${lowerFirst(history[history.length - 1].label)} (Cmd/Ctrl+Z)` : "Nothing to undo"}
-          className={`shrink-0 inline-flex items-center gap-1.5 ${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer disabled:opacity-40 disabled:cursor-default`}
+          title={history.length ? `Undo ${lastLabel} (Cmd/Ctrl+Z)` : "Nothing to undo"}
+          className={`shrink-0 max-w-[13rem] inline-flex items-center gap-1.5 ${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer disabled:opacity-40 disabled:cursor-default`}
         >
-          <Undo2 size={12} aria-hidden />
-          Undo{history.length ? ` ${lowerFirst(history[history.length - 1].label)}` : ""}
+          <Undo2 size={12} aria-hidden className="shrink-0" />
+          <span className="truncate">Undo{lastLabel ? ` ${lastLabel}` : ""}</span>
         </button>
       </div>
 
@@ -587,7 +976,7 @@ export function BatchEntryModal({
                 checked={paste.header}
                 onChange={(e) => {
                   const header = e.target.checked;
-                  setPaste({ ...paste, header, mapping: header ? paste.mapping : paste.block[0].map((_, j) => colIds[j] ?? null) });
+                  setPaste({ ...paste, header, mapping: header ? paste.mapping : paste.block[0].map((_, j) => pasteCols[j]?.id ?? null) });
                 }}
                 className="w-3.5 h-3.5 accent-ink"
               />
@@ -598,9 +987,9 @@ export function BatchEntryModal({
               <input
                 type="number"
                 min={1}
-                max={MAX_ROWS}
+                max={BATCH_MAX_ROWS}
                 value={paste.at + 1}
-                onChange={(e) => setPaste({ ...paste, at: Math.max(0, Math.min(MAX_ROWS - 1, Number(e.target.value) - 1)) })}
+                onChange={(e) => setPaste({ ...paste, at: Math.max(0, Math.min(BATCH_MAX_ROWS - 1, Number(e.target.value) - 1)) })}
                 className="w-16 h-7 px-2 text-xs bg-paper border border-border rounded-md"
               />
             </label>
@@ -611,9 +1000,7 @@ export function BatchEntryModal({
                 <tr>
                   {paste.block[0].map((h, j) => (
                     <th key={j} scope="col" className="min-w-[11rem] px-2 py-1.5 text-start font-medium border-b border-e border-border">
-                      <span className="block text-meta text-ink-tertiary truncate">
-                        {paste.header ? `“${h}”` : `Column ${j + 1}`}
-                      </span>
+                      <span className="block text-meta text-ink-tertiary truncate">{paste.header ? `“${h}”` : `Column ${j + 1}`}</span>
                       <NativeSelect
                         size="xs"
                         wrapClassName="relative flex w-full mt-1"
@@ -627,9 +1014,9 @@ export function BatchEntryModal({
                         className="h-7 text-xs text-ink bg-paper border border-border rounded-md"
                       >
                         <option value="">Skip this column</option>
-                        {colIds.map((id) => (
-                          <option key={id} value={id}>
-                            {colLabel(id)}
+                        {pasteCols.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
                           </option>
                         ))}
                       </NativeSelect>
@@ -643,12 +1030,7 @@ export function BatchEntryModal({
                   .map((cells, i) => (
                     <tr key={i}>
                       {paste.block[0].map((_, j) => (
-                        <td
-                          key={j}
-                          className={`px-2 py-1.5 border-b border-e border-border-soft truncate max-w-[16rem] ${
-                            paste.mapping[j] ? "text-ink" : "text-ink-muted line-through"
-                          }`}
-                        >
+                        <td key={j} className={`px-2 py-1.5 border-b border-e border-border-soft truncate max-w-[16rem] ${paste.mapping[j] ? "text-ink" : "text-ink-tertiary line-through"}`}>
                           {cells[j] ?? ""}
                         </td>
                       ))}
@@ -659,271 +1041,298 @@ export function BatchEntryModal({
           </div>
           <p className="text-meta text-ink-tertiary">
             {pasteRows(paste).length > 6 ? `…and ${pasteRows(paste).length - 6} more rows. ` : ""}
-            Values are checked once they are in the grid; nothing is created until you review.
+            Values are checked once they are in the grid; nothing is created until you press Create.
           </p>
-        </div>
-      ) : view === "review" ? (
-        <div className="bleed flex-1 min-h-0 overflow-auto py-4 space-y-3">
-          <p className="text-xs text-ink-secondary">
-            {readyRows.length} {typeName} will be created
-            {fixRows ? `. ${fixRows} ${fixRows === 1 ? "row still needs" : "rows still need"} fixing and will not be.` : "."}
-          </p>
-          <ol className="divide-y divide-border-soft border-y border-border-soft">
-            {readyRows.map((r) => {
-              const shown = columns.filter((f) => cell(r, f.id).trim()).slice(0, 3);
-              return (
-                <li key={rows[r].key} className="py-2 flex items-baseline gap-3 min-w-0">
-                  <span className="w-6 shrink-0 text-meta text-ink-tertiary tabular-nums">{r + 1}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-ink truncate">{cell(r, "title")}</span>
-                    <span className="block text-meta text-ink-tertiary truncate">
-                      {shown.map((f) => `${f.label}: ${cell(r, f.id)}`).join(" · ") || "No properties"}
-                    </span>
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
         </div>
       ) : (
-        <>
-          {/* A scroll lane edge to edge on purpose: the grid is as wide as its
-              columns and scrolls sideways inside it (`data-gutter-bleed`). */}
-          <div ref={gridRef} data-gutter-bleed className="bleed-flush flex-1 min-h-0 overflow-auto">
-            <table
-              role="grid"
-              aria-label={`New ${typeName} entities`}
-              aria-rowcount={rows.length + 1}
-              aria-colcount={colIds.length}
-              className="w-max min-w-full border-collapse text-xs table-fixed"
-            >
-              <thead className="sticky top-0 z-[2] bg-warm">
-                <tr>
-                  <th scope="col" className={`w-10 ${stick} start-0 bg-warm border-b border-e border-border`}>
-                    <span className="sr-only">Row</span>
-                  </th>
-                  {colIds.map((id, c) => {
-                    const f = columns.find((x) => x.id === id);
-                    const w = WIDTH[id === "title" ? "title" : (f?.type ?? "text")] ?? "w-[14rem]";
-                    return (
-                      <th
-                        key={id}
-                        scope="col"
-                        className={`${w} px-2 py-1.5 text-start font-medium text-ink-secondary border-b border-e border-border ${
-                          c === 0 ? `${stick} start-10 bg-warm` : ""
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span className="truncate" title={colLabel(id)}>
-                            {colLabel(id)}
-                            {required.has(id) ? "*" : ""}
-                          </span>
-                          {id !== "title" && (
-                            <label className="ms-auto inline-flex items-center gap-1 text-meta font-normal text-ink-tertiary whitespace-nowrap cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={same.has(id)}
-                                onChange={() => toggleSame(id)}
-                                aria-label={`Same ${colLabel(id)} for all rows`}
-                                className="w-3 h-3 accent-ink"
-                              />
-                              All rows
-                            </label>
-                          )}
-                        </span>
-                      </th>
-                    );
-                  })}
-                  <th scope="col" className="w-16 border-b border-border">
-                    <span className="sr-only">Row actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, r) => (
-                  <tr key={row.key} aria-rowindex={r + 2} className="group">
-                    <th
-                      scope="row"
-                      className={`${stick} start-0 px-1 text-center text-meta font-normal tabular-nums border-b border-e border-border-soft ${
-                        rowFilled(r) ? (rowIssues(r) ? "text-warning" : "text-ink-tertiary") : "text-ink-muted"
-                      }`}
-                    >
-                      {r + 1}
-                    </th>
-                    {colIds.map((id, c) => {
-                      const f = columns.find((x) => x.id === id);
-                      const locked = same.has(id) && r > 0;
-                      const issue = issueOf(r, id);
-                      const listId = f && (f.type === "select" || f.type === "multiselect") ? `${uid}-${id}` : undefined;
-                      return (
-                        <td
-                          key={id}
-                          role="gridcell"
-                          className={`p-0 border-b border-e border-border-soft ${c === 0 ? `${stick} start-10` : ""}`}
-                        >
-                          <input
-                            data-cell={`${r}:${c}`}
-                            aria-label={`Row ${r + 1}, ${colLabel(id)}`}
-                            aria-invalid={!!issue || undefined}
-                            aria-describedby={issue ? hintId : undefined}
-                            value={cell(r, id)}
-                            readOnly={locked}
-                            list={listId}
-                            placeholder={
-                              r === 0 && f ? (f.type === "date" ? "dd/mm/yyyy" : f.type === "multiselect" ? "a; b" : "") : ""
-                            }
-                            onFocus={(e) => {
-                              setFocus({ r, c });
-                              focusValue.current = e.currentTarget.value;
-                            }}
-                            onBlur={(e) => {
-                              if (e.currentTarget.value !== focusValue.current)
-                                setHistory((h) => [
-                                  ...h.slice(-(HISTORY - 1)),
-                                  {
-                                    label: `Edit ${colLabel(id)}`,
-                                    rows: rows.map((x, i) =>
-                                      i === r ? { ...x, cells: { ...x.cells, [id]: focusValue.current } } : x,
-                                    ),
-                                    same,
-                                    typeId,
-                                  },
-                                ]);
-                            }}
-                            onChange={(e) => setCell(r, id, e.target.value)}
-                            onKeyDown={(e) => onCellKey(r, c, e)}
-                            onPaste={(e) => onPaste(r, c, e)}
-                            title={locked ? "Same for all rows: edit the first row" : undefined}
-                            className={cellClass(!!issue, locked)}
-                          />
-                        </td>
-                      );
-                    })}
-                    <td className="p-0 border-b border-border-soft">
-                      <span className="flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                        <button
-                          type="button"
-                          aria-label={`Duplicate row ${r + 1}`}
-                          title="Duplicate row"
-                          onClick={() => duplicateRow(r)}
-                          className="w-7 h-7 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-warm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
-                        >
-                          <CopyPlus size={12} aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove row ${r + 1}`}
-                          title="Remove row"
-                          onClick={() => removeRow(r)}
-                          className="w-7 h-7 inline-flex items-center justify-center rounded-md text-ink-muted hover:text-ink hover:bg-warm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
-                        >
-                          <X size={12} aria-hidden />
-                        </button>
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {columns
-              .filter((f) => f.type === "select" || f.type === "multiselect")
-              .map((f) => (
-                <datalist key={f.id} id={`${uid}-${f.id}`}>
-                  {optionsOf(f).map((v) => (
-                    <option key={v.id} value={v.label} />
-                  ))}
-                </datalist>
-              ))}
-            <div className="bleed py-2 flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => addRows(1)}
-                data-gutter-align="box"
-                className={`inline-flex items-center gap-1.5 ${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}
-              >
-                <Plus size={12} aria-hidden /> Add row
-              </button>
-              <button type="button" onClick={() => addRows(10)} className={`${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}>
-                Add 10
-              </button>
-              <span className="ms-auto text-meta text-ink-tertiary">
-                Enter moves down · Cmd/Ctrl+D fills from above · paste a block to map it
-              </span>
-            </div>
-          </div>
-          {/* The focused cell's problem, and what to do about it. Always
-              mounted at one height: a hint that appears would push the grid. */}
+        <div className="bleed-flush flex-1 min-h-0 flex">
+          {/* The grid takes its own drops (`data-drop-owner`): the Library's
+              drop overlay steps aside. */}
           <div
-            id={hintId}
-            aria-live="polite"
-            className="bleed shrink-0 h-10 flex items-center gap-2 border-t border-border text-xs"
+            data-drop-owner
+            className="relative flex-1 min-w-0 flex"
+            onDragOver={onDragOver}
+            onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDrag(null)}
+            onDrop={onDrop}
           >
-            {focusIssue ? (
-              <>
-                <span className="min-w-0 truncate text-ink">
-                  <span className="text-ink-tertiary">
-                    Row {focus!.r + 1}, {colLabel(colIds[focus!.c])}:
-                  </span>{" "}
-                  {focusIssue.message}
-                </span>
-                {focusIssue.unknown?.suggestions.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => useSuggestion(s)}
-                    className="shrink-0 px-2 h-6 rounded-md bg-warm text-ink hover:bg-parchment cursor-pointer"
-                  >
-                    Use “{s}”
-                  </button>
-                ))}
-                {focusIssue.unknown?.thesaurusId && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={addToThesaurus}
-                    className="shrink-0 px-2 h-6 rounded-md text-carbon hover:bg-warm cursor-pointer"
-                  >
-                    Add “{focusIssue.unknown.label}” to {focusIssue.unknown.thesaurusName}
-                  </button>
-                )}
-              </>
+            {restoring ? (
+              <div role="status" className="flex-1 flex flex-col items-center justify-center gap-3">
+                <UwaziLoader />
+                <p className="text-sm font-medium text-ink-secondary">
+                  Restoring {plural(draft.rows.filter(hasContent).length, "row")}
+                  {totals.files ? ` and ${plural(totals.files, "file")}` : ""}…
+                </p>
+              </div>
             ) : (
-              <span className="text-ink-tertiary">
-                {filledRows.length ? "" : "Type in the grid, or paste rows copied from a spreadsheet."}
-              </span>
+              /* A scroll lane edge to edge on purpose: the grid is as wide as
+                 its columns and scrolls sideways inside it. */
+              <div ref={gridRef} data-gutter-bleed className="flex-1 min-w-0 overflow-auto">
+                <table
+                  role="grid"
+                  aria-label={`New ${typeName(draft.active)} entities`}
+                  aria-rowcount={tabRows.length + 1}
+                  aria-colcount={grid.columns.length + 2}
+                  className="w-max min-w-full border-separate border-spacing-0 text-xs table-fixed"
+                >
+                  <thead className="sticky top-0 z-[3]">
+                    <tr>
+                      <th scope="col" className={`w-10 sticky z-[1] ${STICK.num} bg-warm border-b border-e border-border`}>
+                        <span className="sr-only">Row</span>
+                      </th>
+                      <th scope="col" className={`w-[6.5rem] sticky z-[1] ${STICK.status} bg-warm ${head}`}>
+                        Status
+                      </th>
+                      {grid.columns.map((c) => (
+                        <th key={c.id} scope="col" className={`${c.width} bg-warm ${head} ${c.kind === "title" ? `sticky z-[1] ${STICK.title}` : ""}`}>
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className="truncate" title={c.label}>
+                              {c.label}
+                              {c.required ? "*" : ""}
+                            </span>
+                            {(c.kind === "field" || c.kind === "relation") && (
+                              <label className="ms-auto inline-flex items-center gap-1 text-meta font-normal text-ink-tertiary whitespace-nowrap cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={lockedOf(draft.active).includes(c.id)}
+                                  onChange={() => toggleSame(c.id)}
+                                  aria-label={`Same ${c.label} for all rows`}
+                                  className="w-3 h-3 accent-ink"
+                                />
+                                All rows
+                              </label>
+                            )}
+                          </span>
+                        </th>
+                      ))}
+                      <th scope="col" className="w-12 bg-warm border-b border-border">
+                        <span className="sr-only">Row actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tabRows.map((row, i) => (
+                      <BatchGridRow
+                        key={row.key}
+                        row={row}
+                        n={i + 1}
+                        grid={grid}
+                        check={checks.get(row.key) ?? EMPTY_CHECK}
+                        focusCol={focus?.key === row.key ? focus.col : null}
+                        selected={selected.has(row.key)}
+                        dropOver={drag?.row === row.key}
+                        locked={lockedOf(draft.active)}
+                        first={i > 0 && lockedOf(draft.active).length ? tabRows[0] : undefined}
+                        targetColor={targetColor}
+                        hintId={hintId}
+                        listId={listId}
+                        api={api}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+                {grid.columns.map((c) => {
+                  const id = listId(c.id);
+                  if (!id) return null;
+                  const labels = c.kind === "relation" ? L.targets(c.targetTypeId).slice(0, 300).map((t) => t.title) : c.kind === "field" ? L.options(draft.active, c.field).map((v) => v.label) : [];
+                  return (
+                    <datalist key={id} id={id}>
+                      {labels.map((l, i) => (
+                        <option key={i} value={l} />
+                      ))}
+                    </datalist>
+                  );
+                })}
+                <div className="sticky start-0 px-4 py-2 flex items-center gap-1">
+                  <button type="button" onClick={() => addRows(1)} data-gutter-align="box" className={`inline-flex items-center gap-1.5 ${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}>
+                    <Plus size={12} aria-hidden /> Add row
+                  </button>
+                  <button type="button" onClick={() => addRows(10)} className={`${MODAL_BUTTON} ${BAR_GHOST} cursor-pointer`}>
+                    Add 10
+                  </button>
+                  <span className="ms-auto text-meta text-ink-tertiary">Enter moves down · Cmd/Ctrl+D fills from above · paste a block to map it · drop files to add rows</span>
+                </div>
+              </div>
+            )}
+            {drag && !drag.row && drag.count > 0 && (
+              <div
+                aria-hidden
+                className="absolute inset-2 z-10 rounded-lg bg-carbon-tint/90 flex flex-col items-center justify-center gap-1 text-center pointer-events-none"
+                style={{ border: "1px dashed var(--accent-blue)" }}
+              >
+                <Upload size={22} className="text-carbon-label" />
+                <p className="text-sm font-medium text-ink">
+                  Drop to add {plural(drag.count, "row")} to {typeName(draft.active)}
+                </p>
+                <p className="text-xs text-ink-secondary">Each file becomes a row, titled from its filename. Drop on a row to attach to that row&nbsp;instead.</p>
+              </div>
             )}
           </div>
-        </>
+          {draft.preview && !restoring && <BatchPreviewPanel row={focusRow && hasContent(focusRow) ? focusRow : null} n={focusN} />}
+        </div>
+      )}
+
+      {/* The focused cell's line: what is wrong and the way out; a row
+          selection's actions; what a drop or a run just did. Always mounted
+          at one height. */}
+      {view === "grid" && (
+        <div id={hintId} aria-live="polite" data-part="line" className="bleed shrink-0 h-10 flex items-center gap-2 border-t border-border text-xs">
+          {restoring ? null : drag?.row ? (
+            <span className="min-w-0 truncate text-ink">Drop to attach to row {dragRowN}: a PDF becomes its Document, anything else a supporting file.</span>
+          ) : selectedRows.length ? (
+            <>
+              <span className="font-medium text-ink tabular-nums whitespace-nowrap">{plural(selectedRows.length, "row")} selected</span>
+              <span className="relative">
+                <button type="button" aria-haspopup="menu" aria-expanded={menu === "move"} onClick={() => setMenu((m) => (m === "move" ? null : "move"))} className={`${LINE_BUTTON} inline-flex items-center gap-1 bg-warm text-ink hover:bg-parchment`}>
+                  Move to <ChevronDown size={11} aria-hidden />
+                </button>
+                {menu === "move" && (
+                  <div
+                    role="menu"
+                    aria-label="Move rows to a template"
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMenu(null);
+                      }
+                    }}
+                    className={`absolute bottom-full start-0 mb-1.5 z-30 w-56 ${MENU}`}
+                  >
+                    {otherTabs.length > 0 && (
+                      <>
+                        <p className="px-2.5 pt-1.5 pb-1">
+                          <SectionLabel as="span">In this batch</SectionLabel>
+                        </p>
+                        {otherTabs.map((t, i) => (
+                          <button key={t} type="button" role="menuitem" autoFocus={i === 0} onClick={() => requestMove(t)} className={MENU_ITEM}>
+                            <span aria-hidden className="w-2 h-2 rounded-[2px]" style={{ backgroundColor: targetColor(t) }} />
+                            <span className="truncate">{typeName(t)}</span>
+                            <span className="ms-auto text-meta text-ink-tertiary whitespace-nowrap">{plural(totals.perTab.get(t)?.n ?? 0, "row")}</span>
+                          </button>
+                        ))}
+                        <div className="my-1 h-px bg-border-soft" aria-hidden />
+                      </>
+                    )}
+                    {moveExtras.map((t, i) => (
+                      <button key={t} type="button" role="menuitem" autoFocus={!otherTabs.length && i === 0} onClick={() => requestMove(t)} className={MENU_ITEM}>
+                        <span aria-hidden className="w-2 h-2 rounded-[2px]" style={{ backgroundColor: targetColor(t) }} />
+                        <span className="truncate">{typeName(t)}</span>
+                      </button>
+                    ))}
+                    <button type="button" role="menuitem" onClick={() => { setMenu(null); setPick("move"); }} className={MENU_ITEM}>
+                      <span aria-hidden className="w-2" />
+                      All templates…
+                    </button>
+                  </div>
+                )}
+              </span>
+              <button type="button" onClick={() => removeRows(new Set(selectedRows.map((r) => r.key)))} className={`${LINE_BUTTON} bg-warm text-ink hover:bg-parchment`}>
+                Remove
+              </button>
+              <button type="button" onClick={() => setSelected(new Set())} className={`${LINE_BUTTON} text-ink-secondary hover:bg-warm`}>
+                Clear
+              </button>
+            </>
+          ) : notice?.tone === "err" ? (
+            <>
+              <CircleX size={14} aria-hidden className="shrink-0 text-seal-label" />
+              <span className="min-w-0 truncate text-seal-label font-medium">{notice.text}</span>
+            </>
+          ) : notice?.tone === "ok" ? (
+            <>
+              <CircleCheck size={14} aria-hidden className="shrink-0 text-success" />
+              <span className="min-w-0 truncate text-ink">{notice.text}</span>
+              {notice.batchId && (
+                <button type="button" onClick={() => store.set(showBatchAtom, notice.batchId!)} className={`${LINE_BUTTON} bg-warm text-ink hover:bg-parchment`}>
+                  Show them
+                </button>
+              )}
+            </>
+          ) : focusRow && focusColumn && (focusInfo?.message || focusCheck?.status?.kind === "refused") ? (
+            <>
+              <span className="min-w-0 truncate text-ink">
+                <span className="text-ink-tertiary">
+                  Row {focusN}, {focusColumn.label}:
+                </span>{" "}
+                {focusInfo?.message ?? `this row was not created. ${focusCheck?.status?.kind === "refused" ? focusCheck.status.reason : ""}`}
+              </span>
+              {focusInfo?.actions?.map((a) => (
+                <button
+                  key={`${a.kind}:${a.label}`}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => runAction(a)}
+                  className={`${LINE_BUTTON} ${a.adds ? "text-carbon-label hover:bg-warm" : "bg-warm text-ink hover:bg-parchment"}`}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </>
+          ) : notice ? (
+            <span className="min-w-0 truncate text-ink">{notice.text}</span>
+          ) : (
+            <span className="text-ink-tertiary">{filled ? "" : "Type in the grid, paste rows copied from a spreadsheet, or drop files: one row per file."}</span>
+          )}
+        </div>
+      )}
+      {view === "grid" && <CountStrip items={counts} label="What Create will do" className="bleed" />}
+
+      {pick && (
+        <CreateEntityDialog
+          types={types}
+          recent={recents}
+          title={pick === "tab" ? "Add a template" : `Move ${plural(selectedRows.length, "row")}`}
+          subtitle={pick === "tab" ? "its rows get a tab of their own" : "choose their template"}
+          onChoose={(t) => (pick === "tab" ? addTab(t) : requestMove(t))}
+          onClose={() => setPick(null)}
+        />
       )}
       <ConfirmDialog
-        open={confirmClose}
-        title={closePrompt}
-        message="Nothing in the grid has been created yet."
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
-        variant="danger"
+        open={!!pendingMove}
+        title={`Move to ${pendingMove ? typeName(pendingMove.typeId) : "this template"}?`}
+        message={`It has no column for ${pendingMove?.dropped.join(", ")}, so ${
+          pendingMove && pendingMove.dropped.length === 1 ? "that column's values are" : "those columns' values are"
+        } dropped from the moved rows. Everything the two templates share stays. Undo brings them back.`}
+        confirmLabel="Move rows"
+        cancelLabel="Keep them here"
         onConfirm={() => {
-          setConfirmClose(false);
-          onClose();
+          const t = pendingMove!.typeId;
+          setPendingMove(null);
+          moveRows(t);
         }}
-        onCancel={() => setConfirmClose(false)}
-      />
-      <ConfirmDialog
-        open={!!pendingType}
-        title={`Change to ${types.find((t) => t.id === pendingType?.typeId)?.name ?? "this template"}?`}
-        message={`It has no column for ${pendingType?.dropped.join(", ")}, so ${
-          pendingType && pendingType.dropped.length === 1 ? "that column's values are" : "those columns' values are"
-        } dropped. Everything the two templates share stays. Undo brings them back.`}
-        confirmLabel="Change template"
-        cancelLabel="Keep this template"
-        onConfirm={() => {
-          const t = pendingType!.typeId;
-          setPendingType(null);
-          switchType(t);
-        }}
-        onCancel={() => setPendingType(null)}
+        onCancel={() => setPendingMove(null)}
       />
     </Modal>
+  );
+}
+
+const NONE: string[] = [];
+const EMPTY_CHECK: RowCheck = { filled: false, status: null, infos: {} };
+
+/** The toolbar's upload readout, in a fixed slot: "Uploading 9 of 17" and a
+ *  bar, then "17 files uploaded", or "1 upload failed" in seal. Empty with no
+ *  files. It reads the queue itself, so its ticks redraw nothing else. */
+function UploadReadout({ rows }: { rows: BatchRow[] }) {
+  const staged = useAtomValue(stagedStatesAtom);
+  const files = rows.flatMap((r) => [...(r.doc ? [r.doc] : []), ...(r.files ?? [])]);
+  const states = files.map((f) => staged.get(f.key));
+  const failed = states.filter((s) => !s || s.state === "failed" || s.state === "missing").length;
+  const done = states.filter((s) => s?.state === "uploaded").length;
+  const percent = files.length ? Math.round(states.reduce((a, s) => a + (s?.percent ?? 0), 0) / files.length) : 0;
+  return (
+    <span role="status" data-part="upload-readout" className={`w-[11rem] shrink-0 flex items-center justify-end gap-2 text-meta tabular-nums ${failed ? "text-seal-label font-medium" : "text-ink-tertiary"}`}>
+      {!files.length ? null : failed ? (
+        `${plural(failed, "upload")} failed`
+      ) : done === files.length ? (
+        `${plural(files.length, "file")} uploaded`
+      ) : (
+        <>
+          Uploading {done} of {files.length}
+          <span aria-hidden className="w-12 h-1.5 rounded-full bg-vellum overflow-hidden">
+            <span className="block h-full rounded-full bg-carbon" style={{ width: `${percent}%` }} />
+          </span>
+        </>
+      )}
+    </span>
   );
 }
