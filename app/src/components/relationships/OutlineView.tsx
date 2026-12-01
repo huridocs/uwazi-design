@@ -319,7 +319,9 @@ function SubGroupItem({
   defaultOpen: boolean;
 }) {
   const key = `${parent}#${sub.templateId}`;
-  const [open, setOpen] = useState(defaultOpen);
+  // Expand all and Collapse all reach it, the ones R7 closed included.
+  const { expanded: open, toggle, obeyed } = useGroupExpansion({ defaultExpanded: defaultOpen });
+  const { compact, onDelete } = useEnv();
   const lang = useAtomValue(languageAtom);
   const color = getEntityType(sub.templateId)?.color;
   const span = useMemo(() => rowSpan(sub.rows, lang, dates), [sub.rows, lang, dates]);
@@ -334,25 +336,31 @@ function SubGroupItem({
           data-line
           data-part="subgroup-header"
           data-toggle-for={key}
-          onClick={() => setOpen((v) => !v)}
-          className="flex items-center gap-2 h-8 ps-4 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors"
+          onClick={toggle}
+          className="flex items-center gap-2 h-8 ps-4 pe-1 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors"
         >
           <Chevron open={open} />
           <span aria-hidden className="w-2 h-2 rounded-[2px] shrink-0" style={{ backgroundColor: color ?? "var(--text-muted)" }} />
           <span className="min-w-0 truncate text-xs font-medium text-ink-secondary">{sub.label}</span>
           <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{sub.rows.length.toLocaleString()}</span>
           {span && (
-            <span data-part="subgroup-span" className="ms-auto shrink-0 pe-1 text-meta text-ink-tertiary tabular-nums whitespace-nowrap">
+            <span data-part="subgroup-span" className="ms-auto shrink-0 text-meta text-ink-tertiary tabular-nums whitespace-nowrap">
               {span}
             </span>
           )}
+          {/* The rows' pin and delete slots, so the range sits over their
+              date column. Phones draw neither on the line. */}
+          {span && !compact && <span aria-hidden className="w-6 shrink-0" />}
+          {span && !compact && onDelete && <span aria-hidden className="w-5 shrink-0" />}
         </div>
       }
     >
       {open && (
-        <ul role="group">
-          <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" dates={dates} firstRows={firstRows} inverse={inverse} />
-        </ul>
+        <ObeyedCommandContext.Provider value={obeyed}>
+          <ul role="group">
+            <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" dates={dates} firstRows={firstRows} inverse={inverse} />
+          </ul>
+        </ObeyedCommandContext.Provider>
       )}
     </TreeItem>
   );
@@ -597,7 +605,9 @@ function RowItem({
   const [open, setOpen] = useState(false);
   const together = row.hub !== undefined && row.hub.rule === "none";
   const entity = getEntity(row.entityId);
-  const title = together ? "" : (entity?.title ?? "Unknown entity");
+  // A field's record the collection does not have: its stored label.
+  const outside = !together && !entity && !!row.label;
+  const title = together ? "" : (entity?.title ?? row.label ?? "Unknown entity");
   const color = entity ? getEntityType(entity.typeId)?.color : undefined;
   const dated = together || dates === "none" ? undefined : firstDate(row.entityId, lang);
   // A timed title that already says its time ("Taxi dash video · 22:09:50")
@@ -613,7 +623,7 @@ function RowItem({
   const key = row.key;
   const name = together
     ? `Listed together with ${row.hub!.otherIds.map((id) => getEntity(id)?.title ?? "Unknown entity").join(", ")}`
-    : `${title}${ends ? `, ${ends.toLocaleLowerCase()}` : ""}${row.verification ? `, ${row.verification === "mixed" ? "mixed status" : row.verification.replace("-", " ")}` : ""}${n > 1 ? `, ${n} references` : ""}`;
+    : `${title}${outside ? ", not in this collection" : ""}${ends ? `, ${ends.toLocaleLowerCase()}` : ""}${row.verification ? `, ${row.verification === "mixed" ? "mixed status" : row.verification.replace("-", " ")}` : ""}${n > 1 ? `, ${n} references` : ""}`;
   return (
     <TreeItem
       itemKey={key}
@@ -656,7 +666,14 @@ function RowItem({
                 style={{ backgroundColor: color ?? "var(--text-muted)" }}
               />
               {/* Phones and narrow panes: the title wraps to a second line
-                  before it truncates. */}
+                  before it truncates. A record not in the collection has
+                  nothing to preview: its stored label, plain. */}
+              {outside ? (
+                <span data-part="row-title" title={title} className="min-w-0 flex-1 truncate text-sm text-ink-secondary @max-md:whitespace-normal @max-md:line-clamp-2">
+                  {noStrayWords(title)}
+                  <span className="ms-2 text-xs text-ink-tertiary">not in this collection</span>
+                </span>
+              ) : (
               <button
                 type="button"
                 tabIndex={-1}
@@ -675,6 +692,7 @@ function RowItem({
                   {noStrayWords(title).replace(/ · /g, "\u00a0· ")}
                 </span>
               </button>
+              )}
             </>
           )}
           <span
@@ -695,7 +713,7 @@ function RowItem({
             )}
           </span>
           {/* Phones: the pin is in the opened row only. */}
-          {!together && (!compact || (open && opens)) && <PinToggle entityId={row.entityId} title={title} reveal />}
+          {!together && !outside && (!compact || (open && opens)) && <PinToggle entityId={row.entityId} title={title} reveal />}
           <DeleteButton refId={row.refs.length === 1 && row.ownRefs.length === 1 ? row.refs[0].id : undefined} label={`Delete relationship with ${title || "these records"}`} />
         </div>
       }

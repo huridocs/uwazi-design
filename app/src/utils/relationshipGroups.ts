@@ -19,10 +19,10 @@
  *      as in 2 (by the type's name, outgoing first);
  *   4. the same for a generic type (`isGeneric`: "Cites", "Relacionado a"),
  *      both ends in one group under the type's name, rows from the other end
- *      marked (`OutlineRow.direction`);
+ *      marked (`OutlineRow.direction`), by reference count, never split by
+ *      template; then "No relationship type", a generic group too;
  *   5. "Listed together with": hubs whose centre cannot be resolved;
- *   6. "Without a relationship type";
- *   7. "Role not recorded": an untyped link whose type the import lost
+ *   6. "Role not recorded": an untyped link whose type the import lost
  *      (`roleLost`), for records no other group lists.
  *
  * Hub centres: field ownership first (one member's template declares a
@@ -58,6 +58,9 @@ export interface OutlineContext {
   inverseLabel?: (relationType: string) => string | undefined;
   /** The type's name says nothing about the role ("Cites"). */
   isGeneric?: (relationType: string) => boolean;
+  /** Whether the collection has this record. Without it every record is
+   *  taken as known. */
+  knows?: (entityId: string) => boolean;
   /** A record's relationship fields as its Metadata holds them. Without it
    *  (or for a record it returns nothing for), a field holds the references
    *  its type matches. */
@@ -79,6 +82,9 @@ export interface OutlineField {
   typeId?: string;
   /** The connected records, as Metadata lists them. */
   ids: string[];
+  /** The field's stored labels, by id: what a record not in the collection
+   *  is called. */
+  labels?: Record<string, string>;
   /** `ids` is a capped slice of a larger set: the field's references of its
    *  type decide instead. */
   capped?: boolean;
@@ -120,6 +126,8 @@ export interface OutlineRow {
    *  other end (`incoming`) or run both ways. Unset when they all leave the
    *  focused record. */
   direction?: "incoming" | "both";
+  /** A field's stored label for a record the collection does not have. */
+  label?: string;
 }
 
 export interface OutlineSubGroup {
@@ -297,7 +305,8 @@ function place(
   if (ctx.isUntyped(rt)) {
     if (ctx.roleLost?.(ref as Reference))
       return { key: "role-lost", kind: "role-lost", label: "Role not recorded", ...(ctx.roleLostNote ? { note: ctx.roleLostNote } : {}), order: [5] };
-    return { key: "untyped", kind: "untyped", label: "Without a relationship type", order: [4] };
+    // As a generic type's group: it says nothing about the role either.
+    return { key: "untyped", kind: "untyped", label: "No relationship type", order: [GENERIC_ORDER, 1] };
   }
   const typeId = ctx.typeIdOf(rt);
   const fTpl = ctx.templateOf(ctx.focusedId);
@@ -420,6 +429,7 @@ export function outlineGroups(
   const fields = ctx.fieldsOf?.(F);
   const ownFields = !!fields;
   const fieldGroups: { p: Placement; typeIds: Set<string>; ids: Set<string>; capped: boolean; content: Set<string> }[] = [];
+  const storedLabels = new Map<string, string>();
   if (fields) {
     const byKey = new Map<string, (typeof fieldGroups)[number]>();
     fields.forEach((f, i) => {
@@ -432,6 +442,7 @@ export function outlineGroups(
       }
       if (f.typeId) fg.typeIds.add(f.typeId);
       for (const id of f.ids) fg.ids.add(id);
+      for (const [id, l] of Object.entries(f.labels ?? {})) storedLabels.set(id, l);
       if (f.capped) fg.capped = true;
       fg.content.add(f.content ?? "");
     });
@@ -545,9 +556,19 @@ export function outlineGroups(
   const tplName = (id: string) => ctx.templates.find((t) => t.id === id)?.name ?? "Not in this collection";
 
   const out: (OutlineGroup & { sortName?: string; template?: string })[] = [...groups.values()].map((g) => {
-    const rows = sortRows([...g.rows.values()]);
-    const generic = g.key.startsWith("generic:");
-    const inverse = generic ? ctx.inverseLabel?.(g.key.slice("generic:".length)) : undefined;
+    const isGeneric = g.key.startsWith("generic:") || g.key === "untyped";
+    // A generic group reads by how much links each record, then its title.
+    const rows = isGeneric && !opts.sort ? [...g.rows.values()] : sortRows([...g.rows.values()]);
+    if (isGeneric && !opts.sort) {
+      for (const row of rows) {
+        row.verification = statusOf(row.refs);
+        row.weight = weightOf(row.refs, ctx);
+      }
+      rows.sort((a, b) => b.ownRefs.length - a.ownRefs.length || titleCmp(a, b));
+    } else if (isGeneric && opts.sort === "status") rows.sort((a, b) => b.ownRefs.length - a.ownRefs.length || titleCmp(a, b));
+    const generic = isGeneric;
+    const inverse = g.key.startsWith("generic:") ? ctx.inverseLabel?.(g.key.slice("generic:".length)) : undefined;
+    for (const row of rows) if (ctx.knows && !ctx.knows(row.entityId) && storedLabels.has(row.entityId)) row.label = storedLabels.get(row.entityId);
     if (generic)
       for (const row of rows) {
         const ins = row.refs.filter((r) => r.direction === "incoming").length;
@@ -557,7 +578,8 @@ export function outlineGroups(
     const tpls = new Set(rows.map((r) => ctx.templateOf(r.entityId) ?? ""));
     let subGroups: OutlineSubGroup[] | undefined;
     const merged = g.sources.size > 1;
-    if (g.kind !== "together" && tpls.size > 1 && (merged || rows.length > SUBGROUP_THRESHOLD)) {
+    // A generic group is never split by template: it is one list to scan.
+    if (!isGeneric && g.kind !== "together" && tpls.size > 1 && (merged || rows.length > SUBGROUP_THRESHOLD)) {
       const by = new Map<string, OutlineRow[]>();
       for (const r of rows) {
         const t = ctx.templateOf(r.entityId) ?? "";
@@ -607,10 +629,13 @@ export function outlineGroups(
 
   // Types by their own name, each outgoing group before its incoming one;
   // generic types the same, after them.
+  // "No relationship type" after the generic types.
   out.sort((a, b) =>
-    (a.order[0] === 2 || a.order[0] === GENERIC_ORDER) && a.order[0] === b.order[0]
+    a.order[0] === 2 && b.order[0] === 2
       ? (a.sortName ?? a.label).localeCompare(b.sortName ?? b.label) || a.order[1] - b.order[1]
-      : cmp(a.order, b.order),
+      : a.order[0] === GENERIC_ORDER && b.order[0] === GENERIC_ORDER
+        ? a.order[1] - b.order[1] || (a.sortName ?? a.label).localeCompare(b.sortName ?? b.label)
+        : cmp(a.order, b.order),
   );
   return {
     groups: out.map(({ sortName: _s, template: _t, ...g }) => g),

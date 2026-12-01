@@ -27,6 +27,7 @@ export function outlineContextFor(focusedId: string, all: Reference[], ownRefs?:
     templates,
     templateOf: (id) => getEntity(id)?.typeId,
     titleOf: (id) => getEntity(id)?.title ?? "Unknown entity",
+    knows: (id) => !!getEntity(id),
     typeIdOf: (type) => relationTypeIdOf(corpus, type),
     typeLabel: (type) => relationDisplayLabel(type),
     inverseLabel: (type) => relationInverseLabel(corpus, type),
@@ -74,6 +75,7 @@ function fieldsOf(
       label: f.label,
       typeId: p.relationType ?? relationTypeIdOf(corpus, f.relationType),
       ids,
+      ...(f.connectedLabels ? { labels: f.connectedLabels } : {}),
       ...(f.totalConnected !== undefined && f.totalConnected > f.connectedEntityIds.length ? { capped: true } : {}),
       ...(p.content ? { content: p.content } : {}),
     });

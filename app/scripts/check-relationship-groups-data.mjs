@@ -14,13 +14,16 @@ import { readFileSync } from "node:fs";
  *    ("Documentos de este mecanismo", N2); the links whose role the import
  *    lost are last, "Role not recorded" (N4), 1,066 records no other group
  *    lists (R1). In the view, sub-groups past the first two open closed
- *    (R7), a sub-group header prints its date range, and on Argentina's
- *    second hop "+N" follows the last title (R5).
+ *    (R7) and Expand all opens them, a sub-group header prints its date
+ *    range over the rows' date column, and on Argentina's second hop "+N"
+ *    follows the last title (R5).
  *  - Sample, Case 11.137 (La Tablada): People involved, Rights invoked and
  *    Related cases hold exactly Metadata's records (N3), Role is no group of
  *    its own, and every field group is above every type group. Cites,
  *    Mentions, Refers to and Relates to are generic (R2): one group each,
- *    both ends, after every specific group, rows from the other end marked.
+ *    both ends, after every specific group, rows from the other end marked,
+ *    never split by template; "No relationship type" follows them, generic
+ *    too (iteration 4).
  *  - Vegas, Volley 5: "Captured in" one level, one row per recording (42)
  *    holding the 44 references. In the view, a row whose title carries its
  *    time prints no time (R4).
@@ -205,6 +208,18 @@ function parity(where, g, metadata, label) {
   const docSubs = subs.slice(0, 5);
   check("Corte IDH view", docSubs.map(([, e]) => e).join(",") === "true,true,false,false,false", `sub-groups open: ${docSubs.map(([l, e]) => `${l} ${e}`).join(", ")}`);
   check("Corte IDH view", docSubs[0]?.[2] === "1988–2021", `Resolución de la CorteIDH spans ${docSubs[0]?.[2]}`);
+  // The range's end lines up with the rows' dates under it.
+  const edges = await p.evaluate(() => {
+    const span = document.querySelector("[data-part=subgroup-span]");
+    const sub = span?.closest("[role=treeitem]");
+    const date = sub?.querySelector("[data-part=row] [data-part=facts] > span");
+    return span && date ? [Math.round(span.getBoundingClientRect().right), Math.round(date.getBoundingClientRect().right)] : null;
+  });
+  check("Corte IDH view", !!edges && Math.abs(edges[0] - edges[1]) <= 2, `range ends at ${edges?.[0]}, the rows' date at ${edges?.[1]}`);
+  await p.getByText("Expand all", { exact: true }).click();
+  await p.waitForTimeout(400);
+  const openAll = await p.locator('[data-part="rows"] > [role="treeitem"][aria-level="2"]:has(> [data-part="subgroup-header"])').evaluateAll((els) => els.slice(0, 5).map((el) => el.getAttribute("aria-expanded")));
+  check("Corte IDH view", openAll.every((x) => x === "true"), `after Expand all: ${openAll.join(",")}`);
   // R5: on Argentina's second hop, "+N" follows the last title.
   await p.locator('[data-part="row"]:has-text("Argentina") [data-toggle-for]').first().click();
   await p.waitForSelector('[data-part="opened"]');
@@ -216,6 +231,14 @@ function parity(where, g, metadata, label) {
     }),
   );
   check("Corte IDH view", gaps.length > 0 && gaps.every((x) => x >= 0 && x <= 8), `"+N" sits ${gaps.join(", ")} px after the last title`);
+  // Collapse all closes every group, sub-groups with them.
+  await p.getByText("Collapse all", { exact: true }).click();
+  await p.waitForTimeout(400);
+  const shut = await p.evaluate(() => ({
+    open: document.querySelectorAll('[data-component="OutlineView"] [role="treeitem"][aria-expanded="true"]').length,
+    subs: document.querySelectorAll('[data-part="subgroup-header"]').length,
+  }));
+  check("Corte IDH view", shut.open === 0 && shut.subs === 0, `after Collapse all: ${shut.open} open items, ${shut.subs} sub-groups drawn`);
   await p.context().close();
 }
 {
@@ -228,7 +251,8 @@ function parity(where, g, metadata, label) {
   const firstType = g.findIndex((x) => x.kind === "type");
   check("La Tablada", lastField >= 0 && firstType > lastField, `fields end at ${lastField}, types start at ${firstType}`);
   const generic = g.filter((x) => x.generic).map((x) => x.label);
-  check("La Tablada", generic.join(", ") === "Cites, Mentions, Refers to, Relates to", `generic groups: ${generic.join(", ")}`);
+  check("La Tablada", generic.join(", ") === "Cites, Mentions, Refers to, Relates to, No relationship type", `generic groups: ${generic.join(", ")}`);
+  check("La Tablada", g.filter((x) => x.generic).every((x) => !x.sub), "no generic group is split by template");
   const firstGeneric = g.findIndex((x) => x.generic);
   const lastSpecific = g.map((x) => !x.generic && (x.kind === "field" || x.kind === "listed" || x.kind === "type")).lastIndexOf(true);
   check("La Tablada", firstGeneric > lastSpecific, `specific groups end at ${lastSpecific}, generic start at ${firstGeneric}`);

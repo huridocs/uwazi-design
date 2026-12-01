@@ -49,6 +49,8 @@ const templateOf: Record<string, string> = {
 /** A stored edge, as `referencesFor` turns it for each end. */
 type Edge = { from: string; to: string; type: string; hub?: string; v?: Reference["verification"] };
 interface WorldOpts {
+  /** Records the collection has; others are "not in this collection". */
+  known?: string[];
   inverses?: Record<string, string>;
   fields?: Record<string, OutlineField[]>;
   roleLost?: boolean;
@@ -87,6 +89,7 @@ function world(edges: Edge[], o: WorldOpts = {}) {
     ...(o.fields ? { fieldsOf: (id: string) => o.fields![id] } : {}),
     ...(o.roleLost ? { roleLost: (r: Reference) => !!r.hubId, roleLostNote: "Not kept" } : {}),
     ...(o.generic ? { isGeneric: (t: string) => o.generic!.includes(t) } : {}),
+    ...(o.known ? { knows: (id: string) => o.known!.includes(id) } : {}),
   });
   return (focusedId: string) => outlineGroups(refsOf(focusedId), ctx(focusedId));
 }
@@ -113,7 +116,7 @@ test("own fields in template order, then other templates' fields, then types, th
     "Event · via Involved: ev1",
     "Mentions: a",
     "Organisation · via Mentions: b",
-    "Without a relationship type: c",
+    "No relationship type: c",
   ]);
 });
 
@@ -194,7 +197,7 @@ test("an untyped link whose role the import lost goes last, under its own name",
     ],
     { roleLost: true },
   )("oli");
-  assert.deepEqual(summary(r), ["Member of: uml", "Without a relationship type: b", "Role not recorded: a"]);
+  assert.deepEqual(summary(r), ["Member of: uml", "No relationship type: b", "Role not recorded: a"]);
   assert.equal(r.groups[2].note, "Not kept");
 });
 
@@ -239,7 +242,7 @@ test("a generic type's two ends are one group, after every specific group, rows 
     "Event · via Mentions: ev1",
     "Zeal: uml",
     "Cites: c,a,b",
-    "Without a relationship type: dahal",
+    "No relationship type: dahal",
   ]);
   const cites = r.groups[2];
   assert.equal(cites.generic, true);
@@ -331,4 +334,31 @@ test("a group mixing templates splits by template past twelve rows", () => {
   for (let i = 0; i < 7; i++) templateOf[`o${i}`] = "org";
   const g = world(edges)("oli").groups[0];
   assert.deepEqual(g.subGroups?.map((s) => [s.label, s.rows.length]), [["Person", 7], ["Organisation", 7]]);
+});
+
+test("a generic group is one list by reference count, and No relationship type is generic, after the generic types", () => {
+  const edges: Edge[] = [];
+  for (let i = 0; i < 7; i++) edges.push({ from: "oli", to: `p${i}`, type: "cites" });
+  for (let i = 0; i < 7; i++) edges.push({ from: "oli", to: `o${i}`, type: "cites" });
+  edges.push({ from: "oli", to: "o3", type: "cites" }, { from: "o3", to: "oli", type: "cites" });
+  edges.push({ from: "oli", to: "b", type: "no_label" }, { from: "oli", to: "uml", type: "zeal" });
+  for (let i = 0; i < 7; i++) templateOf[`p${i}`] = "person";
+  for (let i = 0; i < 7; i++) templateOf[`o${i}`] = "org";
+  const r = world(edges, { generic: ["cites"] })("oli");
+  assert.deepEqual(r.groups.map((g) => g.label), ["Zeal", "Cites", "No relationship type"]);
+  const cites = r.groups[1];
+  // 14 rows over two templates: not split.
+  assert.equal(cites.subGroups, undefined);
+  assert.equal(cites.rows[0].entityId, "o3");
+  assert.equal(r.groups[2].generic, true);
+});
+
+test("a field record the collection does not have carries the field's stored label", () => {
+  const fields: Record<string, OutlineField[]> = {
+    oli: [{ name: "member_of", label: "Member of", typeId: "member_of", ids: ["uml", "ghost"], labels: { ghost: "Old party" }, content: "org" }],
+  };
+  const r = world([{ from: "oli", to: "uml", type: "member_of" }], { fields, known: ["oli", "uml"] })("oli");
+  const rows = r.groups[0].rows;
+  assert.equal(rows.find((x) => x.entityId === "ghost")?.label, "Old party");
+  assert.equal(rows.find((x) => x.entityId === "uml")?.label, undefined);
 });
