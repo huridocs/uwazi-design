@@ -9,6 +9,7 @@ import {
   unregisterRelationType,
 } from "../data/references";
 import { readSampleRegistry } from "../data/sampleRelationTypesStore";
+import { RELATION_TYPE_INVERSES } from "../data/relationTypeInverses";
 import { focusedEntityIdAtom } from "./focusedEntity";
 import { isCejilEntity, cejilReferencesFor } from "../data/cejil/profile";
 import { isTravesiaEntity, travesiaReferencesFor } from "../data/travesia/profile";
@@ -20,7 +21,10 @@ import { isVegasEntity, vegasReferencesFor } from "../data/vegas/profile";
    (`data/sampleRelationTypesStore.ts`). At load the saved list replaces the
    seed list, in the atom and in the static mirror, and references a delete
    moved carry their new type. The seed is kept for Reset demo data. */
-export const SEED_RELATION_TYPES: RelationTypeDef[] = initialRelationTypes.map((t) => ({ ...t }));
+const SAMPLE_INVERSES = RELATION_TYPE_INVERSES.mock ?? {};
+const withSeedInverse = (t: { id: RelationType; label: string }): RelationTypeDef =>
+  SAMPLE_INVERSES[t.id] ? { ...t, inverseLabel: SAMPLE_INVERSES[t.id] } : { ...t };
+export const SEED_RELATION_TYPES: RelationTypeDef[] = initialRelationTypes.map(withSeedInverse);
 export const SEED_REFERENCE_TYPES = new Map(initialRefs.map((r) => [r.id, r.relationType]));
 const savedRegistry = (() => {
   const saved = readSampleRegistry();
@@ -28,9 +32,11 @@ const savedRegistry = (() => {
   // Seed types added in a later build than the save are new, not deleted:
   // they join the saved list at their seed position.
   const known = new Set(saved.seedIds);
-  const types = [...saved.types];
+  // A save from before inverse labels existed has no `inverseLabel` key: the
+  // seed's applies. A cleared one is saved as "".
+  const types: RelationTypeDef[] = saved.types.map((t) => ("inverseLabel" in t ? { ...t } : withSeedInverse(t)));
   initialRelationTypes.forEach((t, i) => {
-    if (!known.has(t.id) && !types.some((x) => x.id === t.id)) types.splice(Math.min(i, types.length), 0, { ...t });
+    if (!known.has(t.id) && !types.some((x) => x.id === t.id)) types.splice(Math.min(i, types.length), 0, withSeedInverse(t));
   });
   return { ...saved, types };
 })();
@@ -144,9 +150,12 @@ export const scopedReferencesAtom = atom(
 export interface RelationTypeDef {
   id: RelationType;
   label: string;
+  /** The name from the other end ("Succeeded by" for "Succeeded"): what an
+   *  incoming group is called. Prototype only; Uwazi stores one `type`. */
+  inverseLabel?: string;
 }
 export const relationTypesAtom = atom<RelationTypeDef[]>(
-  savedRegistry ? savedRegistry.types.map((t) => ({ ...t })) : initialRelationTypes.map((t) => ({ ...t })),
+  savedRegistry ? savedRegistry.types.map((t) => ({ ...t })) : SEED_RELATION_TYPES.map((t) => ({ ...t })),
 );
 
 /** Open-state for the Manage Relationship Types modal. */

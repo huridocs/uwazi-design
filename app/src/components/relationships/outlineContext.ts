@@ -1,12 +1,16 @@
+import { getDefaultStore } from "jotai";
 import type { Reference } from "../../data/references";
 import { NO_LABEL_RELATION_TYPE } from "../../data/references";
 import { entityCorpusOf, getEntity } from "../../data/entities";
+import { getEntityProfile } from "../../data/entityProfiles";
+import type { RelationshipMetadataField } from "../../data/metadata";
 import { templatesMirror } from "../../data/templates/mirror";
 import { referencesFor } from "../../atoms/references";
-import { relationTypeIdOf } from "../../atoms/relationTypes";
+import { relationInverseLabel, relationTypeIdOf } from "../../atoms/relationTypes";
+import { languageAtom } from "../../atoms/language";
 import { relationDisplayLabel } from "../../utils/inheritance";
 import { isContested } from "../../utils/refEvidence";
-import type { OutlineContext } from "../../utils/relationshipGroups";
+import type { OutlineContext, OutlineField } from "../../utils/relationshipGroups";
 
 /** What the outline's grouping (`utils/relationshipGroups.ts`) reads about the
  *  collection, for one record. `all` is the Sample's live reference corpus;
@@ -17,21 +21,61 @@ export function outlineContextFor(focusedId: string, all: Reference[], ownRefs?:
   const corpus = entityCorpusOf(focusedId);
   const cache = new Map<string, Reference[]>();
   if (ownRefs) cache.set(focusedId, ownRefs);
+  const templates = templatesMirror(corpus);
   return {
     focusedId,
-    templates: templatesMirror(corpus),
+    templates,
     templateOf: (id) => getEntity(id)?.typeId,
     titleOf: (id) => getEntity(id)?.title ?? "Unknown entity",
     typeIdOf: (type) => relationTypeIdOf(corpus, type),
     typeLabel: (type) => relationDisplayLabel(type),
+    inverseLabel: (type) => relationInverseLabel(corpus, type),
     // CEJIL's adapter writes "related" for a relationship stored with no type
     // (`cejilReferencesFor`); its registry has no such type.
     isUntyped: (type) => type === NO_LABEL_RELATION_TYPE || (corpus === "cejil" && type === "related"),
+    // Every CEJIL link is a collapsed hub edge, and the import kept only the
+    // `to` member's role: an untyped one had a role in Uwazi that is gone.
+    roleLost: (ref) => corpus === "cejil" && ref.relationType === "related" && !!ref.hubId,
+    roleLostNote: "The CEJIL import did not keep this relationship's role",
     referencesOf: (id) => {
       let hit = cache.get(id);
       if (!hit) cache.set(id, (hit = referencesFor(id, all)));
       return hit;
     },
+    fieldsOf: (id) => fieldsOf(id, templates, corpus),
     isContested,
   };
+}
+
+/** A record's relationship fields as its Metadata tab holds them, in template
+ *  order. Only the fields its template declares: a derived field (the
+ *  Sample's Judges, reached through the case's Judgments) lists records the
+ *  record has no link to. */
+function fieldsOf(
+  id: string,
+  templates: ReturnType<typeof templatesMirror>,
+  corpus: ReturnType<typeof entityCorpusOf>,
+): OutlineField[] | undefined {
+  const typeId = getEntity(id)?.typeId;
+  const template = templates.find((t) => t.id === typeId);
+  if (!template) return undefined;
+  const props = template.properties.filter((p) => p.type === "relationship");
+  const lang = getDefaultStore().get(languageAtom);
+  const shown = getEntityProfile(id).metadata[lang].filter((f): f is RelationshipMetadataField => f.type === "relationship");
+  const out: OutlineField[] = [];
+  for (const p of props) {
+    const f = shown.find((x) => x.id === p.name || x.keyAliases?.includes(p.name));
+    if (!f) continue;
+    const ids = f.connectedEntityIds.filter((x) => x !== id);
+    out.push({
+      name: p.name,
+      ...(f.connectionKey ? { connectionKey: f.connectionKey } : {}),
+      label: f.label,
+      typeId: p.relationType ?? relationTypeIdOf(corpus, f.relationType),
+      ids,
+      ...(f.totalConnected !== undefined && f.totalConnected > f.connectedEntityIds.length ? { capped: true } : {}),
+      ...(p.content ? { content: p.content } : {}),
+    });
+  }
+  return out;
 }

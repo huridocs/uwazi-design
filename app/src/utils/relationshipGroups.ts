@@ -8,13 +8,19 @@
  * is `components/relationships/outlineContext.ts`.
  *
  * Group order:
- *   1. the focused record's relationship fields, in template order, by label;
- *   2. "Listed as <field> in <template>": another template's field holds the
- *      focused record (its own template first, then template order);
- *   3. types no field declares: outgoing by the type's name, incoming as
- *      "<type> · from other records" (by name, outgoing first);
+ *   1. the focused record's relationship fields, holding what Metadata holds
+ *      (`fieldsOf`), each record with its references of the field's type;
+ *   2. incoming: another template's field holds the focused record. Named by
+ *      the type's name from the other end ("Succeeded by"), else by the source
+ *      template with the field after it ("Casualty record · via Event"). Groups
+ *      of one name merge, with template sub-groups (its own template first,
+ *      then template order);
+ *   3. references no field holds: outgoing by the type's name, incoming named
+ *      as in 2 (by the type's name, outgoing first);
  *   4. "Listed together with": hubs whose centre cannot be resolved;
- *   5. "Without a relationship type".
+ *   5. "Without a relationship type";
+ *   6. "Role not recorded": an untyped link whose type the import lost
+ *      (`roleLost`).
  *
  * Hub centres: field ownership first (one member's template declares a
  * relationship field of the hub's type that reaches another member), then the
@@ -44,9 +50,38 @@ export interface OutlineContext {
   referencesOf: (entityId: string) => Reference[];
   /** Something on the other side of a link (`isContested`). */
   isContested?: (ref: Reference) => boolean;
+  /** A type's name from the other end ("Succeeded by"), if the registry has
+   *  one. */
+  inverseLabel?: (relationType: string) => string | undefined;
+  /** A record's relationship fields as its Metadata holds them. Without it
+   *  (or for a record it returns nothing for), a field holds the references
+   *  its type matches. */
+  fieldsOf?: (entityId: string) => OutlineField[] | undefined;
+  /** An untyped reference whose type the collection's import lost. */
+  roleLost?: (ref: Reference) => boolean;
+  /** The tooltip of the group those go in. */
+  roleLostNote?: string;
 }
 
-export type OutlineGroupKind = "field" | "listed" | "type" | "together" | "untyped";
+/** One relationship field of a record, as its Metadata shows it. */
+export interface OutlineField {
+  /** Template property name. */
+  name: string;
+  /** Fields sharing a connection (`connectionKey`) are one group. */
+  connectionKey?: string;
+  label: string;
+  /** Registry id of the field's type. */
+  typeId?: string;
+  /** The connected records, as Metadata lists them. */
+  ids: string[];
+  /** `ids` is a capped slice of a larger set: the field's references of its
+   *  type decide instead. */
+  capped?: boolean;
+  /** The template the field accepts, when it names one. */
+  content?: string;
+}
+
+export type OutlineGroupKind = "field" | "listed" | "type" | "together" | "untyped" | "role-lost";
 
 /** How a hub's centre was found, or `none`. */
 export type HubRule = "field" | "stored-from" | "stored-to" | "none";
@@ -87,23 +122,25 @@ export interface OutlineSubGroup {
 export interface OutlineGroup {
   key: string;
   kind: OutlineGroupKind;
-  /** "Offices held", "Listed as Succeeded", "Cites · from other records". */
+  /** "Offices held", "Succeeded by", "Casualty record". */
   label: string;
-  /** "in Person": the template of a "Listed as" group, printed quietly. */
+  /** Printed quietly after the label: "· via Event". */
   context?: string;
+  /** The header's tooltip ("Role not recorded" says why). */
+  note?: string;
   rows: OutlineRow[];
   /** Every reference in the group (the header's evidence mix and span). */
   refs: Reference[];
   /** Connected records in the group: rows, a centreless hub's members. */
   count: number;
-  /** Set when the group mixes templates and holds more than
-   *  `SUBGROUP_THRESHOLD` rows. */
+  /** Set when the group merges incoming groups of several templates, or
+   *  mixes templates and holds more than `SUBGROUP_THRESHOLD` rows. */
   subGroups?: OutlineSubGroup[];
   /** Another field that matched these references as well (the first in
-   *  template order wins). */
+   *  template order wins). Only without `fieldsOf`. */
   alsoMatched?: string[];
   /** References placed here only because the field matched the other way
-   *  round (an incoming reference under the focused template's own field). */
+   *  round. */
   againstDirection: number;
   order: number[];
 }
@@ -116,7 +153,8 @@ export interface OutlineResult {
 /** A group that mixes templates splits by template past this many rows. */
 export const SUBGROUP_THRESHOLD = 12;
 
-const FROM_OTHERS = " · from other records";
+const FROM_OTHERS = "· from other records";
+const NOT_IN_FIELD = "· not in the field";
 
 const capitalise = (s: string) => (s ? s[0].toLocaleUpperCase() + s.slice(1) : s);
 
@@ -201,19 +239,48 @@ interface Placement {
   kind: OutlineGroupKind;
   label: string;
   context?: string;
+  note?: string;
   order: number[];
+  /** Type groups: the type's own name, so a type's outgoing and incoming
+   *  groups sort together whatever the incoming one is called. */
+  sortName?: string;
   alsoMatched?: string[];
   againstDirection?: boolean;
 }
 
-/** Where one reference goes, from the focused record's side. */
+/** An incoming group: the field's (or the type's) name from the other end,
+ *  else the source template with the field after it. Keyed by the name, so
+ *  groups of one name merge across templates. */
+function incomingPlacement(
+  ctx: OutlineContext,
+  rt: string,
+  source: TemplateDef | undefined,
+  via: string,
+  order: number[],
+  kind: OutlineGroupKind,
+  sortName?: string,
+): Placement {
+  const inverse = ctx.inverseLabel?.(rt);
+  const label = inverse ? capitalise(inverse) : (source?.name ?? capitalise(ctx.typeLabel(rt)));
+  const context = inverse ? undefined : source ? `· via ${via}` : FROM_OTHERS;
+  return { key: `in:${label}|${context ?? ""}`, kind, label, ...(context ? { context } : {}), order, ...(sortName ? { sortName } : {}) };
+}
+
+/** Where one reference goes, from the focused record's side. `ownFields`:
+ *  the focused record's fields come from `fieldsOf`, so a reference its
+ *  fields did not take is not placed under its template's field. */
 function place(
-  ref: { targetEntityId: string; relationType: string; direction?: "outgoing" | "incoming" },
+  ref: Pick<Reference, "targetEntityId" | "relationType" | "direction" | "hubId">,
   ctx: OutlineContext,
   tplIndex: Map<string, number>,
+  ownFields: boolean,
 ): Placement {
   const rt = ref.relationType;
-  if (ctx.isUntyped(rt)) return { key: "untyped", kind: "untyped", label: "Without a relationship type", order: [4] };
+  if (ctx.isUntyped(rt)) {
+    if (ctx.roleLost?.(ref as Reference))
+      return { key: "role-lost", kind: "role-lost", label: "Role not recorded", ...(ctx.roleLostNote ? { note: ctx.roleLostNote } : {}), order: [5] };
+    return { key: "untyped", kind: "untyped", label: "Without a relationship type", order: [4] };
+  }
   const typeId = ctx.typeIdOf(rt);
   const fTpl = ctx.templateOf(ctx.focusedId);
   const tTpl = ctx.templateOf(ref.targetEntityId);
@@ -236,27 +303,27 @@ function place(
   const theirPlacement = (against: boolean): Placement => {
     const t = byId(tTpl)!;
     return {
-      key: `listed:${t.id}:${theirs[0].name}`,
-      kind: "listed",
-      label: `Listed as ${theirs[0].label}`,
-      context: `in ${t.name}`,
-      // The focused record's own template first, then the collection's order.
-      order: [1, t.id === fTpl ? -1 : (tplIndex.get(t.id) ?? 999), t.properties.indexOf(theirs[0])],
+      ...incomingPlacement(ctx, rt, t, theirs[0].label, [1, t.id === fTpl ? -1 : (tplIndex.get(t.id) ?? 999), t.properties.indexOf(theirs[0])], "listed"),
       ...(theirs.length > 1 ? { alsoMatched: theirs.slice(1).map((p) => p.label) } : {}),
       againstDirection: against,
     };
   };
   const incoming = ref.direction === "incoming";
-  if (!incoming && own.length) return ownPlacement(false);
-  if (incoming && theirs.length) return theirPlacement(false);
-  // The stored direction disagrees with the field (CEJIL's hub collapse picks
-  // a `from` per hub; v1 relationships have no direction).
-  if (own.length) return ownPlacement(true);
-  if (theirs.length) return theirPlacement(true);
   const name = capitalise(ctx.typeLabel(rt));
-  return incoming
-    ? { key: `type-in:${rt}`, kind: "type", label: `${name}${FROM_OTHERS}`, order: [2, 0, 1] }
-    : { key: `type-out:${rt}`, kind: "type", label: name, order: [2, 0, 0] };
+  const typeOut: Placement = { key: `type-out:${rt}`, kind: "type", label: name, order: [2, 0], sortName: name };
+  if (ownFields) {
+    if (incoming && theirs.length) return theirPlacement(false);
+    // Stored the other way round (CEJIL's hub collapse picks a `from` per
+    // hub; v1 relationships have no direction): the other end's field, unless
+    // the focused template declares one of the type, whose holdings decide.
+    if (!incoming && !own.length && theirs.length) return theirPlacement(true);
+  } else {
+    if (!incoming && own.length) return ownPlacement(false);
+    if (incoming && theirs.length) return theirPlacement(false);
+    if (own.length) return ownPlacement(true);
+    if (theirs.length) return theirPlacement(true);
+  }
+  return incoming ? incomingPlacement(ctx, rt, byId(tTpl), name, [2, 1], "type", name) : typeOut;
 }
 
 function statusOf(refs: Reference[]): Verification | "mixed" | undefined {
@@ -280,23 +347,40 @@ const cmp = (a: number[], b: number[]) => {
   return 0;
 };
 
-/** The outline: `refs` (the panel's filtered set) in ordered groups. */
+/** The outline: `refs` (the panel's filtered set) in ordered groups.
+ *  `fieldRows`: a field's records with no reference in `refs` still get their
+ *  row (on when nothing is filtered out, so the field reads as in Metadata). */
 export function outlineGroups(
   refs: Reference[],
   ctx: OutlineContext,
-  opts: { sort?: "status" | "asc" | "desc" } = {},
+  opts: { sort?: "status" | "asc" | "desc"; fieldRows?: boolean } = {},
 ): OutlineResult {
   const F = ctx.focusedId;
   const tplIndex = new Map(ctx.templates.map((t, i) => [t.id, i]));
   const hubs = resolveHubs(refs, ctx);
-  type Acc = Omit<Placement, "againstDirection"> & { rows: Map<string, OutlineRow>; refs: Reference[]; againstDirection: number };
+  type Acc = Omit<Placement, "againstDirection"> & {
+    rows: Map<string, OutlineRow>;
+    refs: Reference[];
+    againstDirection: number;
+    /** Incoming placements merged in, by source template. */
+    sources: Set<string>;
+  };
   const groups = new Map<string, Acc>();
-  const rowIn = (p: Placement, rowKey: string, entityId: string, hub?: OutlineRow["hub"]): OutlineRow => {
+  const groupFor = (p: Placement): Acc => {
     let g = groups.get(p.key);
     if (!g) {
       const { againstDirection: _against, ...rest } = p;
-      groups.set(p.key, (g = { ...rest, rows: new Map(), refs: [], againstDirection: 0 }));
+      groups.set(p.key, (g = { ...rest, rows: new Map(), refs: [], againstDirection: 0, sources: new Set() }));
+    } else if (cmp(p.order, g.order) < 0) {
+      // One name from several fields and types: the first in order leads.
+      g.order = p.order;
+      g.kind = p.kind;
     }
+    return g;
+  };
+  const rowIn = (p: Placement, rowKey: string, entityId: string, hub?: OutlineRow["hub"]): OutlineRow => {
+    const g = groupFor(p);
+    if (p.kind === "listed" || p.key.startsWith("in:")) g.sources.add(ctx.templateOf(entityId) ?? "");
     let row = g.rows.get(rowKey);
     if (!row) g.rows.set(rowKey, (row = { key: rowKey, entityId, refs: [], ownRefs: [], weight: 2, ...(hub ? { hub } : {}) }));
     return row;
@@ -310,6 +394,53 @@ export function outlineGroups(
     if (ref.targetEntityId === row.entityId) row.ownRefs.push(ref);
   };
 
+  // The focused record's fields as Metadata holds them: one group per
+  // connection, its records first, then the references of its type to them.
+  const fields = ctx.fieldsOf?.(F);
+  const ownFields = !!fields;
+  const fieldGroups: { p: Placement; typeIds: Set<string>; ids: Set<string>; capped: boolean; content: Set<string> }[] = [];
+  if (fields) {
+    const byKey = new Map<string, (typeof fieldGroups)[number]>();
+    fields.forEach((f, i) => {
+      const key = f.connectionKey ?? f.name;
+      let fg = byKey.get(key);
+      if (!fg) {
+        fg = { p: { key: `field:${key}`, kind: "field", label: f.label, order: [0, i] }, typeIds: new Set(), ids: new Set(), capped: false, content: new Set() };
+        byKey.set(key, fg);
+        fieldGroups.push(fg);
+      }
+      if (f.typeId) fg.typeIds.add(f.typeId);
+      for (const id of f.ids) fg.ids.add(id);
+      if (f.capped) fg.capped = true;
+      fg.content.add(f.content ?? "");
+    });
+    if (opts.fieldRows !== false)
+      for (const fg of fieldGroups) for (const id of fg.ids) rowIn(fg.p, `${fg.p.key}|${id}`, id);
+  }
+  const tplById = new Map(ctx.templates.map((t) => [t.id, t]));
+  const fieldOf = (r: Reference) => {
+    if (!fieldGroups.length || ctx.isUntyped(r.relationType)) return undefined;
+    const typeId = ctx.typeIdOf(r.relationType);
+    if (!typeId) return undefined;
+    // An incoming reference the other end's field names is that field's
+    // ("Succeeded by"), even to a record this field holds too: Oli succeeded
+    // Deuba, and Deuba succeeded Oli.
+    if (
+      r.direction === "incoming" &&
+      relationshipFields(tplById.get(ctx.templateOf(r.targetEntityId) ?? "")).some(
+        (p) => p.relationType === typeId && accepts(p, ctx.templateOf(F)),
+      )
+    )
+      return undefined;
+    return fieldGroups.find(
+      (fg) =>
+        fg.typeIds.has(typeId) &&
+        (fg.ids.has(r.targetEntityId) ||
+          // A capped slice: the type and the accepted template decide.
+          (fg.capped && [...fg.content].some((c) => !c || c === ctx.templateOf(r.targetEntityId)))),
+    );
+  };
+
   // The group a hub's centre row goes in: the typed reference to the centre
   // where the focused record has one, else the centre's own field for the
   // focused record's template (CEJIL stores a judge's link to the Sentencia
@@ -317,25 +448,27 @@ export function outlineGroups(
   // reference however it is typed, else the hub's type read as incoming.
   const centrePlacement = (hub: HubResolution, viaRefs: Reference[]): Placement => {
     const direct = viaRefs.find((r) => r.targetEntityId === hub.centreId);
-    const directPlacement = direct ? place(direct, ctx, tplIndex) : undefined;
-    if (directPlacement && directPlacement.kind !== "untyped") return directPlacement;
+    const directPlacement = direct ? place(direct, ctx, tplIndex, ownFields) : undefined;
+    if (directPlacement && directPlacement.kind !== "untyped" && directPlacement.kind !== "role-lost") return directPlacement;
     const cTpl = ctx.templates.find((t) => t.id === ctx.templateOf(hub.centreId!));
     const fTpl = ctx.templateOf(F);
     const field = relationshipFields(cTpl).find((p) => !!p.relationType && hub.typeIds.includes(p.relationType) && accepts(p, fTpl));
-    if (cTpl && field)
-      return {
-        key: `listed:${cTpl.id}:${field.name}`,
-        kind: "listed",
-        label: `Listed as ${field.label}`,
-        context: `in ${cTpl.name}`,
-        order: [1, cTpl.id === fTpl ? -1 : (tplIndex.get(cTpl.id) ?? 999), cTpl.properties.indexOf(field)],
-      };
+    if (cTpl && field) {
+      // The field's type as the references name it (CEJIL: the dump name).
+      const rt = viaRefs.find((r) => ctx.typeIdOf(r.relationType) === field.relationType)?.relationType ?? field.relationType!;
+      return incomingPlacement(ctx, rt, cTpl, field.label, [1, cTpl.id === fTpl ? -1 : (tplIndex.get(cTpl.id) ?? 999), cTpl.properties.indexOf(field)], "listed");
+    }
     if (directPlacement) return directPlacement;
-    return place({ targetEntityId: hub.centreId!, relationType: viaRefs[0].relationType, direction: "incoming" }, ctx, tplIndex);
+    return place({ targetEntityId: hub.centreId!, relationType: viaRefs[0].relationType, direction: "incoming" }, ctx, tplIndex, ownFields);
   };
 
   const byHub = new Map<string, Reference[]>();
   for (const r of refs) {
+    const fg = fieldOf(r);
+    if (fg) {
+      add(fg.p, rowIn(fg.p, `${fg.p.key}|${r.targetEntityId}`, r.targetEntityId), r);
+      continue;
+    }
     const hub = r.hubId ? hubs.get(r.hubId) : undefined;
     if (hub && hub.centreId !== F) {
       let list = byHub.get(hub.id);
@@ -343,7 +476,7 @@ export function outlineGroups(
       list.push(r);
       continue;
     }
-    const p = place(r, ctx, tplIndex);
+    const p = place(r, ctx, tplIndex, ownFields);
     add(p, rowIn(p, `${p.key}|${r.targetEntityId}`, r.targetEntityId), r);
   }
   for (const [hubId, list] of byHub) {
@@ -370,13 +503,16 @@ export function outlineGroups(
     if (opts.sort === "desc") return rows.sort((a, b) => titleCmp(b, a));
     return rows.sort((a, b) => a.weight - b.weight || b.ownRefs.length - a.ownRefs.length || titleCmp(a, b));
   };
+  const fTpl = ctx.templateOf(F);
+  const tplName = (id: string) => ctx.templates.find((t) => t.id === id)?.name ?? "Not in this collection";
 
-  const out: OutlineGroup[] = [...groups.values()].map((g) => {
+  const out: (OutlineGroup & { sortName?: string; template?: string })[] = [...groups.values()].map((g) => {
     const rows = sortRows([...g.rows.values()]);
     const count = g.kind === "together" ? new Set(rows.flatMap((r) => r.hub?.otherIds ?? [r.entityId])).size : rows.length;
     const tpls = new Set(rows.map((r) => ctx.templateOf(r.entityId) ?? ""));
     let subGroups: OutlineSubGroup[] | undefined;
-    if (g.kind !== "together" && tpls.size > 1 && rows.length > SUBGROUP_THRESHOLD) {
+    const merged = g.sources.size > 1;
+    if (g.kind !== "together" && tpls.size > 1 && (merged || rows.length > SUBGROUP_THRESHOLD)) {
       const by = new Map<string, OutlineRow[]>();
       for (const r of rows) {
         const t = ctx.templateOf(r.entityId) ?? "";
@@ -385,18 +521,18 @@ export function outlineGroups(
         list.push(r);
       }
       subGroups = [...by.entries()]
-        .sort(([a], [b]) => (tplIndex.get(a) ?? 999) - (tplIndex.get(b) ?? 999))
-        .map(([templateId, list]) => ({
-          templateId,
-          label: ctx.templates.find((t) => t.id === templateId)?.name ?? "Not in this collection",
-          rows: list,
-        }));
+        .sort(([a], [b]) => (a === fTpl ? -1 : (tplIndex.get(a) ?? 999)) - (b === fTpl ? -1 : (tplIndex.get(b) ?? 999)))
+        .map(([templateId, list]) => ({ templateId, label: tplName(templateId), rows: list }));
     }
+    // The template a group is about, for telling two of one name apart: the
+    // source of an incoming group, the focused record's for its own.
+    const template = g.key.startsWith("in:") ? (g.sources.size === 1 ? [...g.sources][0] : undefined) : fTpl;
     return {
       key: g.key,
       kind: g.kind,
       label: g.label,
       ...(g.context ? { context: g.context } : {}),
+      ...(g.note ? { note: g.note } : {}),
       rows,
       refs: g.refs,
       count,
@@ -404,14 +540,31 @@ export function outlineGroups(
       ...(g.alsoMatched ? { alsoMatched: g.alsoMatched } : {}),
       againstDirection: g.againstDirection,
       order: g.order,
+      ...(g.sortName ? { sortName: g.sortName } : {}),
+      ...(template !== undefined ? { template } : {}),
     };
   });
-  // Types by name, each outgoing group before its incoming one.
-  const baseName = (g: OutlineGroup) => g.label.replace(FROM_OTHERS, "");
+
+  // Two groups of one name: a type group beside the field of that name holds
+  // the references the field does not; any other pair gets its template.
+  const fold = (x: string) => x.trim().toLocaleLowerCase();
+  const fieldNames = new Set(out.filter((g) => g.kind === "field").map((g) => fold(g.label)));
+  for (const g of out) if (g.key.startsWith("type-out:") && fieldNames.has(fold(g.label))) g.context = NOT_IN_FIELD;
+  const nameOf = (g: OutlineGroup) => fold(`${g.label} ${g.context ?? ""}`);
+  const seen = new Map<string, number>();
+  for (const g of out) seen.set(nameOf(g), (seen.get(nameOf(g)) ?? 0) + 1);
+  for (const g of out)
+    if ((seen.get(nameOf(g)) ?? 0) > 1 && g.template !== undefined)
+      g.context = `${g.context ? `${g.context} ` : ""}· ${tplName(g.template)}`;
+
+  // Types by their own name, each outgoing group before its incoming one.
   out.sort((a, b) =>
-    a.kind === "type" && b.kind === "type"
-      ? baseName(a).localeCompare(baseName(b)) || a.order[2] - b.order[2]
+    a.order[0] === 2 && b.order[0] === 2
+      ? (a.sortName ?? a.label).localeCompare(b.sortName ?? b.label) || a.order[1] - b.order[1]
       : cmp(a.order, b.order),
   );
-  return { groups: out, hubs: [...hubs.values()] };
+  return {
+    groups: out.map(({ sortName: _s, template: _t, ...g }) => g),
+    hubs: [...hubs.values()],
+  };
 }

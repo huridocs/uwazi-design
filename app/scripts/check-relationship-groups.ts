@@ -5,7 +5,7 @@
 // app's own adapters by scripts/check-relationship-groups-data.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { outlineGroups, type OutlineContext } from "../src/utils/relationshipGroups.ts";
+import { outlineGroups, type OutlineContext, type OutlineField } from "../src/utils/relationshipGroups.ts";
 import type { Reference } from "../src/data/references.ts";
 import type { PropertyDef, TemplateDef } from "../src/data/templates/types.ts";
 
@@ -33,6 +33,9 @@ const templates = [
   tpl("ruling", "Ruling", [rel("signed", "Signed by", "signed", "person")]),
   tpl("claim", "Claim", []),
   tpl("source", "Source", [rel("supports", "Supports", "supports", "claim")]),
+  tpl("doc_a", "Resolution", [rel("mech", "Mechanism", "mechanism", "org")]),
+  tpl("doc_b", "Judgment", [rel("mech", "Mechanism", "mechanism", "org")]),
+  tpl("casualty", "Casualty record", [rel("event", "Event", "casualty_of", "event")]),
 ];
 const templateOf: Record<string, string> = {
   oli: "person", dahal: "person", deuba: "person", uml: "org",
@@ -40,11 +43,17 @@ const templateOf: Record<string, string> = {
   r1: "ruling", j1: "person", j2: "person", j3: "person",
   k1: "claim", s1: "source", s2: "source", s3: "source",
   a: "org", b: "org", c: "org",
+  d1: "doc_a", d2: "doc_a", d3: "doc_b", cas1: "casualty",
 };
 
 /** A stored edge, as `referencesFor` turns it for each end. */
 type Edge = { from: string; to: string; type: string; hub?: string; v?: Reference["verification"] };
-function world(edges: Edge[]) {
+interface WorldOpts {
+  inverses?: Record<string, string>;
+  fields?: Record<string, OutlineField[]>;
+  roleLost?: boolean;
+}
+function world(edges: Edge[], o: WorldOpts = {}) {
   let n = 0;
   const ids = edges.map(() => `e${n++}`);
   const refsOf = (x: string): Reference[] =>
@@ -73,6 +82,9 @@ function world(edges: Edge[]) {
     typeLabel: (t) => t.replace("_", " "),
     isUntyped: (t) => t === "no_label",
     referencesOf: refsOf,
+    ...(o.inverses ? { inverseLabel: (t: string) => o.inverses![t] } : {}),
+    ...(o.fields ? { fieldsOf: (id: string) => o.fields![id] } : {}),
+    ...(o.roleLost ? { roleLost: (r: Reference) => !!r.hubId, roleLostNote: "Not kept" } : {}),
   });
   return (focusedId: string) => outlineGroups(refsOf(focusedId), ctx(focusedId));
 }
@@ -94,12 +106,107 @@ test("own fields in template order, then other templates' fields, then types, th
     "Member of: uml",
     "Succeeded: dahal",
     // Its own template's field read from the other end comes before others'.
-    "Listed as Succeeded in Person: karki",
-    "Listed as Involved in Event: ev1",
+    // With no name from the other end: the source template, then the field.
+    "Person · via Succeeded: karki",
+    "Event · via Involved: ev1",
     "Mentions: a",
-    "Mentions · from other records: b",
+    "Organisation · via Mentions: b",
     "Without a relationship type: c",
   ]);
+});
+
+test("an incoming group takes the type's name from the other end", () => {
+  const outline = world(
+    [
+      { from: "karki", to: "oli", type: "succeeded" },
+      { from: "b", to: "oli", type: "mentions" },
+      { from: "oli", to: "a", type: "mentions" },
+    ],
+    { inverses: { succeeded: "succeeded by", mentions: "mentioned in" } },
+  );
+  assert.deepEqual(summary(outline("oli")), [
+    "Succeeded by: karki",
+    // The type's two directions sort together, by the type's own name.
+    "Mentions: a",
+    "Mentioned in: b",
+  ]);
+});
+
+test("incoming groups of one name merge, with template sub-groups", () => {
+  const edges: Edge[] = [
+    { from: "d1", to: "a", type: "mechanism" },
+    { from: "d2", to: "a", type: "mechanism" },
+    { from: "d3", to: "a", type: "mechanism" },
+  ];
+  const named = world(edges, { inverses: { mechanism: "documents" } })("a");
+  assert.equal(named.groups.length, 1);
+  assert.equal(named.groups[0].label, "Documents");
+  assert.deepEqual(named.groups[0].subGroups?.map((s) => [s.label, s.rows.length]), [["Resolution", 2], ["Judgment", 1]]);
+  // Without a name from the other end, one group per template.
+  assert.deepEqual(summary(world(edges)("a")), ["Resolution · via Mechanism: d1,d2", "Judgment · via Mechanism: d3"]);
+});
+
+test("a field holds what Metadata holds; the type's other references go to the type group", () => {
+  const fields: Record<string, OutlineField[]> = {
+    oli: [{ name: "member_of", label: "Member of", typeId: "member_of", ids: ["uml", "a"], content: "org" }],
+  };
+  const r = world(
+    [
+      { from: "oli", to: "uml", type: "member_of" },
+      { from: "oli", to: "b", type: "member_of" },
+      // Stored against the field's direction, still the field's record.
+      { from: "uml", to: "oli", type: "member_of" },
+    ],
+    { fields },
+  )("oli");
+  assert.deepEqual(summary(r), [
+    // `a` is in the field with no reference: it keeps its row.
+    "Member of: uml,a",
+    // Same name as the field: the type group says what it holds.
+    "Member of · not in the field: b",
+  ]);
+  assert.equal(r.groups[0].rows[0].ownRefs.length, 2);
+});
+
+test("an incoming reference the other end's field names stays out of the field", () => {
+  // Oli succeeded Dahal, and Dahal succeeded Oli.
+  const fields: Record<string, OutlineField[]> = {
+    oli: [{ name: "succeeded", label: "Succeeded", typeId: "succeeded", ids: ["dahal"], content: "person" }],
+  };
+  const r = world(
+    [
+      { from: "oli", to: "dahal", type: "succeeded" },
+      { from: "dahal", to: "oli", type: "succeeded" },
+    ],
+    { fields, inverses: { succeeded: "succeeded by" } },
+  )("oli");
+  assert.deepEqual(summary(r), ["Succeeded: dahal", "Succeeded by: dahal"]);
+});
+
+test("an untyped link whose role the import lost goes last, under its own name", () => {
+  const r = world(
+    [
+      { from: "oli", to: "a", type: "no_label", hub: "h1" },
+      { from: "oli", to: "b", type: "no_label" },
+      { from: "oli", to: "uml", type: "member_of" },
+    ],
+    { roleLost: true },
+  )("oli");
+  assert.deepEqual(summary(r), ["Member of: uml", "Without a relationship type: b", "Role not recorded: a"]);
+  assert.equal(r.groups[2].note, "Not kept");
+});
+
+test("two groups that still share a name get their template", () => {
+  // Incoming groups of one name merge; an own field and an incoming group
+  // of one name do not.
+  const r = world(
+    [
+      { from: "oli", to: "uml", type: "member_of" },
+      { from: "ev1", to: "oli", type: "involved" },
+    ],
+    { inverses: { involved: "member of" } },
+  )("oli");
+  assert.deepEqual(summary(r), ["Member of · Person: uml", "Member of · Event: ev1"]);
 });
 
 test("a reference against the field's direction still lands in the field, and is counted", () => {
@@ -128,7 +235,7 @@ test("hub centre by field ownership: a member never lists its peers", () => {
     { from: "j1", to: "r1", type: "no_label", hub: "h" },
   ]);
   const fromJ2 = outline("j2");
-  assert.deepEqual(summary(fromJ2), ["Listed as Signed by in Ruling: r1"]);
+  assert.deepEqual(summary(fromJ2), ["Ruling · via Signed by: r1"]);
   assert.deepEqual(fromJ2.groups[0].rows[0].hub?.otherIds.sort(), ["j1", "j3"]);
   assert.equal(fromJ2.hubs[0].rule, "field");
   // From the centre, the members are its rows.
@@ -145,7 +252,7 @@ test("hub centre by the stored shape when several members own the field", () => 
   ]);
   const fromClaim = outline("k1");
   assert.equal(fromClaim.hubs[0].rule, "stored-to");
-  assert.deepEqual(summary(fromClaim), ["Listed as Supports in Source: s1,s2,s3"]);
+  assert.deepEqual(summary(fromClaim), ["Source · via Supports: s1,s2,s3"]);
 });
 
 test("a hub neither rule settles is listed together, and nothing is guessed", () => {

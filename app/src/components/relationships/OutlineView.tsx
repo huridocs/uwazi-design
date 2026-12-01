@@ -9,18 +9,20 @@ import { previewEntityIdAtom } from "../../atoms/entityPreview";
 import { currentPageAtom } from "../../atoms/selection";
 import { languageAtom } from "../../atoms/language";
 import { breakpointAtom } from "../../atoms/viewport";
-import { getEntity, getEntityType } from "../../data/entities";
+import { relationTypesCorpus, relationTypesOfAtom } from "../../atoms/relationTypes";
+import { entityCorpusOf, getEntity, getEntityType } from "../../data/entities";
 import { datesOf } from "../../data/entityDates";
 import { selectionPage, type Reference } from "../../data/references";
 import { formatMoment, formatTime } from "../../utils/dateFormat";
 import { outlineGroups, type OutlineGroup, type OutlineRow, type OutlineSubGroup } from "../../utils/relationshipGroups";
+import { noStrayWords } from "../../utils/typography";
 import { PageTag } from "../shared/PageTag";
 import { TimeTag } from "../shared/TimeTag";
 import { PinToggle } from "../shared/PinToggle";
 import { PREVIEWED_RING } from "../library/EntitySelectBox";
 import { EvidenceStatus } from "./rows/EvidenceStatus";
 import { RefStatus } from "./rows/RefStatus";
-import { GroupShapeEnd, GroupShapeSpan, groupShape, spanDomain, type GroupShape } from "./GroupSummary";
+import { GroupShapeEnd, GroupShapeSpan, groupShape, type GroupShape } from "./GroupSummary";
 import { outlineContextFor } from "./outlineContext";
 import { useFilteredReferences } from "./useFilteredReferences";
 
@@ -34,20 +36,19 @@ import { useFilteredReferences } from "./useFilteredReferences";
  * row's title opens its preview). The controls inside a line keep their own
  * tab stops. */
 
-/** Rows a group shows before "Show N more". */
+/** Rows a group shows before "Show N more". Every group opens. */
 const FIRST_ROWS = 5;
 /** Rows each "Show N more" adds. */
 const MORE_ROWS = 25;
-/** A group with more rows than this opens closed. */
-const OPEN_LIMIT = 200;
 /** Titles an "Its relationships" line names before "+N". */
 const HOP_TITLES = 3;
+/** Groups "Its relationships" lists before "+N more groups". */
+const HOP_GROUPS = 4;
 
 interface OutlineEnv {
   focusedId: string;
   all: Reference[];
   onDelete?: (id: string) => void;
-  domain?: { from: number; to: number };
   compact: boolean;
   focusKey: string | null;
   setFocusKey: (key: string) => void;
@@ -110,13 +111,21 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
   const chosenSort = useRelAtomValue(relSortOrderAtom);
   const compact = useAtomValue(breakpointAtom) === "mobile";
   const sort = chosenSort === "asc" || chosenSort === "desc" ? chosenSort : "status";
+  // The names come from the registry (a type's name from the other end):
+  // regroup when Settings changes it.
+  const registry = useAtomValue(relationTypesOfAtom(relationTypesCorpus(entityCorpusOf(focusedId))));
+  const lang = useAtomValue(languageAtom);
+  // With nothing filtered out, a field lists every record Metadata does, a
+  // record with no reference of its type included.
+  const fieldRows = filtered.length === own.length;
 
   const { groups } = useMemo(
-    () => outlineGroups(filtered, outlineContextFor(focusedId, all, own), { sort }),
-    [filtered, focusedId, all, own, sort],
+    () => outlineGroups(filtered, outlineContextFor(focusedId, all, own), { sort, fieldRows }),
+    // `registry` and `lang` are read through the context.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filtered, focusedId, all, own, sort, fieldRows, registry, lang],
   );
   const shapes = useMemo(() => groups.map((g) => groupShape(g.refs, "relation-type")), [groups]);
-  const domain = useMemo(() => spanDomain(shapes), [shapes]);
 
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
@@ -128,8 +137,8 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
   });
 
   const env = useMemo<OutlineEnv>(
-    () => ({ focusedId, all, onDelete, domain, compact, focusKey, setFocusKey }),
-    [focusedId, all, onDelete, domain, compact, focusKey],
+    () => ({ focusedId, all, onDelete, compact, focusKey, setFocusKey }),
+    [focusedId, all, onDelete, compact, focusKey],
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
@@ -210,14 +219,17 @@ function Chevron({ open }: { open: boolean }) {
 
 /** A group: its header line, then its rows (or template sub-groups). */
 function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupShape; first: boolean }) {
-  const { domain, compact } = useEnv();
+  const { compact } = useEnv();
+  const lang = useAtomValue(languageAtom);
   const refIds = useMemo(() => group.refs.map((r) => r.id), [group.refs]);
   const { expanded, toggle, obeyed } = useGroupExpansion({
-    defaultExpanded: group.rows.length <= OPEN_LIMIT,
+    defaultExpanded: true,
     refIdsToWatch: refIds,
     clearJumpSignal: true,
   });
+  const dates = useMemo(() => dateMode(group.rows, lang), [group.rows, lang]);
   const name = `${group.label}${group.context ? ` ${group.context}` : ""}`;
+  const tip = [group.note, group.alsoMatched ? `Also matches: ${group.alsoMatched.join(", ")}` : undefined].filter(Boolean).join(". ");
   return (
     <TreeItem
       itemKey={group.key}
@@ -231,17 +243,24 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
           data-part="group-header"
           data-toggle-for={group.key}
           onClick={toggle}
-          title={group.alsoMatched ? `Also matches: ${group.alsoMatched.join(", ")}` : undefined}
-          className="flex items-center gap-2 h-8 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors"
+          title={tip || undefined}
+          // Phones: the name wraps to a second line rather than truncating.
+          className={`flex items-center gap-2 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors ${compact ? "min-h-8 py-1" : "h-8"}`}
         >
-          <Chevron open={expanded} />
-          <span className="min-w-0 truncate text-sm font-semibold text-ink">
-            {group.label}
-            {group.context && <span className="font-normal text-ink-tertiary"> {group.context}</span>}
+          <span className={`shrink-0 flex ${compact ? "self-start h-5 items-center" : ""}`}>
+            <Chevron open={expanded} />
           </span>
-          <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{group.count.toLocaleString()}</span>
+          {/* The count sits on the name's first line, wrapped or not. */}
+          <span className="min-w-0 flex items-baseline gap-2">
+            <span data-part="group-name" className={`min-w-0 text-sm font-semibold text-ink ${compact ? "line-clamp-2" : "truncate"}`}>
+              {compact ? noStrayWords(group.label) : group.label}
+              {group.context && <span className="font-normal text-ink-tertiary">{compact ? "\u00a0" : " "}{group.context}</span>}
+            </span>
+            <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{group.count.toLocaleString()}</span>
+          </span>
+          {/* One bar, the evidence mix; the date range as text (no span bar). */}
           <span className="ms-auto shrink-0 flex items-center gap-2 text-meta text-ink-tertiary" aria-hidden>
-            <GroupShapeSpan shape={shape} domain={domain} compact={compact} />
+            <GroupShapeSpan shape={shape} compact={compact} />
             <GroupShapeEnd shape={shape} direction={false} />
           </span>
         </div>
@@ -251,9 +270,9 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
         <ObeyedCommandContext.Provider value={obeyed}>
           <ul role="group" data-part="rows">
             {group.subGroups ? (
-              group.subGroups.map((s) => <SubGroupItem key={s.templateId} parent={group.key} sub={s} />)
+              group.subGroups.map((s) => <SubGroupItem key={s.templateId} parent={group.key} sub={s} dates={dates} />)
             ) : (
-              <RowList listKey={group.key} rows={group.rows} level={2} indent="ps-4" />
+              <RowList listKey={group.key} rows={group.rows} level={2} indent="ps-4" dates={dates} />
             )}
           </ul>
         </ObeyedCommandContext.Provider>
@@ -263,7 +282,7 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
 }
 
 /** A template inside a group that mixes templates: the name once. */
-function SubGroupItem({ parent, sub }: { parent: string; sub: OutlineSubGroup }) {
+function SubGroupItem({ parent, sub, dates }: { parent: string; sub: OutlineSubGroup; dates: DateMode }) {
   const key = `${parent}#${sub.templateId}`;
   const [open, setOpen] = useState(true);
   const color = getEntityType(sub.templateId)?.color;
@@ -290,7 +309,7 @@ function SubGroupItem({ parent, sub }: { parent: string; sub: OutlineSubGroup })
     >
       {open && (
         <ul role="group">
-          <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" />
+          <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" dates={dates} />
         </ul>
       )}
     </TreeItem>
@@ -298,7 +317,19 @@ function SubGroupItem({ parent, sub }: { parent: string; sub: OutlineSubGroup })
 }
 
 /** The first rows of a list, then "Show N more" adding 25 at a time. */
-function RowList({ listKey, rows, level, indent }: { listKey: string; rows: OutlineRow[]; level: number; indent: string }) {
+function RowList({
+  listKey,
+  rows,
+  level,
+  indent,
+  dates,
+}: {
+  listKey: string;
+  rows: OutlineRow[];
+  level: number;
+  indent: string;
+  dates: DateMode;
+}) {
   const [limit, setLimit] = useState(FIRST_ROWS);
   const shown = rows.slice(0, limit);
   const left = rows.length - shown.length;
@@ -306,7 +337,7 @@ function RowList({ listKey, rows, level, indent }: { listKey: string; rows: Outl
   return (
     <>
       {shown.map((row) => (
-        <RowItem key={row.key} row={row} level={level} indent={indent} />
+        <RowItem key={row.key} row={row} level={level} indent={indent} dates={dates} />
       ))}
       {left > 0 && (
         <TreeItem
@@ -335,6 +366,31 @@ function RowList({ listKey, rows, level, indent }: { listKey: string; rows: Outl
 }
 
 const firstDate = (id: string, lang: Parameters<typeof datesOf>[1]) => datesOf(id, lang)[0];
+
+/** How a group prints its rows' dates: the day; nothing when every dated row
+ *  falls on one day (two or more of them); the time of day instead when those
+ *  rows are timed (Las Vegas's one night), one row included. */
+type DateMode = "day" | "none" | "time";
+const DAY_MS = 86_400_000;
+function dateMode(rows: OutlineRow[], lang: Parameters<typeof datesOf>[1]): DateMode {
+  let day: number | undefined;
+  let dated = 0;
+  let timed = false;
+  for (const r of rows) {
+    if (r.hub?.rule === "none") continue;
+    const d = firstDate(r.entityId, lang);
+    if (!d) continue;
+    const at = Math.floor(d.t / DAY_MS);
+    if (day === undefined) day = at;
+    else if (day !== at) return "day";
+    dated += 1;
+    if (d.t % DAY_MS !== 0) timed = true;
+  }
+  // A timed record prints its time even alone; a day is worth printing
+  // only when it tells one row from another, or there is one row.
+  if (timed) return "time";
+  return dated < 2 ? "day" : "none";
+}
 
 /** The row's first page or time tag. */
 function FirstTag({ refs }: { refs: Reference[] }) {
@@ -433,7 +489,8 @@ function TitleButtons({ ids, max, className = "" }: { ids: string[]; max: number
 /** One connected record: chevron, template dot, title, then its date, status,
  *  first tag and reference count. Opened, its references and its own
  *  relationships. */
-function RowItem({ row, level, indent }: { row: OutlineRow; level: number; indent: string }) {
+function RowItem({ row, level, indent, dates }: { row: OutlineRow; level: number; indent: string; dates: DateMode }) {
+  const { focusedId, all, compact } = useEnv();
   const lang = useAtomValue(languageAtom);
   const previewId = useAtomValue(previewEntityIdAtom);
   const activeRefId = useAtomValue(activeRefIdAtom);
@@ -443,7 +500,9 @@ function RowItem({ row, level, indent }: { row: OutlineRow; level: number; inden
   const entity = getEntity(row.entityId);
   const title = together ? "" : (entity?.title ?? "Unknown entity");
   const color = entity ? getEntityType(entity.typeId)?.color : undefined;
-  const date = together ? undefined : firstDate(row.entityId, lang);
+  const date = together || dates === "none" ? undefined : firstDate(row.entityId, lang);
+  // The chevron only where opening adds something (`opensTo`).
+  const opens = useMemo(() => opensTo(row, focusedId, all), [row, focusedId, all]);
   const previewed = !together && previewId === row.entityId;
   const active = activeRefId !== null && row.refs.some((r) => r.id === activeRefId);
   const n = row.ownRefs.length;
@@ -455,7 +514,7 @@ function RowItem({ row, level, indent }: { row: OutlineRow; level: number; inden
     <TreeItem
       itemKey={key}
       level={level}
-      expanded={open}
+      expanded={opens ? open : undefined}
       label={name}
       line={
         <div
@@ -468,13 +527,17 @@ function RowItem({ row, level, indent }: { row: OutlineRow; level: number; inden
             previewed || active ? "bg-parchment" : "hover:bg-parchment/60"
           } ${previewed ? PREVIEWED_RING : ""}`}
         >
-          <span
-            data-toggle-for={key}
-            onClick={() => setOpen((v) => !v)}
-            className="touch-target shrink-0 flex items-center justify-center w-4 h-8 @max-md:h-6 cursor-pointer"
-          >
-            <Chevron open={open} />
-          </span>
+          {opens ? (
+            <span
+              data-toggle-for={key}
+              onClick={() => setOpen((v) => !v)}
+              className="touch-target shrink-0 flex items-center justify-center w-4 h-8 @max-md:h-6 cursor-pointer"
+            >
+              <Chevron open={open} />
+            </span>
+          ) : (
+            <span aria-hidden className="shrink-0 w-4" />
+          )}
           {together ? (
             <>
               <span aria-hidden className="w-2 shrink-0" />
@@ -500,8 +563,8 @@ function RowItem({ row, level, indent }: { row: OutlineRow; level: number; inden
             className="shrink-0 flex items-center gap-2 @max-md:col-start-3 @max-md:col-span-3 @max-md:row-start-2 @max-md:empty:hidden"
           >
             {date && (
-              <span className="text-xs text-ink-tertiary tabular-nums whitespace-nowrap">
-                {formatMoment(date.t, false)}
+              <span className="text-xs text-ink-tertiary tabular-nums whitespace-nowrap" title={formatMoment(date.t, dates === "time")}>
+                {dates === "time" ? formatTime(date.t) : formatMoment(date.t, false)}
               </span>
             )}
             <EvidenceStatus verification={row.verification} period={row.ownRefs.find((r) => r.period)?.period} refs={row.refs} />
@@ -512,14 +575,34 @@ function RowItem({ row, level, indent }: { row: OutlineRow; level: number; inden
               </span>
             )}
           </span>
-          {!together && <PinToggle entityId={row.entityId} title={title} reveal />}
+          {/* Phones: the pin is in the opened row only. */}
+          {!together && (!compact || (open && opens)) && <PinToggle entityId={row.entityId} title={title} reveal />}
           <DeleteButton refId={row.refs.length === 1 && row.ownRefs.length === 1 ? row.refs[0].id : undefined} label={`Delete relationship with ${title || "these records"}`} />
         </div>
       }
     >
-      {open && <RowBody row={row} level={level + 1} indent={indent} />}
+      {open && opens && <RowBody row={row} level={level + 1} indent={indent} />}
     </TreeItem>
   );
+}
+
+/** The references an opened row lists, one per line: all of them when one
+ *  says something the row does not (a quote, a page or time tag), or when
+ *  their statuses or periods differ; else none. */
+function refLinesOf(row: OutlineRow): Reference[] {
+  const own = row.ownRefs;
+  if (own.some((r) => r.sourceSelection?.text || selectionPage(r.sourceSelection) !== undefined || r.mediaAnchor)) return own;
+  if (new Set(own.map((r) => r.verification ?? "")).size > 1) return own;
+  if (new Set(own.map((r) => (r.period ? `${r.period.from}-${r.period.to}` : ""))).size > 1) return own;
+  return [];
+}
+
+/** Whether opening a row adds anything: reference lines, a "Listed with"
+ *  line, or relationships of its own beyond the focused record. */
+function opensTo(row: OutlineRow, focusedId: string, all: Reference[]): boolean {
+  if (row.hub) return true;
+  if (refLinesOf(row).length) return true;
+  return referencesFor(row.entityId, all).some((r) => r.targetEntityId !== focusedId);
 }
 
 /** What a reference line says: its quote, else what happens at its time,
@@ -540,15 +623,13 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
   const jump = useJump();
   const together = row.hub?.rule === "none";
   const pad = `${indent} ms-9`;
-  // The references, one per line, where a line says something the row does
-  // not: a quote, a tag, a period, a status that differs, or more than one.
   const statuses = new Set(row.ownRefs.map((r) => r.verification ?? ""));
-  const refLines =
-    row.ownRefs.length > 1 || row.ownRefs.some((r) => r.sourceSelection?.text || r.mediaAnchor || r.period) ? row.ownRefs : [];
+  const refLines = refLinesOf(row);
+  const [allGroups, setAllGroups] = useState(false);
   const ctx = useMemo(() => (together ? null : outlineContextFor(row.entityId, all)), [together, row.entityId, all]);
   const hop = useMemo(() => {
     if (!ctx) return [];
-    return outlineGroups(referencesFor(row.entityId, all), ctx)
+    return outlineGroups(referencesFor(row.entityId, all), ctx, { fieldRows: false })
       .groups.map((g) => ({ g, ids: [...new Set(g.rows.flatMap((r) => (r.hub?.rule === "none" ? r.hub.otherIds : [r.entityId])))].filter((id) => id !== focusedId) }))
       .filter((x) => x.ids.length > 0);
   }, [ctx, row.entityId, all, focusedId]);
@@ -617,7 +698,7 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
           }
         />
       )}
-      {hop.map(({ g, ids }) => (
+      {(allGroups ? hop : hop.slice(0, HOP_GROUPS)).map(({ g, ids }) => (
         <TreeItem
           key={g.key}
           itemKey={`${row.key}|hop|${g.key}`}
@@ -634,6 +715,26 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
           }
         />
       ))}
+      {!allGroups && hop.length > HOP_GROUPS && (
+        <TreeItem
+          itemKey={`${row.key}|hop-more`}
+          level={level}
+          label={`${hop.length - HOP_GROUPS} more groups`}
+          line={
+            <div data-line className={lineClass}>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-activate-for={`${row.key}|hop-more`}
+                onClick={() => setAllGroups(true)}
+                className="text-ink-secondary hover:text-ink font-medium cursor-pointer"
+              >
+                +{(hop.length - HOP_GROUPS).toLocaleString()} more {hop.length - HOP_GROUPS === 1 ? "group" : "groups"}
+              </button>
+            </div>
+          }
+        />
+      )}
     </ul>
   );
 }

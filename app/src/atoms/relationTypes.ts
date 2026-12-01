@@ -21,6 +21,7 @@ import {
   unregisterRelationType,
 } from "../data/references";
 import { cejilRelationTypes } from "../data/cejil/relationTypes";
+import { RELATION_TYPE_INVERSES } from "../data/relationTypeInverses";
 import { dataSourceAtom } from "./dataSource";
 import {
   referencesAtom,
@@ -55,7 +56,11 @@ const DUMP_TYPES: Partial<Record<Corpus, { _id: string; name: string }[]>> = {
 const importedStore = createSettingsCollection<RelationTypeDef>({
   name: "relationTypes",
   idPrefix: "rt",
-  seedOf: (scope) => (DUMP_TYPES[scope as Corpus] ?? []).map((r) => ({ id: r._id, label: r.name })),
+  seedOf: (scope) =>
+    (DUMP_TYPES[scope as Corpus] ?? []).map((r) => {
+      const inverseLabel = RELATION_TYPE_INVERSES[scope as Corpus]?.[r._id];
+      return { id: r._id, label: r.name, ...(inverseLabel ? { inverseLabel } : {}) };
+    }),
   corpusScoped: true,
   isRecord: (r) => hasId(r) && typeof (r as Partial<RelationTypeDef>).label === "string",
 });
@@ -97,6 +102,20 @@ registerRelationLabelReader((type) => {
   return undefined;
 });
 
+/** A reference's type read from the other end ("Succeeded by"), in the
+ *  collection's registry; undefined when the type has none. Read where a
+ *  record's incoming links are named (the Relationships outline). */
+export function relationInverseLabel(corpus: Corpus, type: string): string | undefined {
+  const c = relationTypesCorpus(corpus);
+  const id = relationTypeIdOf(c, type);
+  if (!id) return undefined;
+  const store = getDefaultStore();
+  const def = isImported(c)
+    ? store.get(importedStore.listOfAtom(c)).find((t) => t.id === id)
+    : store.get(relationTypesAtom).find((t) => t.id === id);
+  return def?.inverseLabel?.trim() || undefined;
+}
+
 /** The types Settings lists, for the collection it shows. */
 export const settingsRelationTypesAtom = atom<RelationTypeDef[]>((get) =>
   get(relationTypesOfAtom(relationTypesCorpus(get(dataSourceAtom)))),
@@ -113,23 +132,29 @@ export function relationTypeNameIssue(list: RelationTypeDef[], id: string | null
   return null;
 }
 
-/** Create (`id` null) or rename a type in the shown collection's registry.
- *  Returns its id, or null when the name is refused. The id never changes on
- *  rename, so references and template fields keep pointing at it. */
+/** Create (`id` null) or rename a type in the shown collection's registry,
+ *  with its name from the other end (`inverse`; empty clears it, omitted
+ *  keeps it). Returns its id, or null when the name is refused. The id never
+ *  changes on rename, so references and template fields keep pointing at it. */
 export const saveRelationTypeAtom = atom(
   null,
-  (get, set, { id, name, corpus: given }: { id: string | null; name: string; corpus?: Corpus }): string | null => {
+  (
+    get,
+    set,
+    { id, name, inverse, corpus: given }: { id: string | null; name: string; inverse?: string; corpus?: Corpus },
+  ): string | null => {
   const corpus = given ?? relationTypesCorpus(get(dataSourceAtom));
   const list = get(relationTypesOfAtom(corpus));
   if (relationTypeNameIssue(list, id, name)) return null;
   const label = name.trim();
+  const inv = inverse === undefined ? {} : { inverseLabel: inverse.trim() };
   if (isImported(corpus)) {
-    if (!id) return set(importedStore.createAtom, { value: { label }, corpus });
-    set(importedStore.patchAtom, { id, patch: { label }, corpus });
+    if (!id) return set(importedStore.createAtom, { value: { label, ...inv }, corpus });
+    set(importedStore.patchAtom, { id, patch: { label, ...inv }, corpus });
     return id;
   }
   if (!id) {
-    const def = { id: newSettingsId("rt"), label };
+    const def = { id: newSettingsId("rt"), label, ...inv };
     set(relationTypesAtom, (prev) => {
       // New types go before the `no_label` fallback, which stays last.
       const at = prev.findIndex((t) => t.id === NO_LABEL_RELATION_TYPE);
@@ -139,7 +164,7 @@ export const saveRelationTypeAtom = atom(
     persistSample(get);
     return def.id;
   }
-  set(relationTypesAtom, (prev) => prev.map((t) => (t.id === id ? { ...t, label } : t)));
+  set(relationTypesAtom, (prev) => prev.map((t) => (t.id === id ? { ...t, label, ...inv } : t)));
   renameRelationType(id, label);
   persistSample(get);
   return id;
