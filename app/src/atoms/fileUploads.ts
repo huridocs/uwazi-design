@@ -106,6 +106,9 @@ export interface UploadItem {
    *  entity exists yet (`entityId` is empty). Create binds it to its row's
    *  entity (`bindStagedAtom`); discarding the row drops it. */
   staged?: boolean;
+  /** The browser tab that staged it (`TAB`): another tab sharing the
+   *  manifest neither lists it nor prunes it. */
+  tab?: string;
 }
 
 export interface UploadQueue {
@@ -134,6 +137,38 @@ const handles = new Map<string, FileSystemFileHandle>();
 
 let seq = 0;
 
+/** This browser tab, for the life of its session (a reload keeps it). */
+const TAB = (() => {
+  try {
+    const had = sessionStorage.getItem("uwazi:tab");
+    if (had) return had;
+    const id = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    sessionStorage.setItem("uwazi:tab", id);
+    return id;
+  } catch {
+    return "tab";
+  }
+})();
+/** Staged items of another tab, found in the shared manifest: kept in it
+ *  untouched, with their handles, and never listed or pruned here. */
+let foreign: UploadItem[] = [];
+const foreignHandles: Record<string, FileSystemFileHandle> = {};
+
+/** The manifest for `value`, another tab's staged items included; null when
+ *  there is nothing to keep. */
+function manifestOf(value: UploadQueue | null) {
+  if (!value && !foreign.length) return null;
+  const items = [...(value?.items ?? []).map((i) => ({ ...i, sent: i.offset })), ...foreign];
+  return {
+    ...(value ?? { id: `file-upload-${Date.now().toString(36)}`, paused: false }),
+    items,
+    handles: {
+      ...foreignHandles,
+      ...Object.fromEntries((value?.items ?? []).filter((i) => handles.has(i.key)).map((i) => [i.key, handles.get(i.key)!])),
+    },
+  };
+}
+
 const queueBaseAtom = atom<UploadQueue | null>(null);
 let lastStored = "";
 export const uploadQueueAtom = atom(
@@ -147,13 +182,7 @@ export const uploadQueueAtom = atom(
     const key = value ? `${value.paused}|${value.items.map((i) => `${i.key}:${i.offset}:${i.state}:${i.sha256 ? 1 : 0}`).join(",")}` : "";
     if (key === lastStored) return;
     lastStored = key;
-    saveManifest(
-      value && {
-        ...value,
-        items: value.items.map((i) => ({ ...i, sent: i.offset })),
-        handles: Object.fromEntries(value.items.filter((i) => handles.has(i.key)).map((i) => [i.key, handles.get(i.key)!])),
-      },
-    );
+    saveManifest(manifestOf(value));
   },
 );
 
@@ -431,7 +460,14 @@ export const stagedDoneAtom = atom(
     }
   },
 );
-registerSettingsReset((set) => set(stagedDoneAtom, {}));
+// Reset demo data drops every draft, so their staged files stop uploading
+// and leave the queue (and the files kept for binding).
+registerSettingsReset((set, get) =>
+  set(discardStagedAtom, [
+    ...Object.keys(get(stagedDoneAtom)),
+    ...(get(uploadQueueAtom)?.items ?? []).filter((i) => i.staged).map((i) => i.key),
+  ]),
+);
 
 function keepStaged(set: Setter, items: UploadItem[]) {
   const done = items.filter((i) => i.staged && i.state === "ready");
@@ -500,6 +536,7 @@ export const stageUploadsAtom = atom(null, (_get, set, { corpus, picked }: { cor
       sent: 0,
       attempts: 0,
       staged: true,
+      tab: TAB,
       ...(error ? { state: "failed" as const, error, refused: true } : { state: "queued" as const }),
     };
   });
@@ -897,6 +934,11 @@ export function useFileUploadRunner() {
     let cancelled = false;
     void loadManifest<StoredManifest>().then((m) => {
       if (cancelled || !m || store.get(uploadQueueAtom)) return;
+      // Another tab's staged files: its own, to keep, never to list here.
+      const theirs = (i: UploadItem) => !!i.staged && !!i.tab && i.tab !== TAB;
+      foreign = m.items.filter(theirs);
+      for (const i of foreign) if (m.handles?.[i.key]) foreignHandles[i.key] = m.handles[i.key];
+      m = { ...m, items: m.items.filter((i) => !theirs(i)) };
       // The change layer is not stored, so the ready files' entities are
       // gone with the reload. The server keeps what it had: uploaded and
       // processing files finish; unfinished ones wait for their files. A
@@ -912,7 +954,7 @@ export function useFileUploadRunner() {
               : { ...i, state: "interrupted", sent: i.offset, error: undefined, until: undefined },
         );
       if (!items.length) {
-        saveManifest(null);
+        saveManifest(manifestOf(null));
         return;
       }
       for (const [k, h] of Object.entries(m.handles ?? {})) handles.set(k, h);
