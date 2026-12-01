@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { selectAtom } from "jotai/utils";
 import { ChevronDown, CircleCheck, CircleX, PanelRight, Plus, Undo2, Upload } from "lucide-react";
@@ -170,11 +170,14 @@ function BatchGrid({
   const holdNotice = useRef(false);
 
   /* ── What the rows mean ── */
-  // Rows' titles: a relationship cell naming a row of the batch links to it.
-  const rowTitles = draft.rows.map((r) => `${r.key}\u0000${r.typeId}\u0000${r.cells.title ?? ""}`).join("\u0001");
+  // The rows are read when asked (a relationship cell naming a row of the
+  // batch links to it), so typing does not make new lookups: that would
+  // check every row again on every keystroke.
+  const rowsRef = useRef(draft.rows);
+  rowsRef.current = draft.rows;
   const L = useMemo(
-    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: store.get(stagedStatesAtom), typeName, rows: draft.rows }),
-    [corpus, language, thesauri, bindings, entities, stagedShape, typeName, store, rowTitles], // eslint-disable-line react-hooks/exhaustive-deps
+    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: store.get(stagedStatesAtom), typeName, rows: () => rowsRef.current }),
+    [corpus, language, thesauri, bindings, entities, stagedShape, typeName, store], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const tabsKey = draft.tabs.join(",");
   const grids = useMemo(
@@ -190,20 +193,29 @@ function BatchGrid({
   const lockedOf = (typeId: string) => draft.same[typeId] ?? NONE;
   const valueOf = (row: BatchRow) => (colId: string) =>
     (colId !== TITLE && lockedOf(row.typeId).includes(colId) ? firstOf.get(row.typeId)?.cells[colId] : row.cells[colId]) ?? "";
-  // One check per row object: a keystroke rechecks its own row only.
-  const cache = useRef(new WeakMap<BatchRow, { L: unknown; grid: TemplateGrid; locked: string[]; first?: BatchRow; check: RowCheck }>());
+  // One check per row object: a keystroke rechecks its own row only, and the
+  // rows whose relationship cells may name the row whose title changed.
+  const cache = useRef(new WeakMap<BatchRow, { L: unknown; grid: TemplateGrid; locked: string[]; first?: BatchRow; titles: string; check: RowCheck }>());
   const checks = useMemo(() => {
     const out = new Map<string, RowCheck>();
+    // Per template, its rows' titles; a row's key holds those of the
+    // templates its relationship columns link to.
+    const titlesOf = new Map<string, string>();
+    for (const r of draft.rows) titlesOf.set(r.typeId, `${titlesOf.get(r.typeId) ?? ""}\u0001${r.key}\u0000${r.cells[TITLE] ?? ""}`);
+    const relKey = new Map<string, string>();
+    for (const [t, g] of grids)
+      relKey.set(t, g.columns.flatMap((c) => (c.kind === "relation" ? [titlesOf.get(c.targetTypeId) ?? ""] : [])).join("\u0002"));
     for (const row of draft.rows) {
       const g = grids.get(row.typeId);
       if (!g) continue;
       const locked = lockedOf(row.typeId);
       const first = locked.length ? firstOf.get(row.typeId) : undefined;
+      const titles = relKey.get(row.typeId) ?? "";
       const hit = cache.current.get(row);
-      if (hit && hit.L === L && hit.grid === g && hit.locked === locked && hit.first === first) out.set(row.key, hit.check);
+      if (hit && hit.L === L && hit.grid === g && hit.locked === locked && hit.first === first && hit.titles === titles) out.set(row.key, hit.check);
       else {
         const check = checkRow(row, g, valueOf(row), L);
-        cache.current.set(row, { L, grid: g, locked, first, check });
+        cache.current.set(row, { L, grid: g, locked, first, titles, check });
         out.set(row.key, check);
       }
     }
@@ -305,10 +317,46 @@ function BatchGrid({
     if (!tabRows.length && !restoring) setDraft((prev) => prev && { ...prev, rows: [...prev.rows, ...Array.from({ length: 5 }, () => newBatchRow(prev.active))] });
   }, [tabRows.length, restoring, setDraft]);
 
-  /* ── Focus movement ── */
-  const focusCell = (rowKey: string, colId: string) => {
-    const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${CSS.escape(`${rowKey}:${colId}`)}"]`);
+  /* ── Rows drawn ── Past `VIRTUAL_FROM` rows only those in view (and
+     `OVERSCAN` either side, and the focused one) are drawn; spacer rows keep
+     the scroll height. A keystroke then draws a few dozen rows, not 300. */
+  const rowH = useRef(33);
+  const [lane, setLane] = useState({ top: 0, height: 900 });
+  const viewFrame = useRef(0);
+  const readView = () => {
+    cancelAnimationFrame(viewFrame.current);
+    viewFrame.current = requestAnimationFrame(() => {
+      const el = gridRef.current;
+      if (el) setLane((v) => (v.top === el.scrollTop && v.height === el.clientHeight ? v : { top: el.scrollTop, height: el.clientHeight }));
+    });
+  };
+  useLayoutEffect(() => {
+    const h = gridRef.current?.querySelector("tbody tr[data-row]")?.getBoundingClientRect().height;
+    if (h) rowH.current = h;
+  });
+  useEffect(() => {
+    const el = gridRef.current;
     if (!el) return;
+    readView();
+    const ro = new ResizeObserver(readView);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [restoring]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ── Focus movement ── */
+  /** Focus a cell; a row not drawn is scrolled to first, then focused once
+   *  it is. */
+  const focusCell = (rowKey: string, colId: string, tries = 3) => {
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${CSS.escape(`${rowKey}:${colId}`)}"]`);
+    if (!el) {
+      const box = gridRef.current;
+      const at = rowsRef.current.filter((r) => r.typeId === draft.active).findIndex((r) => r.key === rowKey);
+      if (!box || at < 0 || tries <= 0) return;
+      box.scrollTop = Math.max(0, at * rowH.current - box.clientHeight / 2);
+      setLane({ top: box.scrollTop, height: box.clientHeight });
+      requestAnimationFrame(() => focusCell(rowKey, colId, tries - 1));
+      return;
+    }
     el.focus();
     if (el instanceof HTMLInputElement) el.select();
   };
@@ -765,10 +813,27 @@ function BatchGrid({
 
   /* ── Drawing ── */
   const hintId = `${uid}-hint`;
-  const listId = (colId: string) => {
-    const c = grid.columns.find((x) => x.id === colId);
-    return c?.kind === "relation" || (c?.kind === "field" && (c.field.type === "select" || c.field.type === "multiselect")) ? `${uid}-${colId}` : undefined;
-  };
+  const drawn = (() => {
+    if (tabRows.length <= VIRTUAL_FROM) return { start: 0, end: tabRows.length };
+    let start = Math.max(0, Math.floor(lane.top / rowH.current) - OVERSCAN);
+    let end = Math.min(tabRows.length, Math.ceil((lane.top + lane.height) / rowH.current) + OVERSCAN);
+    // The focused row stays drawn, so its input keeps the focus.
+    const at = focus ? tabRows.findIndex((r) => r.key === focus.key) : -1;
+    if (at >= 0) {
+      start = Math.min(start, at);
+      end = Math.max(end, at + 1);
+    }
+    return { start, end };
+  })();
+  // Stable: the rows are memoised, and a new function would draw every row
+  // again on every keystroke.
+  const listId = useCallback(
+    (colId: string) => {
+      const c = grid.columns.find((x) => x.id === colId);
+      return c?.kind === "relation" || (c?.kind === "field" && (c.field.type === "select" || c.field.type === "multiselect")) ? `${uid}-${colId}` : undefined;
+    },
+    [grid, uid],
+  );
   const leftNote = grid.left.length
     ? `Not in the grid, add from each entity's form: ${grid.left.join(", ")}${
         grid.requiredLeft.length ? `. ${grid.requiredLeft.join(", ")} ${grid.requiredLeft.length === 1 ? "is" : "are"} required, so the entities are created as Incomplete` : ""
@@ -1071,7 +1136,7 @@ function BatchGrid({
             ) : (
               /* A scroll lane edge to edge on purpose: the grid is as wide as
                  its columns and scrolls sideways inside it. */
-              <div ref={gridRef} data-gutter-bleed className="flex-1 min-w-0 overflow-auto">
+              <div ref={gridRef} data-gutter-bleed onScroll={readView} className="flex-1 min-w-0 overflow-auto">
                 <table
                   role="grid"
                   aria-label={`New ${typeName(draft.active)} entities`}
@@ -1115,7 +1180,14 @@ function BatchGrid({
                     </tr>
                   </thead>
                   <tbody>
-                    {tabRows.map((row, i) => (
+                    {drawn.start > 0 && (
+                      <tr aria-hidden data-part="spacer">
+                        <td colSpan={grid.columns.length + 3} style={{ height: drawn.start * rowH.current, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
+                    {tabRows.slice(drawn.start, drawn.end).map((row, j) => {
+                      const i = drawn.start + j;
+                      return (
                       <BatchGridRow
                         key={row.key}
                         row={row}
@@ -1132,7 +1204,13 @@ function BatchGrid({
                         listId={listId}
                         api={api}
                       />
-                    ))}
+                      );
+                    })}
+                    {drawn.end < tabRows.length && (
+                      <tr aria-hidden data-part="spacer">
+                        <td colSpan={grid.columns.length + 3} style={{ height: (tabRows.length - drawn.end) * rowH.current, padding: 0, border: 0 }} />
+                      </tr>
+                    )}
                   </tbody>
                 </table>
                 {grid.columns.map((c) => {
@@ -1312,6 +1390,10 @@ function BatchGrid({
 }
 
 const NONE: string[] = [];
+/** Past this many rows in a tab, only the rows in view are drawn. */
+const VIRTUAL_FROM = 50;
+/** Rows drawn beyond the view's edges. */
+const OVERSCAN = 12;
 const EMPTY_CHECK: RowCheck = { filled: false, status: null, infos: {} };
 
 /** The toolbar's upload readout, in a fixed slot: "Uploading 9 of 17" and a

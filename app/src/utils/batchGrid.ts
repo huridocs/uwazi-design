@@ -207,12 +207,14 @@ export function gridLookups({
   entities: Entity[];
   staged: Map<string, StagedState>;
   typeName: (typeId: string) => string;
-  /** The batch's rows (their titles): see `rowTargets`. */
-  rows?: BatchRow[];
+  /** The batch's rows (their titles): see `rowTargets`. A function reads
+   *  them when asked, so the lookups need not change with every title typed. */
+  rows?: BatchRow[] | (() => BatchRow[]);
 }): GridLookups {
   const optionCache = new Map<string, ThesaurusValue[]>();
   const targetCache = new Map<string, GridTarget[]>();
   const rowCache = new Map<string, { key: string; fold: string; n: number }[]>();
+  let rowsSeen: BatchRow[] | null = null;
   const thesaurus = (typeId: string, f: MetadataField) => {
     const id = bindings[bindingKey(typeId, f.id)] ?? f.thesaurus;
     return thesauri.find((x) => x.id === id) ?? null;
@@ -243,9 +245,14 @@ export function gridLookups({
       return hit;
     },
     rowTargets: (typeId) => {
+      const list = typeof rows === "function" ? rows() : rows;
+      if (list !== rowsSeen) {
+        rowsSeen = list;
+        rowCache.clear();
+      }
       let hit = rowCache.get(typeId);
       if (!hit) {
-        hit = rows
+        hit = list
           .filter((r) => r.typeId === typeId)
           .map((r, i) => ({ key: r.key, fold: foldLabel(r.cells[TITLE] ?? ""), n: i + 1 }))
           .filter((r) => r.fold);
