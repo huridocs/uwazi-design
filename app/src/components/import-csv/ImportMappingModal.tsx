@@ -194,7 +194,9 @@ export function ImportMappingModal({
 
   const line = !hasTitle
     ? "Choose the column that holds each entity's title."
-    : job
+    : job && dry.stop
+      ? `This import would stop at row ${dry.stop.row.toLocaleString()}: ${dry.stop.reason}. Fix the file, or the rows after it are not imported.`
+      : job
       ? phone && !zip && total <= IMPORT_GRID_ROWS
         ? "A phone has no grid, so this import runs in the background. Rows that fail are listed on its page, to fix on a wider screen."
         : zip
@@ -270,7 +272,7 @@ export function ImportMappingModal({
           Several values in one cell are separated with “|”. Dates are dd/mm/yyyy or yyyy-mm-dd, a range from:to, a location latitude|longitude, a link label|address. A thesaurus value inside a group is written&nbsp;group::value.
         </p>
       </div>
-      <p role="status" className={`bleed shrink-0 md:h-10 max-md:py-2 flex items-center border-t border-border text-xs ${hasTitle ? "text-ink-secondary" : "text-warning-label"}`}>
+      <p role="status" className={`bleed shrink-0 md:h-10 max-md:py-2 flex items-center border-t border-border text-xs ${hasTitle && !(job && dry.stop) ? "text-ink-secondary" : "text-warning-label"}`}>
         <span className="md:truncate max-md:text-pretty" title={line}>
           {line}
         </span>

@@ -13,7 +13,7 @@ import { templateMirror } from "../data/templates/mirror";
 import { byTemplateText, checkRow, gridLookups, plural, templateGrid, type BatchFileRef, type BatchRow } from "../utils/batchGrid";
 import { fileKindOf } from "../utils/createEntity";
 import { foldLabel } from "../utils/createRules";
-import { failedRowsFile, rowProblem, zipNames, type RowProblem } from "../utils/csvImport";
+import { failedRowsFile, importStop, rowProblem, zipNames, type RowProblem } from "../utils/csvImport";
 import type { ZipArchive } from "../utils/csvParse";
 
 /** A background import's real work. The file was read and mapped in the
@@ -54,29 +54,26 @@ interface Running extends ImportPayload {
   streak: number;
   /** A chunk is reading files out of the ZIP. */
   busy: boolean;
+  /** Cancel was pressed: a chunk reading files drops what it read. */
+  cancelled: boolean;
 }
 
 const running = new Map<string, Running>();
 
 export const holdImport = (id: string, p: ImportPayload) =>
-  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: 0, incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false });
+  running.set(id, { ...p, batchId: newBatchId(), created: [], updated: 0, incomplete: 0, files: 0, related: [], values: [], failed: [], streak: 0, busy: false, cancelled: false });
 /** Whether the page still has the import's rows (false after a reload, and
  *  for the Sample's seeded imports, which never had a file). */
 export const hasImportRows = (id: string) => running.has(id);
 export const importBusy = (id: string) => !!running.get(id)?.busy;
 export const importFailedRows = (id: string) => running.get(id)?.failed.length ?? 0;
+/** Cancel: the chunk in flight, if any, writes nothing. */
+export const cancelImportRun = (id: string) => {
+  const p = running.get(id);
+  if (p) p.cancelled = true;
+};
 
 const typeNameOf = (corpus: Corpus) => (typeId: string) => templateMirror(corpus, typeId)?.name ?? "entity";
-
-/** Uwazi stops a job that mostly fails: 60% of the first 50 rows, 25 rows in
- *  a row, or 500 rows in all. */
-function stopReason(p: Running, processed: number): string | null {
-  const failed = p.failed.length;
-  if (failed >= 500) return "500 rows failed";
-  if (p.streak >= 25) return `${p.streak} rows in a row failed`;
-  if (processed >= 50 && processed <= 50 + 500 && failed / processed >= 0.6 && processed - failed < 20) return `${failed.toLocaleString()} of the first ${processed.toLocaleString()} rows failed`;
-  return null;
-}
 
 type Getter = <T>(a: import("jotai").Atom<T>) => T;
 const lookupsOf = (get: Getter, p: ImportPayload) =>
@@ -132,6 +129,8 @@ export const importPreflightAtom = atom(null, (get, set, { id, kind }: { id: str
 });
 
 export interface ChunkOut {
+  /** Rows read: fewer than asked when the job stops inside the chunk. */
+  processed: number;
   created: number;
   updated: number;
   errors: RowProblem[];
@@ -140,19 +139,26 @@ export interface ChunkOut {
 }
 
 /** Write rows `from` to `to` of the import. A ZIP's files are read out of it
- *  first and queued as uploads of their entities. */
+ *  first and queued as uploads of their entities. The stop rules are checked
+ *  after every row, as Uwazi does. Nothing is written until every file of the
+ *  chunk is read, and nothing at all once Cancel was pressed (null). */
 export const importChunkAtom = atom(null, async (get, set, { id, from, to }: { id: string; from: number; to: number }): Promise<ChunkOut | null> => {
   const p = running.get(id);
-  if (!p || p.busy) return null;
+  if (!p || p.busy || p.cancelled) return null;
   p.busy = true;
   try {
     const L = lookupsOf(get, p);
     const grid = templateGrid(p.corpus, p.typeId, p.language);
     const zipFiles = p.zipFiles ? new Set(p.zipFiles) : undefined;
-    const go: { row: BatchRow; n: number }[] = [];
+    const go: { row: BatchRow; n: number; picked: File[]; doc?: string }[] = [];
     const errors: RowProblem[] = [];
+    const failed: Running["failed"] = [];
+    let streak = p.streak;
+    let processed = 0;
+    let stop: string | null = null;
     let incomplete = 0;
     for (const source of p.rows.slice(from, to)) {
+      processed++;
       const check = checkRow(source, grid, (c) => source.cells[c] ?? "", L, false);
       const problem =
         rowProblem(source, check, grid, zipFiles) ??
@@ -163,33 +169,42 @@ export const importChunkAtom = atom(null, async (get, set, { id, from, to }: { i
             : null);
       if (problem) {
         errors.push(problem);
-        p.failed.push({ row: source, problem });
-        p.streak++;
-        continue;
-      }
-      p.streak = 0;
-      let row = source;
-      if (p.zip) {
+        failed.push({ row: source, problem });
+        streak++;
+      } else {
+        streak = 0;
+        let picked: File[] = [];
         const names = zipNames(source);
-        const picked = (await Promise.all(names.all.map((n) => p.zip!.file(n)))).filter((f): f is File => !!f);
-        if (picked.length) {
-          const keys = set(stageUploadsAtom, { corpus: p.corpus, picked: picked.map((file) => ({ file })) });
-          const refs: BatchFileRef[] = picked.map((f, k) => ({ key: keys[k], name: f.name, size: f.size, kind: fileKindOf(f.name, f.type) }));
-          const doc = names.doc ? refs.find((r) => r.name === names.doc) : undefined;
-          row = { ...source, ...(doc ? { doc } : {}), files: refs.filter((r) => r !== doc) };
+        if (p.zip && names.all.length) {
+          picked = (await Promise.all(names.all.map((n) => p.zip!.file(n)))).filter((f): f is File => !!f);
+          // Cancelled while the files were read: the chunk is dropped.
+          if (p.cancelled) return null;
         }
+        if (check.status!.kind === "incomplete") incomplete++;
+        go.push({ row: source, n: source.src?.row ?? 0, picked, doc: names.doc });
       }
-      if (check.status!.kind === "incomplete") incomplete++;
-      go.push({ row, n: source.src?.row ?? 0 });
+      stop = importStop(p.failed.length + failed.length, streak, from + processed);
+      if (stop) break;
     }
+    if (p.cancelled) return null;
+    p.failed.push(...failed);
+    p.streak = streak;
+    // The files read become uploads of their rows' entities.
+    const rows = go.map(({ row, n, picked, doc: docName }) => {
+      if (!picked.length) return { row, n };
+      const keys = set(stageUploadsAtom, { corpus: p.corpus, picked: picked.map((file) => ({ file })) });
+      const refs: BatchFileRef[] = picked.map((f, k) => ({ key: keys[k], name: f.name, size: f.size, kind: fileKindOf(f.name, f.type) }));
+      const doc = docName ? refs.find((r) => r.name === docName) : undefined;
+      return { row: { ...row, ...(doc ? { doc } : {}), files: refs.filter((r) => r !== doc) }, n };
+    });
     let created = 0;
     let updated = 0;
-    if (go.length) {
+    if (rows.length) {
       const out = set(commitRowsAtom, {
         corpus: p.corpus,
         language: p.language,
         typeName: typeNameOf(p.corpus),
-        go,
+        go: rows,
         valueOf: (row) => (c) => row.cells[c] ?? "",
         batchId: p.batchId,
         size: p.rows.length,
@@ -203,7 +218,7 @@ export const importChunkAtom = atom(null, async (get, set, { id, from, to }: { i
       created = out.created.length - out.related.length;
       updated = out.updated.length;
     }
-    return { created, updated, errors, stop: stopReason(p, to) };
+    return { processed, created, updated, errors, stop };
   } finally {
     p.busy = false;
   }

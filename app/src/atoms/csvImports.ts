@@ -15,7 +15,7 @@ import { createSettingsCollection, hasId } from "./settingsCollection";
 import { tasksAtom, toastsAtom, type Task } from "./notifications";
 import { appendActivityAtom } from "./activityLog";
 import { consumeFailureAtom } from "./devSwitches";
-import { hasImportRows, holdImport, importBusy, importChunkAtom, importFailedFile, importFinishAtom, importPreflightAtom, type ImportPayload } from "./csvImportRun";
+import { cancelImportRun, hasImportRows, holdImport, importBusy, importChunkAtom, importFailedFile, importFinishAtom, importPreflightAtom, type ImportPayload } from "./csvImportRun";
 
 /** Import CSV's imports: one list per collection, kept like every settings
  *  store (seed plus the session's changes, in sessionStorage), so an import's
@@ -211,23 +211,19 @@ async function runChunk(store: Store, corpus: Corpus, i: CsvImport) {
   const from = i.rowsProcessed;
   const to = Math.min(i.totalRows, from + (i.rate ?? chunkOf(i.totalRows)));
   const out = await store.set(importChunkAtom, { id: i.id, from, to });
+  // Null: cancelled while the chunk read its files, which wrote nothing.
   if (!out) return;
   const now = store.get(csvImports.listOfAtom(corpus)).find((x) => x.id === i.id);
-  if (!now) return;
+  if (!now || isTerminal(now.status)) return;
+  const end = from + out.processed;
   const counts: Partial<CsvImport> = {
-    rowsProcessed: to,
+    rowsProcessed: end,
     rowsFailed: now.rowsFailed + out.errors.length,
     entitiesCreated: now.entitiesCreated + out.created,
     entitiesUpdated: now.entitiesUpdated + out.updated,
     rowErrors: out.errors.length ? [...now.rowErrors, ...out.errors] : now.rowErrors,
     updated: Date.now(),
   };
-  if (isTerminal(now.status)) {
-    // Cancelled while the chunk read its files: what it wrote still counts.
-    store.set(csvImports.patchAtom, { id: i.id, patch: counts, corpus });
-    store.set(importFinishAtom, { id: i.id, outcome: "cancelled" });
-    return;
-  }
   if (out.stop)
     return apply(store, corpus, now, {
       ...counts,
@@ -240,7 +236,7 @@ async function runChunk(store: Store, corpus: Corpus, i: CsvImport) {
         retryable: false,
       },
     });
-  apply(store, corpus, now, { ...counts, ...(to >= now.totalRows ? { status: "completed" as const } : {}) });
+  apply(store, corpus, now, { ...counts, ...(end >= now.totalRows ? { status: "completed" as const } : {}) });
 }
 
 function tick(store: Store) {
@@ -313,7 +309,12 @@ export function cancelCsvImport(store: Store, corpus: Corpus, id: string): boole
   if (!i || isTerminal(i.status)) return false;
   const patch: Partial<CsvImport> = { status: "cancelled", stoppedAt: i.status === "retrying" ? "entities" : i.status, updated: Date.now() };
   store.set(csvImports.patchAtom, { id, patch, corpus });
-  if (i.real) store.set(importFinishAtom, { id, outcome: "cancelled" });
+  if (i.real) {
+    // A chunk still reading its files writes nothing after this: the batch
+    // is recorded here, once, and its Undo is final.
+    cancelImportRun(id);
+    store.set(importFinishAtom, { id, outcome: "cancelled" });
+  }
   endTask(store, { ...i, ...patch }, "cancelled");
   return true;
 }

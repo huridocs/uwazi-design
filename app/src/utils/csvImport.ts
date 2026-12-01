@@ -366,6 +366,9 @@ export interface DryRun {
   entities: NewItem[];
   values: NewItem[];
   files: number;
+  /** A background import's rows would trip a stop rule (`importStop`) at
+   *  this spreadsheet row. */
+  stop?: { row: number; reason: string };
 }
 
 export interface RowProblem {
@@ -425,18 +428,31 @@ export function analyseImport({
   const dry: DryRun = { total: rows.length, ready: 0, incomplete: 0, fix: 0, updates: 0, entities: [], values: [], files: 0 };
   const problems: RowProblem[] = [];
   const seenNew = new Set<string>();
+  // The job's stop rules, row by row, as the job will meet them.
+  let failed = 0;
+  let streak = 0;
+  const fails = (i: number, yes: boolean) => {
+    if (!job || dry.stop) return;
+    failed += yes ? 1 : 0;
+    streak = yes ? streak + 1 : 0;
+    const reason = importStop(failed, streak, i + 1);
+    if (reason) dry.stop = { row: rows[i].src?.row ?? i + 2, reason };
+  };
   rows.forEach((row, i) => {
     const check = checks[i];
     const problem = rowProblem(row, check, grid, zipFiles) ?? (check.status ? null : { row: row.src?.row ?? 0, property: "", message: "The row is empty." });
     if (problem) {
       dry.fix++;
       problems.push(problem);
+      fails(i, true);
       return;
     }
     const st = check.status!;
     if (st.kind === "incomplete") dry.incomplete++;
     else dry.ready++;
-    if (st.kind === "incomplete" && st.choice && !includeIncomplete) return;
+    const left = st.kind === "incomplete" && st.choice && !includeIncomplete;
+    fails(i, left);
+    if (left) return;
     if (check.update) dry.updates++;
     dry.files += zipNames(row).all.length;
     for (const info of Object.values(check.infos))
@@ -548,6 +564,16 @@ export function analyseImport({
     return { tone: "ok", text: filled ? `All ${plural(filled, "value")} fit.` : "No values." };
   });
   return { reports, dry, problems };
+}
+
+/** Uwazi stops an import that mostly fails: 500 failed rows, 25 failed rows
+ *  in a row, or 60% of the first 50 rows. Checked after each row: `failed`
+ *  and `streak` so far, `processed` rows read. Null: it goes on. */
+export function importStop(failed: number, streak: number, processed: number): string | null {
+  if (failed >= 500) return "500 rows failed";
+  if (streak >= 25) return "25 rows in a row failed";
+  if (processed === 50 && failed >= 30) return `${failed} of the first 50 rows failed`;
+  return null;
 }
 
 /** The rows an import could not write, as a spreadsheet to correct and
