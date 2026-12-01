@@ -116,10 +116,10 @@ export function ImportMappingModal({
       const lang = headerLang(file.csv.header[j] ?? "");
       return prev.map((m, k) =>
         k === j
-          ? { target: target || null, ...(target && lang ? { lang } : {}), ...(target ? {} : { why: "Not imported." }) }
+          ? { target: target || null, ...(target && lang ? { lang } : {}), ...(target ? {} : { why: "Not imported." }), chosen: true }
           : // A property takes one column per language: the other gives way.
             target && m.target === target && (m.lang ?? "") === (lang ?? "")
-            ? { target: null, why: "Another column now fills this property." }
+            ? { target: null, why: "Another column now fills this property.", chosen: true }
             : m,
       );
     });

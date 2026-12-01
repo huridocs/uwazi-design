@@ -130,6 +130,8 @@ export interface ColumnMap {
   why?: string;
   /** The place came from the last import into this template. */
   remembered?: boolean;
+  /** The reader set it (or it gave way to a column the reader set). */
+  chosen?: boolean;
 }
 
 const LANG_SUFFIX = /^(.*?)__([a-z]{2})$/i;
@@ -145,12 +147,18 @@ function remembered(corpus: Corpus, typeId: string): Record<string, { target: st
     return {};
   }
 }
-/** Keep where each header went, for the next import into this template. */
+/** Keep where each header went, for the next import into this template:
+ *  the columns placed, and the ones the reader chose to skip. A column left
+ *  out only because no property matched is not kept, so a property added
+ *  later with its name matches it. */
 export function rememberMapping(corpus: Corpus, typeId: string, header: string[], mapping: ColumnMap[]) {
   try {
     const was = remembered(corpus, typeId);
     header.forEach((h, j) => {
-      if (h.trim()) was[foldName(h)] = { target: mapping[j]?.target ?? null, ...(mapping[j]?.lang ? { lang: mapping[j].lang } : {}) };
+      if (!h.trim()) return;
+      const m = mapping[j];
+      if (m?.target || m?.chosen || m?.remembered) was[foldName(h)] = { target: m?.target ?? null, ...(m?.lang ? { lang: m.lang } : {}) };
+      else delete was[foldName(h)];
     });
     localStorage.setItem(memoryKey(corpus, typeId), JSON.stringify(was));
   } catch {
