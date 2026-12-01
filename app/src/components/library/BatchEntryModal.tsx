@@ -170,9 +170,11 @@ function BatchGrid({
   const holdNotice = useRef(false);
 
   /* ── What the rows mean ── */
+  // Rows' titles: a relationship cell naming a row of the batch links to it.
+  const rowTitles = draft.rows.map((r) => `${r.key}\u0000${r.typeId}\u0000${r.cells.title ?? ""}`).join("\u0001");
   const L = useMemo(
-    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: store.get(stagedStatesAtom), typeName }),
-    [corpus, language, thesauri, bindings, entities, stagedShape, typeName, store], // eslint-disable-line react-hooks/exhaustive-deps
+    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: store.get(stagedStatesAtom), typeName, rows: draft.rows }),
+    [corpus, language, thesauri, bindings, entities, stagedShape, typeName, store, rowTitles], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const tabsKey = draft.tabs.join(",");
   const grids = useMemo(
@@ -701,6 +703,9 @@ function BatchGrid({
     } else if (a.kind === "as-new" && a.to) {
       const label = foldLabel(a.to);
       change(focusColumn.kind === "relation" ? "New related entity" : "Add value", (d) => patchRow(d, key, (r) => ({ ...r, asNew: { ...r.asNew, [col]: [...new Set([...(r.asNew?.[col] ?? []), label])] } })));
+    } else if (a.kind === "pick" && a.to && a.id) {
+      const title = foldLabel(a.to);
+      change("Choose entity", (d) => patchRow(d, key, (r) => ({ ...r, picks: { ...r.picks, [col]: { ...r.picks?.[col], [title]: a.id! } } })));
     } else if (a.kind === "retry") {
       const f = badFile(focusRow, col);
       if (f) store.set(retryUploadsAtom, [f.key]);

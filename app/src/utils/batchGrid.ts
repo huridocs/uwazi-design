@@ -45,6 +45,9 @@ export interface BatchRow {
   /** Per column, the folded labels the reader accepted as new: a thesaurus
    *  value to add, or a related entity to create although a title is close. */
   asNew?: Record<string, string[]>;
+  /** Per relationship column, folded title → the entity the reader chose
+   *  where several entities have that exact title. */
+  picks?: Record<string, Record<string, string>>;
   /** The reason a run refused this row; cleared by the next edit. */
   refused?: string;
 }
@@ -172,8 +175,19 @@ export interface GridLookups {
   options: (typeId: string, field: MetadataField) => ThesaurusValue[];
   thesaurus: (typeId: string, field: MetadataField) => ThesaurusRecord | null;
   /** The entities a relationship field may link to, by folded title. */
-  targets: (typeId: string) => { id: string; title: string; fold: string }[];
+  targets: (typeId: string) => GridTarget[];
+  /** The batch's own titled rows of a template, numbered as their tab shows
+   *  them: a relationship cell naming one links to the entity that row
+   *  becomes. */
+  rowTargets: (typeId: string) => { key: string; fold: string; n: number }[];
   file: (key: string) => StagedState | undefined;
+}
+
+export interface GridTarget {
+  id: string;
+  title: string;
+  fold: string;
+  createdAt?: string;
 }
 
 export function gridLookups({
@@ -184,6 +198,7 @@ export function gridLookups({
   entities,
   staged,
   typeName,
+  rows = [],
 }: {
   corpus: Corpus;
   language: Language;
@@ -192,9 +207,12 @@ export function gridLookups({
   entities: Entity[];
   staged: Map<string, StagedState>;
   typeName: (typeId: string) => string;
+  /** The batch's rows (their titles): see `rowTargets`. */
+  rows?: BatchRow[];
 }): GridLookups {
   const optionCache = new Map<string, ThesaurusValue[]>();
-  const targetCache = new Map<string, { id: string; title: string; fold: string }[]>();
+  const targetCache = new Map<string, GridTarget[]>();
+  const rowCache = new Map<string, { key: string; fold: string; n: number }[]>();
   const thesaurus = (typeId: string, f: MetadataField) => {
     const id = bindings[bindingKey(typeId, f.id)] ?? f.thesaurus;
     return thesauri.find((x) => x.id === id) ?? null;
@@ -217,8 +235,21 @@ export function gridLookups({
     targets: (typeId) => {
       let hit = targetCache.get(typeId);
       if (!hit) {
-        hit = entities.filter((e) => e.typeId === typeId).map((e) => ({ id: e.id, title: e.title, fold: foldLabel(e.title) }));
+        hit = entities
+          .filter((e) => e.typeId === typeId)
+          .map((e) => ({ id: e.id, title: e.title, fold: foldLabel(e.title), ...(e.createdAt ? { createdAt: e.createdAt } : {}) }));
         targetCache.set(typeId, hit);
+      }
+      return hit;
+    },
+    rowTargets: (typeId) => {
+      let hit = rowCache.get(typeId);
+      if (!hit) {
+        hit = rows
+          .filter((r) => r.typeId === typeId)
+          .map((r, i) => ({ key: r.key, fold: foldLabel(r.cells[TITLE] ?? ""), n: i + 1 }))
+          .filter((r) => r.fold);
+        rowCache.set(typeId, hit);
       }
       return hit;
     },
@@ -270,14 +301,29 @@ export interface RelationPart {
   close?: string[];
   closeCount?: number;
   near?: string[];
+  /** A row of this batch with the text as its title: the part links to the
+   *  entity that row becomes. */
+  rowKey?: string;
+  rowN?: number;
+  /** Several entities with the text as their exact title, none chosen yet. */
+  twins?: GridTarget[];
 }
 
 export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relation" }, value: string, L: GridLookups): RelationPart[] {
   const targets = L.targets(col.targetTypeId);
   return splitValues(value).map((text) => {
     const q = foldLabel(text);
-    const exact = targets.find((t) => t.fold === q);
-    if (exact) return { text, id: exact.id };
+    // The batch's own row first: creating it as a related entity as well
+    // would make it twice.
+    const own = L.rowTargets(col.targetTypeId).find((r) => r.fold === q && r.key !== row.key);
+    if (own) return { text, rowKey: own.key, rowN: own.n };
+    const exact = targets.filter((t) => t.fold === q);
+    if (exact.length === 1) return { text, id: exact[0].id };
+    if (exact.length > 1) {
+      // Never picked in silence: the reader chooses which one.
+      const picked = row.picks?.[col.id]?.[q];
+      return picked && exact.some((t) => t.id === picked) ? { text, id: picked } : { text, twins: exact };
+    }
     if (accepted(row, col.id, text)) return { text, isNew: true };
     const close = targets.filter((t) => t.fold.includes(q));
     if (close.length) return { text, close: close.slice(0, 3).map((t) => t.title), closeCount: close.length };
@@ -289,11 +335,13 @@ export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relatio
 
 /** What the focused cell's line offers. The grid runs it by `kind`. */
 export interface CellAction {
-  kind: "use" | "as-new" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files";
+  kind: "use" | "as-new" | "pick" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files";
   label: string;
   /** `use`: the text to replace and what replaces it. `as-new`: the label. */
   from?: string;
   to?: string;
+  /** `pick`: the entity chosen for the title in `to`. */
+  id?: string;
   /** Carbon text: the action adds something (a thesaurus value, an entity). */
   adds?: boolean;
 }
@@ -401,6 +449,22 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
   if (col.kind === "relation") {
     const parts = relationParts(row, col, v, L);
     const target = L.typeName(col.targetTypeId);
+    const twin = parts.find((p) => p.twins);
+    if (twin) {
+      const dates = twin.twins!.map((t) => t.createdAt ?? "");
+      return {
+        tint: "warn",
+        blocks: true,
+        missing: false,
+        message: `${twin.twins!.length.toLocaleString()} ${target} are titled “${twin.text}”: choose one.`,
+        actions: twin.twins!.slice(0, 4).map((t, i) => ({
+          kind: "pick" as const,
+          label: `Use the ${target}${t.createdAt ? ` created ${t.createdAt}` : ""}${dates.indexOf(t.createdAt ?? "") !== i ? ` (${i + 1})` : ""}`,
+          to: twin.text,
+          id: t.id,
+        })),
+      };
+    }
     const open = parts.find((p) => p.close);
     if (open)
       return {
@@ -417,7 +481,9 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         ],
       };
     const fresh = parts.filter((p) => p.isNew);
-    if (!fresh.length) return OK;
+    const ownRow = parts.find((p) => p.rowKey);
+    if (!fresh.length)
+      return ownRow ? { ...OK, message: `“${ownRow.text}” is ${target} row ${ownRow.rowN} of this batch: it links to the entity that row becomes.` } : OK;
     const first = fresh[0];
     return {
       ...OK,

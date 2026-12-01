@@ -348,6 +348,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
       entities: get(libraryEntitiesAtom),
       staged: get(stagedStatesAtom),
       typeName,
+      rows: d.rows,
     });
   let L = lookups();
   const grids = new Map<string, TemplateGrid>();
@@ -393,6 +394,28 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
     go.push({ row, n: at, incomplete: check.status.kind === "incomplete" });
   });
   set(batchRefuseAtom, []);
+  // A row whose relationship cell names another row of the batch links to
+  // that row's entity, so it waits for that row: it is left in the grid while
+  // the named row is not created in this run.
+  for (let held = true; held; ) {
+    held = false;
+    const inRun = new Set(go.map((g) => g.row.key));
+    for (const g of [...go]) {
+      const grid = gridOf(g.row.typeId);
+      const waits = grid.columns
+        .filter((c): c is BatchColumn & { kind: "relation" } => c.kind === "relation")
+        .flatMap((c) => relationParts(g.row, c, valueOf(g.row)(c.id), L).filter((p) => p.rowKey && !inRun.has(p.rowKey)).map((p) => ({ c, p })));
+      if (!waits.length) continue;
+      go.splice(go.indexOf(g), 1);
+      const { c, p } = waits[0];
+      notCreated.push({
+        row: several ? `${typeName(g.row.typeId)} ${g.n}` : String(g.n),
+        property: c.label,
+        message: `Left in the grid: it links to ${typeName(c.targetTypeId)} row ${p.rowN} (“${p.text}”), which was not created in this run.`,
+      });
+      held = true;
+    }
+  }
   if (!go.length) {
     if (refused.size) set(batchDraftAtom, { ...d, rows: d.rows.map((r) => (refused.has(r.key) ? { ...r, refused: refused.get(r.key) } : r)) });
     return { ok: false, error: refused.size ? "the server refused every row" : "no row is ready" };
@@ -442,7 +465,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName }: { lang
     const get_ = valueOf(row);
     const relationIds = (col: BatchColumn & { kind: "relation" }) =>
       relationParts(row, col, get_(col.id), L)
-        .map((p) => p.id ?? relatedId.get(`${col.targetTypeId}|${foldLabel(p.text)}`))
+        .map((p) => p.id ?? (p.rowKey ? ids.get(p.rowKey) : undefined) ?? relatedId.get(`${col.targetTypeId}|${foldLabel(p.text)}`))
         .filter((x): x is string => !!x);
     const fieldsByLang = rowFields(row, grid, get_, L, relationIds);
     const id = ids.get(row.key)!;
