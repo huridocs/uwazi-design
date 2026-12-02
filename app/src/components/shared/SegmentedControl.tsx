@@ -15,12 +15,16 @@ export function SegmentedControl({
   onChange,
   size = "md",
   ariaLabel,
+  disabled = false,
 }: {
   value: string;
   options: Segment[];
   onChange: (id: string) => void;
   size?: "sm" | "md";
   ariaLabel?: string;
+  /** The choice does not apply right now: every segment is disabled and the
+   *  group is dimmed, the stored value still marked. Say why beside it. */
+  disabled?: boolean;
 }) {
   const h = size === "sm" ? "h-6" : "h-8";
   const iconSize = size === "sm" ? 11 : 14;
@@ -40,11 +44,15 @@ export function SegmentedControl({
             key={opt.id}
             type="button"
             onClick={() => onChange(opt.id)}
+            disabled={disabled}
             aria-pressed={active}
+            data-part="option"
             aria-label={opt.label}
             title={opt.label}
-            className={`flex items-center justify-center ${h} px-2 transition-colors cursor-pointer ${
-              active ? "bg-vellum text-ink" : "text-ink-tertiary hover:text-ink-secondary"
+            className={`flex items-center justify-center ${h} px-2 transition-colors ${
+              disabled
+                ? `cursor-not-allowed text-ink-muted ${active ? "bg-vellum" : ""}`
+                : `cursor-pointer ${active ? "bg-vellum text-ink" : "text-ink-tertiary hover:text-ink-secondary"}`
             }`}
             style={{ borderLeft: i > 0 ? "1px solid var(--border-primary)" : "none" }}
           >

@@ -30,8 +30,12 @@ const kindColor: Record<NotificationKind, string> = {
  * Navbar Beacon — a morphing pill that signals live activity (idle bell →
  * live-task pill → transient flash) and, on click, opens the notifications
  * drawer (the history log). The pill is the indicator; the drawer is the log.
+ *
+ * `overlay` (the header layouts that draw the collection's menu): the box keeps its collapsed size in the bar
+ * and the expanded rail opens over what is beside it, toward the bar's start,
+ * so the menu links next to it neither move nor fold.
  */
-export function Beacon({ rtl = false }: { rtl?: boolean }) {
+export function Beacon({ rtl = false, overlay = false }: { rtl?: boolean; overlay?: boolean }) {
   const [notifications, setNotifications] = useAtom(notificationsAtom);
   const [activities, setActivities] = useAtom(activitiesAtom);
   const [open, setOpen] = useAtom(beaconOpenAtom);
@@ -196,14 +200,14 @@ export function Beacon({ rtl = false }: { rtl?: boolean }) {
         dir="ltr"
         data-component="Beacon"
         data-state={flash ? "flash" : isExpanded ? "expanded" : "collapsed"}
-        className="relative shrink-0"
+        className={`relative shrink-0 ${overlay ? "w-7 h-7" : ""}`}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
         <div
-          className={`relative rounded-md beacon-spring ${
-            open ? "bg-vellum" : "bg-warm"
-          } ${pop ? "animate-beacon-pop" : ""}`}
+          className={`rounded-md beacon-spring ${
+            overlay ? `absolute top-0 z-30 ${rtl ? "left-0" : "right-0"} ${isExpanded || flash ? "shadow-md" : ""}` : "relative"
+          } ${open ? "bg-vellum" : "bg-warm"} ${pop ? "animate-beacon-pop" : ""}`}
           style={{
             width,
             transitionProperty: "width, box-shadow",
@@ -216,7 +220,7 @@ export function Beacon({ rtl = false }: { rtl?: boolean }) {
               type="button"
               onClick={() => { setOpen(true); setFlash(null); }}
               data-part="trigger"
-              className="relative flex items-center w-full h-7 px-2.5 hover:bg-parchment transition-colors"
+              className={`relative flex items-center w-full h-7 px-2.5 hover:bg-parchment transition-colors`}
               aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ""}`}
               aria-haspopup="dialog"
               aria-expanded={open}

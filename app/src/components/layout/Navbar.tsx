@@ -1,9 +1,10 @@
 import { liveTranslateAtom } from "../../atoms/liveTranslate";
-import { Fragment, useState, useRef, useEffect } from "react";
+import { Fragment, useCallback, useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
   ArrowLeft,
   BookOpen,
+  ChevronLeft,
   ChevronRight,
   Wrench,
   Settings,
@@ -16,9 +17,9 @@ import {
   ChevronDown,
   Check,
   ExternalLink,
-  Database,
   LogIn,
   LogOut,
+  Database,
 } from "lucide-react";
 import { ThemeToggle } from "./ThemeToggle";
 import type { AppView } from "../../atoms/navigation";
@@ -30,9 +31,9 @@ import {
   settingsMobileDrilledAtom,
   settingsToolsItems,
   settingsAccessAtom,
-  settingsItemLabelAtom,
   settingsEntryOf,
   settingsDocumentation,
+  settingsItemLabelAtom,
 } from "../../atoms/settings";
 import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
 import { getEntity } from "../../data/entities";
@@ -46,7 +47,12 @@ import { MobileBottomSheet } from "./MobileBottomSheet";
 import { Beacon } from "./Beacon";
 import { Select } from "../shared/Select";
 import { SectionLabel } from "../shared/SectionLabel";
-import { asset } from "../../utils/asset";
+import { Wordmark } from "../shared/Wordmark";
+import { headerHeightAtom, headerLayoutAtom } from "../../atoms/branding";
+import { drawnHeaderHeight, hasMenuLinks, type HeaderHeight, type HeaderLayout } from "../../utils/theme/headerLayout";
+import { NavMenu, NavMenuSheetSection } from "./NavMenuLinks";
+import { sitePagesAtom, type SitePage } from "../../atoms/sitePages";
+import { PageViewModal } from "../settings/pages/site/PageViewModal";
 
 interface NavbarProps {
   onLogoClick?: () => void;
@@ -60,6 +66,10 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
+  // The Settings dropdown's Collection row, opened to its list.
+  const [collectionListOpen, setCollectionListOpen] = useState(false);
+  const collectionRowRef = useRef<HTMLButtonElement>(null);
+  const collectionListRef = useRef<HTMLDivElement>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
@@ -81,15 +91,6 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
   // Signed out: no Settings or Log out, a Log in button in their place.
   const signedOut = useAtomValue(sessionStateAtom) === "signed-out";
   const logOut = useSetAtom(logOutAtom);
-  /** Switch collection and open the Library on it. Guarded as one step: an
-   *  open settings or metadata form asks first, and "Cancel" leaves the
-   *  collection as it was (Settings pages remount on a collection change). */
-  const switchCollection = (source: DataSource) => {
-    guard(() => {
-      selectSource(source);
-      onNavigate?.("library");
-    });
-  };
 
 
   useEffect(() => {
@@ -113,7 +114,40 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
     return () => document.removeEventListener("mousedown", handleClick);
   }, [settingsOpen, toolsOpen, collectionOpen]);
 
+  // The Collection list closes with its dropdown, and opening it moves focus
+  // to the current collection.
+  useEffect(() => {
+    if (!settingsOpen) setCollectionListOpen(false);
+  }, [settingsOpen]);
+  useEffect(() => {
+    if (collectionListOpen) collectionListRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+  }, [collectionListOpen]);
+
   const showingCatalog = appView === "catalog";
+
+  // Header layout (Settings › Theme and branding). Phones keep their own bar
+  // for every layout, and the catalog's bar has no navigation to arrange.
+  const chosenLayout = useAtomValue(headerLayoutAtom);
+  const layout: HeaderLayout = isMobile || showingCatalog ? "standard" : chosenLayout;
+  const compact = layout === "compact";
+  // Header height (same section): Tall and Extra tall.
+  // Compact, phones and the catalog keep their own bar.
+  const chosenHeight = useAtomValue(headerHeightAtom);
+  const barHeight: HeaderHeight = isMobile || showingCatalog ? "default" : drawnHeaderHeight(layout, chosenHeight);
+  /** The bar draws the collection's menu (Menu centred, Menu at end, Compact)
+   *  between the logo and the utilities. The utilities are Standard's. */
+  const menuBar = hasMenuLinks(layout);
+  // The root carries the layout the bar draws: `--spacing-navbar` follows it
+  // (`index.css`), so `h-navbar` and anything else measured from the bar agree.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (layout !== "standard") root.dataset.headerLayout = layout;
+    if (barHeight !== "default") root.dataset.headerHeight = barHeight;
+    return () => {
+      root.removeAttribute("data-header-layout");
+      root.removeAttribute("data-header-height");
+    };
+  }, [layout, barHeight]);
 
   const COLLECTIONS: { id: DataSource; label: string; detail: string }[] = [
     { id: "mock", label: "Sample", detail: "Curated demo entities" },
@@ -134,6 +168,7 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
   const toolsItems = settingsToolsItems()
     .filter((i) => settingsAllowed(i.id))
     .map((i) => ({ ...i, label: itemLabel(i) }));
+  const toolsActive = toolsOpen || appView === "import-csv";
 
   /** Open a settings destination. The rail scopes itself to the group the
    *  section belongs to, so this is also what picks User vs System vs Tools.
@@ -146,10 +181,18 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
       onNavigate?.("settings");
     });
   };
-  /** Phones: open a settings GROUP's list (the rail, full width), not a page.
-   *  The rail lists the group of the current section, so this has to set one:
-   *  navigating to Settings alone left the section on Account, and User settings
-   *  and System settings both opened a list holding only Account. */
+  /** Switch collection and open the Library on it. Guarded as one step: an
+   *  open settings or metadata form asks first, and "Cancel" leaves the
+   *  collection as it was (Settings pages remount on a collection change). */
+  const switchCollection = (source: DataSource) => {
+    guard(() => {
+      selectSource(source);
+      onNavigate?.("library");
+    });
+  };
+  /** Phones: open a settings group's list (the rail, full width), not a page.
+   *  The rail lists every group; setting the section to the group's entry
+   *  marks it current, and the rail scrolls its lane to the current item. */
   const openSettingsList = (groupId: string) => {
     guard(() => {
       setSettingsSection(settingsEntryOf(groupId));
@@ -158,453 +201,192 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
     });
   };
 
-  return (
-    // px-3 matches the content gutter below it — the Library toolbar, the card
-    // grid, the entity MainTabs and DocMeta all sit at px-3, so a wider navbar
-    // padding parked the logo (and the right cluster) 8px inboard of everything it
-    // sits above. The chrome and its content share a left edge now.
-    <header
-      data-component="Navbar"
-      className="relative h-navbar bg-paper flex items-center justify-between px-3 shrink-0"
-      style={{ borderBottom: "1px solid var(--border-primary)" }}
+  // The collection's menu (Settings › Menu), in the layouts that draw it. A
+  // page link opens the page as visitors see it, over the view it was opened
+  // from, and is the current link while it is open.
+  const [viewedPageId, setViewedPageId] = useState<string | null>(null);
+  const viewedPage = useAtomValue(sitePagesAtom).find((pg) => pg.id === viewedPageId) ?? null;
+  const openLibrary = useCallback(() => onNavigate?.("library"), [onNavigate]);
+  const openPage = useCallback((pg: SitePage) => setViewedPageId(pg.id), []);
+  const menuHandlers = {
+    libraryActive: appView === "library" || appView === "entity",
+    activePageId: viewedPage?.id ?? null,
+    onLibrary: openLibrary,
+    onPage: openPage,
+  };
+  const pageView = viewedPage && <PageViewModal page={viewedPage} onClose={() => setViewedPageId(null)} />;
+
+  /* ── The bar's pieces. Standard arranges the app's own navigation; the
+        menu layouts draw the collection's menu and fold the app's
+        navigation into icon utilities (Settings › Theme and branding). ──── */
+
+  const menuButton = isMobile && !showingCatalog && (
+    <button
+      type="button"
+      onClick={() => setMobileMenuOpen(true)}
+      data-part="menu-trigger"
+      aria-haspopup="dialog"
+      aria-expanded={mobileMenuOpen}
+      className="flex items-center justify-center rounded-md hover:bg-warm transition-colors w-8 h-8"
+      style={{ color: "var(--text-secondary)" }}
+      aria-label="Open menu"
     >
-      {/* Left: Logo + (mobile hamburger | desktop nav) */}
-      <div className="flex items-center gap-3 md:gap-4">
-        {isMobile && !showingCatalog && (
-          <button
-            onClick={() => setMobileMenuOpen(true)}
-            className="flex items-center justify-center rounded-md hover:bg-warm transition-colors w-8 h-8"
-            style={{ color: "var(--text-secondary)" }}
-            aria-label="Open menu"
-          >
-            <Menu size={18} />
-          </button>
-        )}
-        <button
-          onClick={onLogoClick}
-          className="flex items-center"
+      <Menu size={18} />
+    </button>
+  );
+
+  const logo = (
+    <button
+      type="button"
+      onClick={onLogoClick}
+      data-part="logo"
+      className={`flex items-center shrink-0 ${menuBar ? "min-h-8 min-w-8" : ""}`}
+    >
+      <Wordmark size={compact ? "sm" : "md"} />
+    </button>
+  );
+
+  // Locator/breadcrumb: Library (back) › current entity.
+  const locator = (
+    <div data-part="locator" className="flex items-center gap-1 min-w-0">
+      <button
+        type="button"
+        onClick={() => onNavigate?.("library")}
+        data-part="library"
+        className={`flex items-center gap-1.5 px-3 py-1 text-tab font-medium rounded-md transition-colors text-ink-secondary bg-warm hover:bg-parchment hover:text-ink shrink-0`}
+      >
+        <BookOpen size={14} /> {t("System", "Library")}
+      </button>
+      <ChevronRight size={14} aria-hidden className="text-ink-tertiary shrink-0" />
+      <span
+        title={focalTitle}
+        data-part="current-entity"
+        aria-current="page"
+        className="px-2.5 py-1 text-tab font-medium text-ink bg-vellum rounded-md truncate max-w-[16rem]"
+      >
+        {focalTitle}
+      </span>
+    </div>
+  );
+
+  // Library + its collection picker. The menu layouts have no Library
+  // button; there the collection is chosen in the Settings dropdown.
+  const collectionControl = (
+    <div ref={collectionRef} data-part="collection" className="relative flex items-center">
+      <button
+        type="button"
+        onClick={() => onNavigate?.("library")}
+        data-part="library"
+        aria-current={appView === "library" ? "page" : undefined}
+        className={`flex items-center gap-1.5 ps-3 pe-2 py-1 text-tab font-medium rounded-s-md transition-colors ${
+          appView === "library"
+            ? "text-ink bg-vellum"
+            : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
+        }`}
+      >
+        <BookOpen size={14} /> {t("System", "Library")}
+      </button>
+      <button
+        type="button"
+        data-part="collection-trigger"
+        onClick={() => {
+          setCollectionOpen((o) => !o);
+          setToolsOpen(false);
+          setSettingsOpen(false);
+        }}
+        aria-haspopup="listbox"
+        aria-expanded={collectionOpen}
+        aria-label={`Collection: ${collection.label}`}
+        title={`Collection: ${collection.label}`}
+        className={`flex items-center gap-1 ps-1.5 pe-2 py-1 rounded-e-md text-tab font-medium transition-colors ${
+          collectionOpen || appView === "library"
+            ? "text-ink bg-vellum"
+            : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
+        }`}
+        style={{ borderInlineStart: "1px solid var(--border-primary)" }}
+      >
+        <span className="text-ink-tertiary">{collection.label}</span>
+        <ChevronDown
+          size={13}
+          className={`text-ink-tertiary transition-transform ${collectionOpen ? "rotate-180" : ""}`}
+        />
+      </button>
+      {collectionOpen && (
+        <div
+          role="listbox"
+          data-part="collection-menu"
+          aria-label="Collection"
+          className={`absolute top-full mt-1.5 end-0 w-52 bg-paper border border-border rounded-lg shadow-lg overflow-hidden z-50 py-1`}
         >
-          <img src={asset("/nu-logo.svg")} alt="Uwazi" style={{ height: 14.7 }} className="logo-img" />
-        </button>
-        {!showingCatalog && !isMobile && (
-          <div className="flex items-center gap-2">
-            {appView === "entity" ? (
-              // Locator/breadcrumb: Library (back) › current entity.
-              <div className="flex items-center gap-1 min-w-0">
-                <button
-                  onClick={() => onNavigate?.("library")}
-                  className="flex items-center gap-1.5 px-3 py-1 text-tab font-medium rounded-md transition-colors text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
-                >
-                  <BookOpen size={14} /> {t("System", "Library")}
-                </button>
-                <ChevronRight size={14} className="text-ink-tertiary shrink-0" />
-                <span
-                  title={focalTitle}
-                  className="px-2.5 py-1 text-tab font-medium text-ink bg-vellum rounded-md truncate max-w-[16rem]"
-                >
-                  {focalTitle}
-                </span>
-              </div>
-            ) : (
-              // Library + its COLLECTION picker. The dataset switch used to sit in
-              // the Library toolbar, where it was one more thing pushing the view
-              // controls around; it belongs to the destination, not the view.
-              <div ref={collectionRef} className="relative flex items-center">
-                <button
-                  onClick={() => onNavigate?.("library")}
-                  className={`flex items-center gap-1.5 ps-3 pe-2 py-1 text-tab font-medium rounded-s-md transition-colors ${
-                    appView === "library"
-                      ? "text-ink bg-vellum"
-                      : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
-                  }`}
-                >
-                  <BookOpen size={14} /> {t("System", "Library")}
-                </button>
-                <button
-                  onClick={() => {
-                    setCollectionOpen((o) => !o);
-                    setToolsOpen(false);
-                    setSettingsOpen(false);
-                  }}
-                  aria-haspopup="listbox"
-                  aria-expanded={collectionOpen}
-                  aria-label={`Collection: ${collection.label}`}
-                  title={`Collection: ${collection.label}`}
-                  className={`flex items-center gap-1 ps-1.5 pe-2 py-1 text-tab font-medium rounded-e-md transition-colors ${
-                    collectionOpen || appView === "library"
-                      ? "text-ink bg-vellum"
-                      : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
-                  }`}
-                  style={{ borderInlineStart: "1px solid var(--border-primary)" }}
-                >
-                  <span className="text-ink-tertiary">{collection.label}</span>
-                  <ChevronDown
-                    size={13}
-                    className={`text-ink-tertiary transition-transform ${collectionOpen ? "rotate-180" : ""}`}
-                  />
-                </button>
-                {collectionOpen && (
-                  <div
-                    role="listbox"
-                    className="absolute top-full mt-1.5 end-0 w-52 bg-paper border border-border rounded-lg shadow-lg overflow-hidden z-50 py-1"
-                  >
-                    <SectionLabel as="p" className="px-3 pt-1 pb-1">
-                      Collection
-                    </SectionLabel>
-                    {COLLECTIONS.map((c) => {
-                      const on = c.id === dataSource;
-                      return (
-                        <button
-                          key={c.id}
-                          role="option"
-                          aria-selected={on}
-                          onClick={() => {
-                            setCollectionOpen(false);
-                            switchCollection(c.id);
-                          }}
-                          className={`w-full flex items-start gap-2 px-3 py-1.5 text-start transition-colors cursor-pointer ${
-                            on ? "bg-vellum" : "hover:bg-warm"
-                          }`}
-                        >
-                          <span className="w-4 shrink-0 pt-0.5 text-carbon">
-                            {on && <Check size={13} />}
-                          </span>
-                          <span className="min-w-0">
-                            <span
-                              className={`block text-xs ${on ? "text-ink font-semibold" : "text-ink-secondary"}`}
-                            >
-                              {c.label}
-                            </span>
-                            <span className="block text-meta text-ink-tertiary">{c.detail}</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-            <div className={`relative ${toolsItems.length ? "" : "hidden"}`} ref={toolsRef} data-part="tools">
+          <SectionLabel as="p" className="px-3 pt-1 pb-1">
+            Collection
+          </SectionLabel>
+          {COLLECTIONS.map((c) => {
+            const on = c.id === dataSource;
+            return (
               <button
-                onClick={() => { setToolsOpen((o) => !o); setSettingsOpen(false); }}
-                className={`flex items-center gap-1.5 px-3 py-1 text-tab font-medium rounded-md transition-colors ${
-                  toolsOpen || appView === "import-csv"
-                    ? "text-ink bg-vellum"
-                    : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
+                key={c.id}
+                type="button"
+                role="option"
+                data-part="option"
+                aria-selected={on}
+                onClick={() => {
+                  setCollectionOpen(false);
+                  switchCollection(c.id);
+                }}
+                className={`w-full flex items-start gap-2 px-3 py-1.5 text-start transition-colors cursor-pointer ${
+                  on ? "bg-vellum" : "hover:bg-warm"
                 }`}
               >
-                <Wrench size={14} /> {t("System", "Tools")}
+                <span className="w-4 shrink-0 pt-0.5 text-carbon">
+                  {on && <Check size={13} />}
+                </span>
+                <span className="min-w-0">
+                  <span
+                    className={`block text-xs ${on ? "text-ink font-semibold" : "text-ink-secondary"}`}
+                  >
+                    {c.label}
+                  </span>
+                  <span className="block text-meta text-ink-tertiary">{c.detail}</span>
+                </span>
               </button>
-              {toolsOpen && (
-                <div
-                  dir="ltr"
-                  className="absolute top-full mt-1.5 w-48 bg-paper border border-border rounded-lg shadow-lg overflow-hidden z-50"
-                  style={{ left: rtl ? undefined : 0, right: rtl ? 0 : undefined }}
-                >
-                  <div className="py-1">
-                    {toolsItems.map((item, i) => {
-                      const Icon = item.icon;
-                      // Same subsections as the rail behind it — "ML tools" reads
-                      // as its own shelf in both places.
-                      const startsSub =
-                        !!item.subgroup && item.subgroup !== toolsItems[i - 1]?.subgroup;
-                      const cls =
-                        "flex items-center justify-between w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer";
-                      const inner = (
-                        <>
-                          <span className="flex items-center gap-2">
-                            <Icon size={14} className="text-ink-tertiary" />
-                            {item.label}
-                          </span>
-                          {item.external ? (
-                            <ExternalLink size={12} className="text-ink-muted" />
-                          ) : (
-                            ((item.navigateTo && appView === item.navigateTo) ||
-                              (appView === "settings" && settingsSection === item.id)) && (
-                              <span className="w-1.5 h-1.5 rounded-[1px] bg-carbon" />
-                            )
-                          )}
-                        </>
-                      );
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 
-                      const sub = startsSub && (
-                        <SectionLabel className="px-3 pt-2 pb-1 border-t border-border-soft">
-                          {item.subgroup}
-                        </SectionLabel>
-                      );
-
-                      if (item.external) {
-                        return (
-                          <Fragment key={item.id}>
-                            {sub}
-                            <a
-                              href={item.external}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={cls}
-                              onClick={() => setToolsOpen(false)}
-                            >
-                              {inner}
-                            </a>
-                          </Fragment>
-                        );
-                      }
-
-                      return (
-                        <Fragment key={item.id}>
-                          {sub}
-                          <button
-                            onClick={() => {
-                              // Import CSV is its own top-level view; the rest are
-                              // settings pages that were sitting unreachable in a
-                              // rail group nothing linked to.
-                              if (item.navigateTo) onNavigate?.(item.navigateTo);
-                              else openSettings(item.id);
-                              setToolsOpen(false);
-                            }}
-                            className={cls}
-                          >
-                            {inner}
-                          </button>
-                        </Fragment>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Right: Notifications + Assistant + Settings + Theme toggle */}
-      <div className="flex items-center gap-2">
-        {!showingCatalog && <Beacon rtl={rtl} />}
-        {!showingCatalog && (
-          <button
-            onClick={() => openAgent(true)}
-            className="flex items-center gap-1.5 px-2.5 h-7 text-tab font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors"
-            title={`${t("System", "Ask Bert")} (${shortcutLabel})`}
-          >
-            <Sparkles size={14} className="text-carbon" />
-            {!isMobile && t("System", "Ask Bert")}
-          </button>
-        )}
-        {showingCatalog ? (
-          <button
-            onClick={onLogoClick}
-            className="flex items-center gap-1.5 px-3 py-1 text-tab font-medium text-ink-secondary rounded-md bg-warm hover:bg-parchment hover:text-ink transition-colors"
-          >
-            <ArrowLeft size={14} /> Return to app
-          </button>
-        ) : signedOut ? (
-          <button
-            type="button"
-            onClick={() => onNavigate?.("login")}
-            data-part="log-in"
-            className="flex items-center gap-1.5 px-3 py-1 text-tab font-medium text-ink-secondary rounded-md bg-warm hover:bg-parchment hover:text-ink transition-colors"
-          >
-            <LogIn size={14} className="rtl:-scale-x-100" aria-hidden /> {t("System", "Log in")}
-          </button>
-        ) : !isMobile ? (
-          <div className="relative" ref={settingsRef}>
-            <button
-              onClick={() => { setSettingsOpen((o) => !o); setToolsOpen(false); }}
-              className={`flex items-center gap-1.5 px-3 py-1 text-tab font-medium rounded-md transition-colors ${
-                settingsOpen
-                  ? "text-ink bg-vellum"
-                  : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
-              }`}
-            >
-              <Settings size={14} /> {t("System", "Settings")}
-            </button>
-            {/* No `dir="ltr"` on the panel: this menu is chrome like every
-                other, so it mirrors under RTL. The left/right anchoring below
-                already flips — pinning the CONTENT to LTR was what left this
-                one surface reading against the page. */}
-            {settingsOpen && (
-              <div
-                // w-72, not the old w-52: the language row carries a control in
-                // its trailing slot, so the label has far less room than the
-                // plain rows. Sized against the LONGEST of the three UI
-                // languages ("Idioma de la interfaz"), not English — at w-64
-                // that one wrapped and made its row taller than the others,
-                // which is the whole thing this menu was being tidied to avoid.
-                className="absolute top-full mt-1.5 w-72 bg-paper border border-border rounded-lg shadow-lg overflow-hidden z-50"
-                style={{ right: rtl ? undefined : 0, left: rtl ? 0 : undefined }}
-              >
-                {/* Icon LEADS, as in the Tools dropdown, DocumentationLink,
-                    SettingsNav and the Settings rail. The trailing slot is reserved
-                    for something that carries meaning — the RTL pill here, an
-                    ExternalLink for "leaves the app", a chevron for "goes
-                    deeper" — so an icon parked there reads as a promise the row
-                    doesn't keep. */}
-                <div className="py-1">
-                  <button
-                    onClick={() => { onToggleRtl?.(); setSettingsOpen(false); }}
-                    className="flex items-center justify-between gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Languages size={14} className="text-ink-tertiary" />
-                      {t("System", "Test RTL layout")}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 text-meta font-semibold rounded ${
-                        rtl
-                          ? "bg-success-light text-success"
-                          : "bg-warm text-ink-muted"
-                      }`}
-                    >
-                      {rtl ? "ON" : "OFF"}
-                    </span>
-                  </button>
-                  {/* Interface language — the chrome's language, NOT the
-                      document's reading language (that one lives in the tab
-                      strips / Library toolbar), and nothing to do with System ›
-                      Languages. It sits with the RTL toggle because both are
-                      switches you flip and watch, not places you navigate to:
-                      choosing writes `uiLanguageAtom` immediately and closes
-                      the menu. Same leading-icon shape as the rows around it,
-                      with the control in the trailing slot. */}
-                  <div className="flex items-center justify-between gap-2 px-3 py-2">
-                    <span className="flex items-center gap-2 text-xs font-medium text-ink-secondary">
-                      <Globe size={14} className="text-ink-tertiary" />
-                      {t("System", "Interface language")}
-                    </span>
-                    <Select
-                      value={uiLang}
-                      onChange={(v) => { setUiLang(v as UiLanguage); setSettingsOpen(false); }}
-                      ariaLabel={t("System", "Interface language")}
-                      align="end"
-                      options={UI_LANGUAGES}
-                      steady
-                    />
-                  </div>
-                  {/* Live translate (Uwazi: the language menu's footer, admins
-                      only). The row says whether it is on; the strip under the
-                      navbar is where it ends. */}
-                  {liveTranslateAllowed && (
-                    <button
-                      onClick={() => { setLiveTranslate((v) => !v); setSettingsOpen(false); }}
-                      data-part="live-translate"
-                      className="flex items-center justify-between gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Languages size={14} className="text-ink-tertiary" />
-                        {t("System", "Live translate")}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 text-meta font-semibold rounded ${
-                          liveTranslate ? "bg-success-light text-success" : "bg-warm text-ink-tertiary"
-                        }`}
-                      >
-                        {liveTranslate ? "ON" : "OFF"}
-                      </span>
-                    </button>
-                  )}
-                  {/* Two doors, two destinations. Both used to dump you on the
-                      same page with the same twenty-item rail — the distinction
-                      was a label, not a place. */}
-                  <button
-                    onClick={() => {
-                      openSettings(settingsEntryOf("user"));
-                      setSettingsOpen(false);
-                    }}
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
-                  >
-                    <User size={14} className="text-ink-tertiary" />
-                    {t("System", "User settings")}
-                  </button>
-                  <button
-                    onClick={() => {
-                      openSettings(settingsEntryOf("system"));
-                      setSettingsOpen(false);
-                    }}
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
-                  >
-                    <Server size={14} className="text-ink-tertiary" />
-                    {t("System", "System settings")}
-                  </button>
-                  <DocumentationLink onDone={() => setSettingsOpen(false)} />
-                  <button
-                    onClick={() => {
-                      setSettingsOpen(false);
-                      guard(() => logOut());
-                    }}
-                    data-part="log-out"
-                    className="flex items-center gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
-                    style={{ borderTop: "1px solid var(--border-soft)" }}
-                  >
-                    <LogOut size={14} className="text-ink-tertiary rtl:-scale-x-100" />
-                    {t("System", "Log out")}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : null}
-        {!isMobile && <ThemeToggle />}
-      </div>
-
-      {/* Mobile menu sheet */}
-      {isMobile && (
-        <MobileBottomSheet
-          open={mobileMenuOpen}
-          onClose={() => setMobileMenuOpen(false)}
-          title="Menu"
-          // Full height: at half, Settings (theme, RTL, language, User/System)
-          // sat below the fold with only a fade to say so.
-          defaultSnap="full"
-        >
-          <div className="flex flex-col py-2">
-            {/* Library */}
-            <button
-              onClick={() => { onNavigate?.("library"); setMobileMenuOpen(false); }}
-              className={`flex items-center gap-3 w-full px-4 py-3 text-sm font-medium transition-colors ${
-                appView === "library" || appView === "entity" ? "bg-vellum text-ink" : "text-ink-secondary hover:bg-warm"
-              }`}
-            >
-              <BookOpen size={16} className="text-ink-tertiary" />
-              {t("System", "Library")}
-            </button>
-
-            {/* Collection: the desktop crumb's picker, as one row so the menu's
-                Settings stay above the fold. Choosing opens the Library on it. */}
-            <div data-part="mobile-collection" className="flex items-center justify-between gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary">
-              <div className="flex items-center gap-3">
-                <Database size={16} className="text-ink-tertiary" />
-                Collection
-              </div>
-              <Select
-                value={dataSource}
-                onChange={(v) => {
-                  setMobileMenuOpen(false);
-                  switchCollection(v as DataSource);
-                }}
-                ariaLabel="Collection"
-                align="end"
-                options={COLLECTIONS.map((c) => ({ value: c.id, label: c.label, hint: c.detail }))}
-                steady
-              />
-            </div>
-
-            {/* Tools section */}
-            {toolsItems.length > 0 && (
-              <SectionLabel className="px-4 pt-4 pb-1">
-                {t("System", "Tools")}
-              </SectionLabel>
-            )}
-            {toolsItems.map((item, i) => {
+  /** The Tools entries as menu rows: the Tools dropdown, and a section of the
+   *  Settings menu in the layouts whose bar has no Tools button. */
+  const toolsRows = (done: () => void) =>
+    toolsItems.map((item, i) => {
               const Icon = item.icon;
-              const active =
-                (item.navigateTo && appView === item.navigateTo) ||
-                (appView === "settings" && settingsSection === item.id);
-              const cls = `flex items-center gap-3 w-full px-4 py-3 text-sm font-medium transition-colors ${
-                active ? "bg-vellum text-ink" : "text-ink-secondary hover:bg-warm"
-              }`;
-              // Same "ML tools" shelf as the rail and the desktop dropdown.
-              const sub = !!item.subgroup && item.subgroup !== toolsItems[i - 1]?.subgroup && (
-                <SectionLabel className="px-4 pt-3 pb-1">
+              // Same subsections as the rail behind it — "ML tools" reads
+              // as its own shelf in both places.
+              const startsSub =
+                !!item.subgroup && item.subgroup !== toolsItems[i - 1]?.subgroup;
+              const cls =
+                "flex items-center justify-between w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer";
+              const inner = (
+                <>
+                  <span className="flex items-center gap-2">
+                    <Icon size={14} className="text-ink-tertiary" />
+                    {item.label}
+                  </span>
+                  {item.external ? (
+                    <ExternalLink size={12} className="text-ink-muted" />
+                  ) : (
+                    ((item.navigateTo && appView === item.navigateTo) ||
+                      (appView === "settings" && settingsSection === item.id)) && (
+                      <span className="w-1.5 h-1.5 rounded-[1px] bg-carbon" />
+                    )
+                  )}
+                </>
+              );
+
+              const sub = startsSub && (
+                <SectionLabel as="p" className="px-3 pt-2 pb-1 border-t border-border-soft">
                   {item.subgroup}
                 </SectionLabel>
               );
@@ -618,10 +400,9 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cls}
-                      onClick={() => setMobileMenuOpen(false)}
+                      onClick={() => done()}
                     >
-                      <Icon size={16} className="text-ink-tertiary" />
-                      {item.label}
+                      {inner}
                     </a>
                   </Fragment>
                 );
@@ -631,95 +412,551 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
                 <Fragment key={item.id}>
                   {sub}
                   <button
+                    type="button"
+                    data-part="tools-item"
                     onClick={() => {
+                      // Import CSV is its own top-level view; the rest are
+                      // settings pages.
                       if (item.navigateTo) onNavigate?.(item.navigateTo);
                       else openSettings(item.id);
-                      setMobileMenuOpen(false);
+                      done();
                     }}
                     className={cls}
                   >
-                    <Icon size={16} className="text-ink-tertiary" />
-                    {item.label}
+                    {inner}
                   </button>
                 </Fragment>
               );
-            })}
-            {/* Settings section */}
-            <SectionLabel className="px-4 pt-4 pb-1">
-              {t("System", "Settings")}
-            </SectionLabel>
-            <ThemeToggle variant="row" />
-            <button
-              onClick={() => { onToggleRtl?.(); }}
-              className="flex items-center justify-between gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+    });
+
+  const toolsControl = (
+    <div className={`relative ${toolsItems.length ? "" : "hidden"}`} ref={toolsRef} data-part="tools">
+      <button
+        type="button"
+        onClick={() => { setToolsOpen((o) => !o); setSettingsOpen(false); }}
+        data-part="tools-trigger"
+        aria-expanded={toolsOpen}
+        className={`flex items-center gap-1.5 px-3 py-1 text-tab font-medium rounded-md transition-colors ${
+          toolsActive
+            ? "text-ink bg-vellum"
+            : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
+        }`}
+      >
+        <Wrench size={14} /> {t("System", "Tools")}
+      </button>
+      {toolsOpen && (
+        <div
+          data-part="tools-menu"
+          dir="ltr"
+          className="absolute top-full mt-1.5 w-48 bg-paper border border-border rounded-lg shadow-lg overflow-hidden z-50"
+          style={{ left: rtl ? undefined : 0, right: rtl ? 0 : undefined }}
+        >
+          <div className="py-1">
+            {toolsRows(() => setToolsOpen(false))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  // Notifications + Assistant + Settings + Theme toggle, the same
+  // in every layout. In the menu layouts the Beacon opens over the bar, so
+  // the menu beside it does not refold.
+  const utilities = (
+    <div data-part="end" className="flex items-center gap-2 shrink-0">
+      {!showingCatalog && <Beacon rtl={rtl} overlay={menuBar} />}
+      {!showingCatalog && (
+        <button
+          type="button"
+          onClick={() => openAgent(true)}
+          data-part="ask-bert"
+          className="flex items-center gap-1.5 px-2.5 h-7 text-tab font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors"
+          title={`${t("System", "Ask Bert")} (${shortcutLabel})`}
+        >
+          <Sparkles size={14} className="text-carbon" />
+          {!isMobile && t("System", "Ask Bert")}
+        </button>
+      )}
+      {showingCatalog ? (
+        <button
+          type="button"
+          onClick={onLogoClick}
+          data-part="return"
+          className="flex items-center gap-1.5 px-3 py-1 text-tab font-medium text-ink-secondary rounded-md bg-warm hover:bg-parchment hover:text-ink transition-colors"
+        >
+          <ArrowLeft size={14} /> Return to app
+        </button>
+      ) : signedOut ? (
+        <button
+          type="button"
+          onClick={() => onNavigate?.("login")}
+          data-part="log-in"
+          className="flex items-center gap-1.5 px-3 py-1 text-tab font-medium text-ink-secondary rounded-md bg-warm hover:bg-parchment hover:text-ink transition-colors"
+        >
+          <LogIn size={14} className="rtl:-scale-x-100" aria-hidden /> {t("System", "Log in")}
+        </button>
+      ) : !isMobile ? (
+        <div
+          className="relative"
+          ref={settingsRef}
+          data-part="settings"
+          onKeyDown={(e) => {
+            // A list inside the dropdown takes its own Escape first.
+            if (e.key !== "Escape" || e.defaultPrevented || !settingsOpen) return;
+            e.preventDefault();
+            setSettingsOpen(false);
+            settingsRef.current?.querySelector<HTMLButtonElement>('[data-part="settings-trigger"]')?.focus();
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => { setSettingsOpen((o) => !o); setToolsOpen(false); }}
+            data-part="settings-trigger"
+            aria-expanded={settingsOpen}
+            className={`flex items-center gap-1.5 px-3 py-1 text-tab font-medium rounded-md transition-colors ${
+              settingsOpen
+                ? "text-ink bg-vellum"
+                : "text-ink-secondary bg-warm hover:bg-parchment hover:text-ink"
+            }`}
+          >
+            <Settings size={14} /> {t("System", "Settings")}
+          </button>
+          {/* No `dir="ltr"` on the panel: this menu is chrome and mirrors
+              under RTL like every other; the left/right anchoring below flips. */}
+          {settingsOpen && (
+            <div
+              data-part="settings-menu"
+              // w-72: the language row carries a control in its trailing slot.
+              // Sized for the longest UI language label ("Idioma de la
+              // interfaz"); at w-64 it wraps and its row grows taller.
+              className="absolute top-full mt-1.5 w-72 bg-paper border border-border rounded-lg shadow-lg overflow-hidden z-50"
+              style={{ right: rtl ? undefined : 0, left: rtl ? 0 : undefined }}
             >
-              <div className="flex items-center gap-3">
-                <Languages size={16} className="text-ink-tertiary" />
-                {t("System", "Test RTL layout")}
-              </div>
-              <span
-                className={`px-1.5 py-0.5 text-meta font-semibold rounded ${
-                  rtl ? "bg-success-light text-success" : "bg-warm text-ink-muted"
-                }`}
-              >
-                {rtl ? "ON" : "OFF"}
-              </span>
-            </button>
-            {/* Same control as the desktop Settings dropdown, same section —
-                the chrome's language, not the document's. Choosing leaves the
-                sheet open: it's a switch you watch take effect, and the strings
-                around it are the demonstration. */}
-            <div className="flex items-center justify-between gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary">
-              <div className="flex items-center gap-3">
-                <Globe size={16} className="text-ink-tertiary" />
-                {t("System", "Interface language")}
-              </div>
-              <Select
-                value={uiLang}
-                onChange={(v) => setUiLang(v as UiLanguage)}
-                ariaLabel={t("System", "Interface language")}
-                align="end"
-                options={UI_LANGUAGES}
-                steady
-              />
-            </div>
-            {!signedOut && (
-              <>
+              {/* The icon leads, as in the Tools dropdown and SettingsNav. The
+                  trailing slot is reserved for state or a hint: the RTL pill,
+                  ExternalLink for "leaves the app", a chevron for "goes deeper". */}
+              <div className="py-1">
+                {/* Collection, in the menu layouts (Standard has the picker
+                    beside Library): the row goes deeper. Its list takes the
+                    dropdown's place, one collection per row on two lines, so
+                    no name or description is cut by the panel; the row turns
+                    into the way back. */}
+                {menuBar && <div data-part="collection">
+                  <button
+                    ref={collectionRowRef}
+                    type="button"
+                    data-part="collection-row"
+                    aria-expanded={collectionListOpen}
+                    aria-controls="navbar-collection-list"
+                    onClick={() => setCollectionListOpen((o) => !o)}
+                    className="flex items-start justify-between gap-3 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 shrink-0">
+                      {collectionListOpen ? (
+                        <ChevronLeft size={14} aria-hidden className="text-ink-tertiary rtl:-scale-x-100" />
+                      ) : (
+                        <Database size={14} className="text-ink-tertiary" />
+                      )}
+                      Collection
+                    </span>
+                    {!collectionListOpen && (
+                      <span className="flex items-start gap-1 min-w-0 text-end text-ink-tertiary">
+                        <span data-part="collection-current" className="min-w-0">{collection.label}</span>
+                        <ChevronRight size={13} aria-hidden className="shrink-0 mt-0.5 rtl:-scale-x-100" />
+                      </span>
+                    )}
+                  </button>
+                  {collectionListOpen && (
+                    <div
+                      ref={collectionListRef}
+                      id="navbar-collection-list"
+                      role="listbox"
+                      aria-label="Collection"
+                      data-part="collection-menu"
+                      onKeyDown={(e) => {
+                        const options = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+                        const at = options.indexOf(document.activeElement as HTMLButtonElement);
+                        const to =
+                          e.key === "ArrowDown" ? Math.min(at + 1, options.length - 1)
+                          : e.key === "ArrowUp" ? Math.max(at - 1, 0)
+                          : e.key === "Home" ? 0
+                          : e.key === "End" ? options.length - 1
+                          : -1;
+                        if (to >= 0) {
+                          e.preventDefault();
+                          options[to].focus();
+                        } else if (e.key === "Escape") {
+                          // The first Escape closes the list and returns to
+                          // the row; the dropdown takes the next one.
+                          e.preventDefault();
+                          setCollectionListOpen(false);
+                          collectionRowRef.current?.focus();
+                        }
+                      }}
+                    >
+                      {COLLECTIONS.map((c) => {
+                        const on = c.id === dataSource;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            role="option"
+                            data-part="option"
+                            aria-selected={on}
+                            onClick={() => { setSettingsOpen(false); switchCollection(c.id); }}
+                            className={`w-full flex items-start gap-2 px-3 py-1.5 text-start transition-colors cursor-pointer ${on ? "bg-parchment" : "hover:bg-warm"}`}
+                          >
+                            <span className="w-3.5 shrink-0 pt-0.5 text-carbon">{on && <Check size={13} aria-hidden />}</span>
+                            <span className="min-w-0">
+                              <span data-part="option-name" className={`block text-xs ${on ? "text-ink font-semibold" : "text-ink-secondary font-medium"}`}>{c.label}</span>
+                              <span data-part="option-detail" className="block text-meta text-ink-tertiary">{c.detail}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>}
+                {!collectionListOpen && <>
                 <button
-                  onClick={() => { openSettingsList("user"); setMobileMenuOpen(false); }}
-                  className="flex items-center gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+                  onClick={() => { onToggleRtl?.(); setSettingsOpen(false); }}
+                  className="flex items-center justify-between gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
                 >
-                  <User size={16} className="text-ink-tertiary" />
+                  <span className="flex items-center gap-2">
+                    <Languages size={14} className="text-ink-tertiary" />
+                    {t("System", "Test RTL layout")}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 text-meta font-semibold rounded ${
+                      rtl
+                        ? "bg-success-light text-success"
+                        : "bg-warm text-ink-muted"
+                    }`}
+                  >
+                    {rtl ? "ON" : "OFF"}
+                  </span>
+                </button>
+                {/* Interface language: the chrome's language, not the
+                    document's reading language or System › Languages. It sits
+                    with the RTL toggle because both are switches, not
+                    destinations; choosing writes `uiLanguageAtom` and closes the menu. */}
+                <div className="flex items-center justify-between gap-2 px-3 py-2">
+                  <span className="flex items-center gap-2 text-xs font-medium text-ink-secondary">
+                    <Globe size={14} className="text-ink-tertiary" />
+                    {t("System", "Interface language")}
+                  </span>
+                  <Select
+                    value={uiLang}
+                    onChange={(v) => { setUiLang(v as UiLanguage); setSettingsOpen(false); }}
+                    ariaLabel={t("System", "Interface language")}
+                    align="end"
+                    options={UI_LANGUAGES}
+                    steady
+                  />
+                </div>
+                {/* Live translate (Uwazi: the language menu's footer, admins
+                    only). The row says whether it is on; the strip under the
+                    navbar is where it ends. */}
+                {liveTranslateAllowed && (
+                  <button
+                    onClick={() => { setLiveTranslate((v) => !v); setSettingsOpen(false); }}
+                    data-part="live-translate"
+                    className="flex items-center justify-between gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Languages size={14} className="text-ink-tertiary" />
+                      {t("System", "Live translate")}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 text-meta font-semibold rounded ${
+                        liveTranslate ? "bg-success-light text-success" : "bg-warm text-ink-tertiary"
+                      }`}
+                    >
+                      {liveTranslate ? "ON" : "OFF"}
+                    </span>
+                  </button>
+                )}
+                {/* User settings and System settings each open their own
+                    group's entry section, so the rail shows only that group. */}
+                <button
+                  onClick={() => {
+                    openSettings(settingsEntryOf("user"));
+                    setSettingsOpen(false);
+                  }}
+                  className="flex items-center gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
+                >
+                  <User size={14} className="text-ink-tertiary" />
                   {t("System", "User settings")}
                 </button>
                 <button
-                  onClick={() => { openSettingsList("system"); setMobileMenuOpen(false); }}
-                  className="flex items-center gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+                  onClick={() => {
+                    openSettings(settingsEntryOf("system"));
+                    setSettingsOpen(false);
+                  }}
+                  className="flex items-center gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
                 >
-                  <Server size={16} className="text-ink-tertiary" />
+                  <Server size={14} className="text-ink-tertiary" />
                   {t("System", "System settings")}
                 </button>
+                {/* The menu layouts have no Tools button in the bar. */}
+                {menuBar && toolsItems.length > 0 && (
+                  <div data-part="tools" style={{ borderTop: "1px solid var(--border-soft)" }}>
+                    <SectionLabel as="p" className="px-3 pt-2 pb-1">{t("System", "Tools")}</SectionLabel>
+                    {toolsRows(() => setSettingsOpen(false))}
+                  </div>
+                )}
+                <DocumentationLink onDone={() => setSettingsOpen(false)} />
                 <button
-                  onClick={() => { setMobileMenuOpen(false); guard(() => logOut()); }}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    guard(() => logOut());
+                  }}
                   data-part="log-out"
-                  className="flex items-center gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+                  className="flex items-center gap-2 w-full px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-warm transition-colors cursor-pointer"
                   style={{ borderTop: "1px solid var(--border-soft)" }}
                 >
-                  <LogOut size={16} className="text-ink-tertiary rtl:-scale-x-100" />
+                  <LogOut size={14} className="text-ink-tertiary rtl:-scale-x-100" />
                   {t("System", "Log out")}
                 </button>
-              </>
-            )}
+                </>}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
+      {!isMobile && <ThemeToggle />}
+    </div>
+  );
+
+  const mobileSheet = isMobile && (
+    <MobileBottomSheet
+      open={mobileMenuOpen}
+      onClose={() => setMobileMenuOpen(false)}
+      title="Menu"
+      // Full height: at half, Settings (theme, RTL, language, User/System)
+      // sat below the fold with only a fade to say so.
+      defaultSnap="full"
+    >
+      <nav data-part="mobile-nav" aria-label="Primary" className="flex flex-col py-2">
+        {/* Library */}
+        <button
+          onClick={() => { onNavigate?.("library"); setMobileMenuOpen(false); }}
+          className={`flex items-center gap-3 w-full px-4 py-3 text-sm font-medium transition-colors ${
+            appView === "library" || appView === "entity" ? "bg-vellum text-ink" : "text-ink-secondary hover:bg-warm"
+          }`}
+        >
+          <BookOpen size={16} className="text-ink-tertiary" />
+          {t("System", "Library")}
+        </button>
+
+        {/* Collection: the desktop crumb's picker, as one row so the menu's
+            Settings stay above the fold. Choosing opens the Library on it. */}
+        <div data-part="mobile-collection" className="flex items-center justify-between gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary">
+          <div className="flex items-center gap-3">
+            <Database size={16} className="text-ink-tertiary" />
+            Collection
           </div>
-        </MobileBottomSheet>
-      )}
+          <Select
+            value={dataSource}
+            onChange={(v) => {
+              setMobileMenuOpen(false);
+              switchCollection(v as DataSource);
+            }}
+            ariaLabel="Collection"
+            align="end"
+            options={COLLECTIONS.map((c) => ({ value: c.id, label: c.label, hint: c.detail }))}
+            steady
+          />
+        </div>
+
+        {/* The collection's menu, when the header layout draws one. */}
+        {hasMenuLinks(chosenLayout) && <NavMenuSheetSection {...menuHandlers} onDone={() => setMobileMenuOpen(false)} />}
+
+        {/* Tools section */}
+        {toolsItems.length > 0 && (
+          <SectionLabel className="px-4 pt-4 pb-1">
+            {t("System", "Tools")}
+          </SectionLabel>
+        )}
+        {toolsItems.map((item, i) => {
+          const Icon = item.icon;
+          const active =
+            (item.navigateTo && appView === item.navigateTo) ||
+            (appView === "settings" && settingsSection === item.id);
+          const cls = `flex items-center gap-3 w-full px-4 py-3 text-sm font-medium transition-colors ${
+            active ? "bg-vellum text-ink" : "text-ink-secondary hover:bg-warm"
+          }`;
+          // Same "ML tools" shelf as the rail and the desktop dropdown.
+          const sub = !!item.subgroup && item.subgroup !== toolsItems[i - 1]?.subgroup && (
+            <SectionLabel className="px-4 pt-3 pb-1">
+              {item.subgroup}
+            </SectionLabel>
+          );
+
+          if (item.external) {
+            return (
+              <Fragment key={item.id}>
+                {sub}
+                <a
+                  href={item.external}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cls}
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <Icon size={16} className="text-ink-tertiary" />
+                  {item.label}
+                </a>
+              </Fragment>
+            );
+          }
+
+          return (
+            <Fragment key={item.id}>
+              {sub}
+              <button
+                onClick={() => {
+                  if (item.navigateTo) onNavigate?.(item.navigateTo);
+                  else openSettings(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={cls}
+              >
+                <Icon size={16} className="text-ink-tertiary" />
+                {item.label}
+              </button>
+            </Fragment>
+          );
+        })}
+        {/* Settings section */}
+        <SectionLabel className="px-4 pt-4 pb-1">
+          {t("System", "Settings")}
+        </SectionLabel>
+        <ThemeToggle variant="row" />
+        <button
+          onClick={() => { onToggleRtl?.(); }}
+          className="flex items-center justify-between gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+        >
+          <div className="flex items-center gap-3">
+            <Languages size={16} className="text-ink-tertiary" />
+            {t("System", "Test RTL layout")}
+          </div>
+          <span
+            className={`px-1.5 py-0.5 text-meta font-semibold rounded ${
+              rtl ? "bg-success-light text-success" : "bg-warm text-ink-muted"
+            }`}
+          >
+            {rtl ? "ON" : "OFF"}
+          </span>
+        </button>
+        {/* Same control as the desktop Settings dropdown. Choosing leaves the
+            sheet open so the user sees the menu strings change language. */}
+        <div className="flex items-center justify-between gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary">
+          <div className="flex items-center gap-3">
+            <Globe size={16} className="text-ink-tertiary" />
+            {t("System", "Interface language")}
+          </div>
+          <Select
+            value={uiLang}
+            onChange={(v) => setUiLang(v as UiLanguage)}
+            ariaLabel={t("System", "Interface language")}
+            align="end"
+            options={UI_LANGUAGES}
+            steady
+          />
+        </div>
+        {!signedOut && (
+          <>
+            <button
+              onClick={() => { openSettingsList("user"); setMobileMenuOpen(false); }}
+              className="flex items-center gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+            >
+              <User size={16} className="text-ink-tertiary" />
+              {t("System", "User settings")}
+            </button>
+            <button
+              onClick={() => { openSettingsList("system"); setMobileMenuOpen(false); }}
+              className="flex items-center gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+            >
+              <Server size={16} className="text-ink-tertiary" />
+              {t("System", "System settings")}
+            </button>
+            <button
+              onClick={() => { setMobileMenuOpen(false); guard(() => logOut()); }}
+              data-part="log-out"
+              className="flex items-center gap-3 w-full px-4 py-3 text-sm font-medium text-ink-secondary hover:bg-warm transition-colors"
+              style={{ borderTop: "1px solid var(--border-soft)" }}
+            >
+              <LogOut size={16} className="text-ink-tertiary rtl:-scale-x-100" />
+              {t("System", "Log out")}
+            </button>
+          </>
+        )}
+      </nav>
+    </MobileBottomSheet>
+  );
+
+  const showNav = !showingCatalog && !isMobile;
+  const border = { borderBottom: "1px solid var(--border-primary)" };
+
+  if (menuBar) {
+    return (
+      // One row, as a public site's header: the logo, the collection's menu,
+      // the utilities. The menu takes the room between the two and folds what
+      // does not fit; where it sits in that room is the layout.
+      <header
+        data-component="Navbar"
+        data-layout={layout}
+        data-height={barHeight}
+        className="relative h-navbar bg-paper flex items-center gap-3 px-3 shrink-0"
+        style={border}
+      >
+        <div data-part="start" className="flex items-center gap-3 shrink-0">
+          {logo}
+        </div>
+        <NavMenu
+          {...menuHandlers}
+          align={layout === "menu-centred" ? "center" : layout === "menu-end" ? "end" : "start"}
+          size={compact ? "small" : "regular"}
+        />
+        {utilities}
+        {pageView}
+      </header>
+    );
+  }
+
+  const nav = showNav && (
+    <nav data-part="primary-nav" aria-label="Primary" className="flex items-center gap-2 min-w-0">
+      {appView === "entity" ? locator : collectionControl}
+      {toolsControl}
+    </nav>
+  );
+
+  return (
+    // px-3 matches the content gutter below (Library toolbar, card grid,
+    // MainTabs, DocMeta), so the logo and right cluster share their edges.
+    <header
+      data-component="Navbar"
+      data-layout={layout}
+      data-height={barHeight}
+      className="relative h-navbar bg-paper flex items-center justify-between px-3 shrink-0"
+      style={border}
+    >
+      {/* Start: Logo + (mobile hamburger | desktop nav) */}
+      <div data-part="start" className="flex items-center gap-3 md:gap-4 min-w-0">
+        {menuButton}
+        {logo}
+        {nav}
+      </div>
+      {utilities}
+      {mobileSheet}
+      {pageView}
     </header>
   );
 }
 
 /** Documentation, appended to every menu that opens onto settings. It belongs to
- *  no group — it's the way OUT of all of them — so it isn't a Tools item that you
- *  only find if you already went looking somewhere else. */
+ *  no settings group, so it is not listed as a Tools item. */
 function DocumentationLink({ onDone }: { onDone: () => void }) {
   const Icon = settingsDocumentation.icon;
   return (

@@ -18,6 +18,17 @@ import {
   type PickableImage,
 } from "../../shared/ImagePickerModal";
 import { LogoAdjustModal } from "../theme/LogoAdjustModal";
+import { HeaderLayoutCards } from "../theme/HeaderLayoutCards";
+import {
+  HEADER_HEIGHTS,
+  headerHeightLabel,
+  headerHeightOf,
+  headerLayoutLabel,
+  headerLayoutOf,
+  withHeaderHeight,
+  withHeaderLayout,
+  type HeaderHeight,
+} from "../../../utils/theme/headerLayout";
 import {
   brandImageLookupAtom,
   BUILTIN_FAVICONS,
@@ -43,6 +54,7 @@ import {
   CHROME_VAR_HINTS,
   CHROME_VAR_LABELS,
   getPresetId,
+  HEADER_ACCENT_KEY,
   HEADER_CHROME_VAR_KEYS,
   NAMED_THEMES,
   PRESET_DEFINITIONS,
@@ -280,7 +292,7 @@ export function ThemePage() {
         };
       };
       return [
-        { title: "Header bar", rows: HEADER_CHROME_VAR_KEYS.slice(0, 3).map((k) => headerRow(k, true)) },
+        { title: "Header bar", rows: [...HEADER_CHROME_VAR_KEYS.slice(0, 3), HEADER_ACCENT_KEY].map((k) => headerRow(k, true)) },
         { title: "Actions", rows: SIMPLE_SEMANTIC_ANCHOR_KEYS.filter((k) => k.startsWith("--color-theme-accent")).map(anchorRow) },
         { title: "Page", rows: SIMPLE_SEMANTIC_ANCHOR_KEYS.filter((k) => !k.startsWith("--color-theme-accent")).map(anchorRow) },
       ];
@@ -359,6 +371,7 @@ export function ThemePage() {
       { id: "header-text", label: "Header bar text", result: checkContrast(chrome[BAR_KEY], fg) },
       { id: "header-buttons", label: "Header bar hover background", result: checkContrast(chrome["--color-theme-chrome-app-bar-hover"], fg) },
       { id: "header-active", label: "Header bar active background", result: checkContrast(chrome["--color-theme-chrome-app-bar-active"], fg) },
+      { id: "header-accent", label: "Header bar active link", result: checkContrast(chrome[BAR_KEY], chrome[HEADER_ACCENT_KEY]) },
       { id: "surface-primary", label: "Surface text", result: checkContrast(surface, resolved["--color-theme-text-primary"]) },
       { id: "surface-secondary", label: "Secondary text", result: checkContrast(surface, resolved["--color-theme-text-secondary"]) },
       { id: "accent-primary", label: "Primary action", result: checkContrast(accent, accessibleForeground(accent, surface)) },
@@ -369,6 +382,8 @@ export function ThemePage() {
 
   const logo = lookup(draft.logo, BUILTIN_LOGOS) ?? DEFAULT_LOGO;
   const favicon = lookup(draft.favicon, BUILTIN_FAVICONS) ?? DEFAULT_FAVICON;
+  const headerLayout = headerLayoutOf(vars);
+  const headerHeight = headerHeightOf(vars);
   const barStyle: CSSProperties = { backgroundColor: chrome[BAR_KEY], borderColor: chrome["--color-theme-chrome-app-bar-separator"] };
 
   const pick = (image: PickableImage) => {
@@ -437,6 +452,41 @@ export function ThemePage() {
     >
       <SettingsSection title="Theme presets" description="A preset sets every color for the light and the dark theme. Custom keeps your own.">
         <PresetCards vars={vars} selected={selectedPreset} onSelect={selectPreset} />
+      </SettingsSection>
+
+      <SettingsSection
+        title="Header layout"
+        description="How the header arranges its items on desktops and tablets. Standard is the app bar. The other three draw the collection's menu (Settings › Menu) in the bar and move Tools into the Settings menu. Phones keep their own bar and list the menu in their menu sheet."
+      >
+        <HeaderLayoutCards
+          selected={headerLayout}
+          colors={{
+            bar: chrome[BAR_KEY],
+            text: chrome["--color-theme-chrome-app-bar-fg"],
+            separator: chrome["--color-theme-chrome-app-bar-separator"],
+            page: resolved["--color-theme-bg-primary"],
+          }}
+          onSelect={(id) => setVars((current) => withHeaderLayout(current, id))}
+        />
+        {/* Header height: the bar grows; the logo and the controls keep their
+            size. The note is one line at a fixed place, whatever is chosen. */}
+        <div data-part="header-height" className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span id="header-height-label" className="text-xs font-medium text-ink-secondary">
+            Header height
+          </span>
+          <SegmentedControl
+            ariaLabel="Header height"
+            value={headerHeight}
+            options={HEADER_HEIGHTS.map((h) => ({ id: h.id, label: h.label }))}
+            onChange={(id) => setVars((current) => withHeaderHeight(current, id as HeaderHeight))}
+            disabled={headerLayout === "compact"}
+          />
+          <p data-part="header-height-note" className="text-xs text-ink-tertiary" dir="auto">
+            {headerLayout === "compact"
+              ? "Compact has its own height, 40 px."
+              : `${HEADER_HEIGHTS.find((h) => h.id === headerHeight)!.rem * 16} px bar. The logo and the controls keep their size.`}
+          </p>
+        </div>
       </SettingsSection>
 
       <SettingsSection title="Logo and favicon" description="The logo shows in the header and on the sign-in screens. The favicon is the browser tab's icon.">
@@ -713,7 +763,7 @@ function ContrastStatus({ failed }: { failed: { id: string; label: string; resul
 /* ── Activity log ───────────────────────────────────────────────────────── */
 
 /** One change per colour that paints differently, per mode, plus the preset,
- *  the logo and the favicon. Compared as painted, so choosing a preset lists
+ *  the header layout, the logo and the favicon. Compared as painted, so choosing a preset lists
  *  the colours it moved. */
 function themeChanges(
   before: ThemeSettings,
@@ -723,6 +773,10 @@ function themeChanges(
   const out: ActivityChange[] = [];
   const preset = (t: ThemeSettings) => PRESET_DEFINITIONS[getPresetId(t.vars)].label;
   if (preset(before) !== preset(after)) out.push({ field: "Preset", before: preset(before), after: preset(after) });
+  const layout = (t: ThemeSettings) => headerLayoutLabel(headerLayoutOf(t.vars));
+  if (layout(before) !== layout(after)) out.push({ field: "Header layout", before: layout(before), after: layout(after) });
+  const height = (t: ThemeSettings) => headerHeightLabel(headerHeightOf(t.vars));
+  if (height(before) !== height(after)) out.push({ field: "Header height", before: height(before), after: height(after) });
   for (const mode of THEME_MODES) {
     const painted = (t: ThemeSettings): Record<string, string> => ({ ...appliedTheme(t.vars, mode), ...resolvedChrome(t.vars, mode) });
     const a = painted(before);

@@ -1,8 +1,23 @@
 import { isValidHex, normalizeHex } from "./color";
+import {
+  HEADER_HEIGHT_KEY,
+  HEADER_LAYOUT_KEY,
+  headerHeightFrom,
+  headerHeightOf,
+  headerLayoutFrom,
+  headerLayoutOf,
+  withHeaderHeight,
+  withHeaderLayout,
+  type HeaderHeight,
+  type HeaderLayout,
+} from "./headerLayout";
 import { recomputeSimpleFromAnchors, settingsColorsFromRail, themeVarsForExport, type StockPresetId } from "./derivation";
 import {
   appliedTheme,
   CHROME_OVERRIDE_VAR_KEYS,
+  HEADER_ACCENT_KEY,
+  SETTINGS_CHROME_VAR_KEYS,
+  UWAZI_HEADER_CHROME_VAR_KEYS,
   fillChromeImportDefaults,
   resolvedChrome,
   SEMANTIC_VAR_KEYS,
@@ -11,6 +26,7 @@ import {
   THEME_SIMPLE_BASE_KEY,
   themeKeyHint,
   themeStorageKey,
+  THEME_MODES,
   type ChromeOverrideVarKey,
   type SemanticVarKey,
   type ThemeMode,
@@ -21,10 +37,21 @@ import {
 /** The "theme instance file": a theme as JSON, grouped by what it colours,
  *  each line followed by a `#` note. The format is huridocs/uwazi's
  *  (`themeInstanceExport.ts`, `themeInstanceImport.ts`), so a file written by
- *  either is read by the other. */
+ *  either is read by the other.
+ *
+ *  One line is the prototype's own: `"__headerLayout"`, at the top level
+ *  beside `id`. Uwazi's import reads `id`, `editorMode`, `assetPreset`,
+ *  `light`, `dark` and `chrome` from the top level and nothing else
+ *  (`parseThemeInstanceImportJson`, PR 10039 at 5d4014dc), so it skips the
+ *  line; a key inside `light` or `dark` would be refused there as an unknown
+ *  colour. A file without the line, which is every file from Uwazi, loads
+ *  as Standard. `"__headerHeight"` sits beside it the same way (a file
+ *  without it loads at the default height). `"__headerAccent"` (`{ "light": …, "dark": … }`) is the
+ *  second: the active menu link's colour, written only when the theme stores
+ *  one, at the top level for the same reason. */
 
 const GROUPS: { name: string; keys: readonly string[] }[] = [
-  { name: "header", keys: CHROME_OVERRIDE_VAR_KEYS.slice(0, 5) },
+  { name: "header", keys: UWAZI_HEADER_CHROME_VAR_KEYS },
   {
     name: "actions",
     keys: [
@@ -53,8 +80,10 @@ const GROUPS: { name: string; keys: readonly string[] }[] = [
       "--color-theme-text-muted",
     ],
   },
-  { name: "settings", keys: CHROME_OVERRIDE_VAR_KEYS.slice(5) },
+  { name: "settings", keys: SETTINGS_CHROME_VAR_KEYS },
 ];
+
+const HEADER_ACCENT_FILE_KEY = "__headerAccent";
 
 const modeBlock = (vars: ThemeVars, mode: ThemeMode): string => {
   const colors: Record<string, string> = { ...appliedTheme(vars, mode), ...resolvedChrome(vars, mode) };
@@ -75,9 +104,14 @@ export function buildThemeInstanceExport(vars: ThemeVars, assetPreset?: StockPre
   const id = stock(source[THEME_SIMPLE_BASE_KEY]) ?? stock(source[THEME_PRESET_KEY]) ?? (assetPreset === "legacy" ? "legacy" : "custom");
   const editorMode = source[THEME_EDITOR_MODE_KEY] === "advanced" ? "advanced" : "simple";
   const assetLine = assetPreset ? `,\n  "assetPreset": "${assetPreset}"` : "";
+  const accents = THEME_MODES.map((mode) => [mode, source[themeStorageKey(mode, HEADER_ACCENT_KEY)]] as const).filter(([, hex]) => hex);
+  const accentLine = accents.length
+    ? `,\n  "${HEADER_ACCENT_FILE_KEY}": { ${accents.map(([mode, hex]) => `"${mode}": "${hex}"`).join(", ")} }`
+    : "";
+  const layoutLine = `,\n  "${HEADER_LAYOUT_KEY}": "${headerLayoutOf(source)}",\n  "${HEADER_HEIGHT_KEY}": "${headerHeightOf(source)}"${accentLine}`;
   return `{
   "id": "${id}",
-  "editorMode": "${editorMode}"${assetLine},
+  "editorMode": "${editorMode}"${assetLine}${layoutLine},
   "light": {
 ${modeBlock(source, "light")}
   },
@@ -109,6 +143,10 @@ export interface ThemeInstanceImport {
   editorMode: "simple" | "advanced";
   presetId?: ThemePresetId;
   assetPreset?: StockPresetId;
+  /** Standard when the file does not say. */
+  headerLayout: HeaderLayout;
+  /** Default when the file does not say. */
+  headerHeight: HeaderHeight;
 }
 
 /** Uwazi's four refusals. */
@@ -181,12 +219,20 @@ export function parseThemeInstanceImportText(text: string): ThemeInstanceImport 
     absorbMode(chrome?.dark, "dark", flat);
   if (error) return { error };
   if (Object.keys(flat).length === 0) return { error: "empty theme" };
+  const accent = raw[HEADER_ACCENT_FILE_KEY];
+  if (isRecord(accent))
+    for (const mode of THEME_MODES) {
+      const hex = typeof accent[mode] === "string" ? normalizeHex(accent[mode].trim()) : "";
+      if (isValidHex(hex)) flat[themeStorageKey(mode, HEADER_ACCENT_KEY)] = hex.toUpperCase();
+    }
   const id = raw.id;
   return {
     flat,
     editorMode: raw.editorMode === "advanced" ? "advanced" : "simple",
     presetId: id === "legacy" || id === "default" || id === "custom" ? id : undefined,
     assetPreset: stock(typeof raw.assetPreset === "string" ? raw.assetPreset : undefined),
+    headerLayout: headerLayoutFrom(raw[HEADER_LAYOUT_KEY]),
+    headerHeight: headerHeightFrom(raw[HEADER_HEIGHT_KEY]),
   };
 }
 
@@ -199,6 +245,10 @@ const SIMPLE_DERIVED = ["--color-theme-bg-muted", "--color-theme-text-secondary"
 /** An imported theme is always Custom. In simple mode the derived colours
  *  are recomputed from the file's anchors, as an edit would. */
 export function themeVarsFromInstanceImport(file: ThemeInstanceImport): ThemeVars {
+  return withHeaderHeight(withHeaderLayout(importedColors(file), file.headerLayout), file.headerHeight);
+}
+
+function importedColors(file: ThemeInstanceImport): ThemeVars {
   const basePreset = simpleBaseFromFile(file.presetId, file.assetPreset);
   const base: ThemeVars = {
     [THEME_PRESET_KEY]: "custom",

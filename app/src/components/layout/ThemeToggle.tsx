@@ -35,6 +35,7 @@ export function ThemeToggle({ variant = "icon" }: { variant?: "icon" | "row" }) 
   return (
     <button
       onClick={toggle}
+      data-component="ThemeToggle"
       className="p-1.5 text-ink-tertiary hover:text-ink-secondary hover:bg-warm rounded-md transition-colors"
       aria-label={`${t("System", "Theme")}: ${label}`}
       title={`${t("System", "Theme")}: ${label}`}

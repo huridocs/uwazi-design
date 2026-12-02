@@ -1,3 +1,4 @@
+import { HEADER_HEIGHT_KEY, HEADER_LAYOUT_KEY } from "./headerLayout";
 import {
   checkContrast,
   colorPaletteFromHex,
@@ -12,6 +13,7 @@ import {
 import {
   appliedTheme,
   getPresetId,
+  HEADER_ACCENT_KEY,
   HEADER_CHROME_VAR_KEYS,
   PRESET_DEFINITIONS,
   SEMANTIC_VAR_KEYS,
@@ -177,12 +179,14 @@ export function headerPickerColors({
     INK,
     WHITE,
   ];
-  const textOnBar = key === "--color-theme-chrome-app-bar-fg" || key === "--color-theme-chrome-app-bar-separator";
+  const textOnBar =
+    key === "--color-theme-chrome-app-bar-fg" || key === "--color-theme-chrome-app-bar-separator" || key === HEADER_ACCENT_KEY;
   const passes = (swatch: string) => checkContrast(textOnBar ? bar : swatch, textOnBar ? swatch : text).passesAA;
   const ordered = colorsByContrast(palette, textOnBar ? bar : text, !textOnBar);
   const compatible = ordered.filter(passes);
   const shown = compatible.length ? compatible : ordered.slice(0, 1);
-  const proposed = key === "--color-theme-chrome-app-bar-fg" ? inkFor(bar) : headerCompanions(bar, text)[key];
+  const proposed =
+    key === "--color-theme-chrome-app-bar-fg" ? inkFor(bar) : key === HEADER_ACCENT_KEY ? text : headerCompanions(bar, text)[key];
   const suggestion = proposed && passes(proposed) ? proposed.toUpperCase() : shown[0];
   if (!suggestion) return shown;
   return [suggestion, ...shown.filter((s) => !sameHex(s, suggestion))];
@@ -337,6 +341,18 @@ function restoredCustom(vars: ThemeVars): Record<string, string> | undefined {
 /** Choose a preset. Leaving Custom for a stock preset keeps the custom
  *  colours as `backup:` keys; choosing Custom again brings them back. */
 export function selectThemePreset(vars: ThemeVars, presetId: ThemePresetId): ThemeVars {
+  // The header layout and height are not colours: they stay as they are
+  // under every preset, and are never put in the backup.
+  const kept: ThemeVars = {};
+  const colors: ThemeVars = {};
+  for (const [key, value] of Object.entries(vars)) {
+    if (key === HEADER_LAYOUT_KEY || key === HEADER_HEIGHT_KEY) kept[key] = value;
+    else if (key !== `${BACKUP}${HEADER_LAYOUT_KEY}` && key !== `${BACKUP}${HEADER_HEIGHT_KEY}`) colors[key] = value;
+  }
+  return { ...selectPresetColors(colors, presetId), ...kept };
+}
+
+function selectPresetColors(vars: ThemeVars, presetId: ThemePresetId): ThemeVars {
   if (presetId === "custom") return restoredCustom(vars) ?? { [THEME_PRESET_KEY]: "custom" };
   const backup: Record<string, string> = {};
   const fromCustom = getPresetId(vars) === "custom";
