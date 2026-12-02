@@ -47,8 +47,17 @@ One term per concept, in code, comments, docs and UI copy.
 ## Data model
 
 ### References and relationships
-Uwazi v2 stores one `Relationship { from, to, type }`; either end may carry a text anchor
-`{file, selections[], text}`. The prototype keeps a simpler shape:
+Production Uwazi stores v1 hubs: rows in `connections` with `entity`, `hub`, `template` (the
+relationship type, on each member row, not on the link), `file` and `reference` (rectangles and
+text). A relationship is the rows sharing a `hub`; there is no hub record and no stored direction.
+By convention the source row has `template: null`. A relationship field's values are those same
+rows: every row in the entity's hubs whose `template` is the field's type. Types are an id and a
+name: no inverse label (huridocs/uwazi issue 4407), no properties; connections carry no metadata
+(migration 200). `relationships.v2` (`{ from, to, type }`) is behind a flag and marked deprecated
+in its own code. The V2 frontend's Relationships tab (List, Tree, Graph, groups closed) became
+the default in PR 10119. Source: Research, `dev/results/uwazi-relationships-2026-12/README.md`.
+
+The prototype keeps a simpler shape:
 
 - `data/references.ts`: each row is a `Reference` with `sourceEntityId`, `targetEntityId`,
   `relationType`, `direction` (default `outgoing`), optional `sourceSelection` (the text anchor;
@@ -87,8 +96,20 @@ Uwazi v2 stores one `Relationship { from, to, type }`; either end may carry a te
 Known gaps, kept on purpose:
 - Target-side anchors exist only in `ref-tt-1..3`; there is no jump to the target passage and no
   grouping or filtering by target text.
-- No inverse relationship-type labels (v2 stores one `type`).
+- A hub has one shared type (the first reference's); Uwazi types each member row.
+- Sibling members of a hub are not listed in each other's panels; Uwazi's V2 tab lists them
+  (from its code, not confirmed on an instance).
+- Language: every reference shows in every language; Uwazi drops a text reference whose file is
+  not a document in the reader's language.
 - No `createdBy`, source kind or confidence on references. Filters on those need data first.
+
+Prototype fields with no Uwazi backing (Uwazi has nowhere to store them):
+- On `Reference`: `verification`, `period`, `mediaAnchor`, `sources`, `sourceQuotes` (quotes as
+  evidence on an entity link), `note`, `contest`, `succession`. `direction` is derived in Uwazi
+  (from which row holds the type, and from anchors), not stored.
+- On a relationship type: `inverseLabel` and `generic`.
+- Relationship fields keep `connectedEntityIds` apart from references; in Uwazi they are the same
+  rows, so "a field value with no reference" cannot happen there.
 
 ### Relationship fields and inheritance
 - `RelationshipMetadataField` (`type: "relationship"`) links to entities of `targetTypeId` via

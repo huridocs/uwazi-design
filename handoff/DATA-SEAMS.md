@@ -1,8 +1,8 @@
-# Uwazi 2026 — data seams: prototype shapes ↔ Uwazi v2 model
+# Uwazi 2026 — data seams: prototype shapes ↔ Uwazi's model
 
 For devs porting the prototype's Relationships / Metadata surfaces, and its
 entity creation paths (§10), into `huridocs/uwazi`. The prototype runs on mock data, but its **shapes are
-deliberate**: they mirror the seams Uwazi v2 keeps in its data layer, minus a
+deliberate**: they mirror the seams Uwazi keeps in its data layer, minus a
 few documented simplifications. This file says which is which — what to treat
 as spec, and what is demo scaffolding you should NOT reproduce.
 
@@ -14,18 +14,53 @@ Companion files: [`TOKENS-MAPPING.md`](./TOKENS-MAPPING.md) (styles),
 
 ## 1. The stored record and the two derived shapes
 
-Uwazi v2's model is a single `Relationship { from, to, type }` where each
-pointer may carry a text anchor (`{ file, selections[], text }`). There is no
-separate "references" collection: a text reference and an entity-to-entity
-edge are the same record. The prototype stores one record, `Reference`, and
-derives two shapes from it at render time. CLAUDE.md's "Reference vs
-Relationship" section describes the first two rows; hubs are the third:
+Source for this section: Research's reading of `huridocs/uwazi` `production`
+at `ed6cb088` (2026-12-02). No instance was run.
 
-| Layer | Prototype shape | Stored? | Uwazi v2 equivalent |
+**What production stores: v1 hubs.** Collection `connections`, one row per
+member: `entity` (sharedId), `hub` (ObjectId), `template` (the relationship
+type), `file`, `reference { selectionRectangles[{top,left,width,height,page}], text }`.
+The schema allows nothing else (`additionalProperties: false`).
+
+- A relationship is the set of rows sharing a `hub`. There is no hub record,
+  no stored direction and no member limit. A hub left with fewer than two
+  members is deleted.
+- The type sits on each member row, not on the link; members of one hub can
+  have different types. By convention, not enforced, the source row has
+  `template: null` and the other rows carry the type.
+- A text reference is a row with `file` and `reference`. Either end, both or
+  neither can be anchored. A row whose file is not a document in the reader's
+  language is left out of the response.
+- Relationship types are `id` and `name`. No inverse label (issue 4407), no
+  properties. Connections have no metadata: migration 200 removed both.
+- A relationship field is not stored apart from connections. Its value is
+  every row in the entity's hubs whose `template` equals the field's
+  `relationType` (and whose entity template matches the field's target).
+  Writing a field adds rows to one hub per type, or creates one with an
+  untyped source row. A link made from the Relationships tab or from
+  highlighted text therefore also fills the field.
+
+**`relationships.v2` is not the model.** `Relationship { from, to, type }`
+exists under `api/relationships.v2`, behind `settings.features.newRelationships`
+(every route returns 404 without it), and its own code calls the module
+deprecated. Issue 10110 "Start Relationships V2" (2026-12-01, empty body) may
+start a new effort; it does not say what. Earlier versions of this file
+treated `{from, to, type}` as the stored model; they were wrong.
+
+**Which frontend.** PR 10119 made the V2 frontend the default. Its
+Relationships tab already has List, Tree and Graph, eight group-by options
+and density; it opens grouped by relationship type with every group closed.
+The prototype's Outline would replace that UI, not the old one.
+
+The prototype stores one record, `Reference`, and derives two shapes from it
+at render time. CLAUDE.md's "References and relationships" section describes
+the first two rows; hubs are the third:
+
+| Layer | Prototype shape | Stored? | Uwazi equivalent |
 |---|---|---|---|
-| Record | `Reference` | yes (`data/references.ts`) | `Relationship {from, to, type}` |
-| Aggregate | `Relationship` | **no — derived** (`deriveRelationships(refs)`) | client-side grouping (no v2 counterpart stored) |
-| N-ary container | `Hub` | **no — derived** (`deriveHubs(refs)`) | v1-style hub / v2 n-ary group |
+| Record | `Reference` | yes (`data/references.ts`) | one pair of `connections` rows in a hub (the focused entity's row and the other member's) |
+| Aggregate | `Relationship` | **no — derived** (`deriveRelationships(refs)`) | client-side grouping; nothing stored (V2 Tree: `relationshipsPanelAggregates.ts`) |
+| N-ary container | `Hub` | **no — derived** (`deriveHubs(refs)`) | a `hub` id shared by three or more rows |
 
 **The invariant to preserve when porting:** aggregates and hubs are *never*
 persisted. Every UI surface derives them from the flat record list at render
@@ -37,14 +72,16 @@ store an aggregate, the list/tree/graph counts will eventually disagree.
 ```ts
 interface Reference {
   id: string;
-  sourceEntityId: string;        // v2: from.entity
-  targetEntityId: string;        // v2: to.entity
-  relationType: RelationType;    // v2: type (free-form id; "no_label" = canonical fallback)
-  direction?: Direction;         // "outgoing" | "incoming", default "outgoing"
-  sourceSelection?: TextSelection; // v2: from.selections — ABSENT = pure entity link, no anchor
-  targetSelection?: TextSelection; // v2: to.selections — symmetric target-side anchor
-  hubId?: string;                // membership in an n-ary hub
-  createdAt: string;
+  sourceEntityId: string;        // Uwazi: the focused entity's row, `entity`
+  targetEntityId: string;        // Uwazi: the other member's row, `entity`
+  relationType: RelationType;    // Uwazi: `template` on a member row (see seam notes)
+  direction?: Direction;         // "outgoing" | "incoming", default "outgoing"; not stored in Uwazi
+  sourceSelection?: TextSelection; // Uwazi: `file` + `reference` on the focused row — ABSENT = entity link
+  targetSelection?: TextSelection; // Uwazi: `file` + `reference` on the other row
+  hubId?: string;                // Uwazi: `hub`
+  createdAt: string;             // no Uwazi field
+  // Optional, Nepal and Las Vegas only. No Uwazi field for any of them:
+  // verification, period, mediaAnchor, sources, sourceQuotes, note, contest, succession
 }
 
 interface TextSelection {
@@ -58,12 +95,23 @@ Seam notes:
 
 - **A row is "text-anchored" iff either endpoint has a selection.** Both
   optional — a manual entity link with no quote is representable (both
-  anchors absent), mirroring v2.
-- **`direction` is a prototype convenience, not a v2 field.** In v2 the
-  direction *is* which pointer is `from` vs `to`. The prototype pins
-  `sourceEntityId` to the current doc and stores direction as a flag instead.
-  When porting, translate: `outgoing` → current entity is `from`;
-  `incoming` → current entity is `to`.
+  anchors absent), as in Uwazi, where either row may carry `file` +
+  `reference`.
+- **`direction` is a prototype convenience with no Uwazi field.** Uwazi
+  stores no direction. The V2 tab infers it from which row holds the type
+  (the untyped row is the source) and from anchors
+  (`formatters/relationships/types.ts`). When porting, compute it the same
+  way: the focused entity's row untyped and the other row typed → `outgoing`;
+  the focused row typed and the other untyped → `incoming`.
+- **Which row's type.** Uwazi displays `source.template ?? target.template`;
+  when both rows are typed only the focused entity's type shows. Field groups
+  must key on the member row's own `template`, not on the displayed type,
+  because that is what a relationship field reads (§1).
+- **No metadata on the link.** `verification`, `period`, `mediaAnchor`,
+  `sources`, `sourceQuotes` (quotes as evidence on an entity link), `note`,
+  `contest` and `succession` have nowhere to live in a connection row. In
+  Uwazi they would need to be modelled as entities (a Claim and its Sources)
+  or wait for a new relationships model.
 - `relationType` ids are free-form and user-extensible at runtime; deleting a
   type reassigns its orphans to `no_label`. Rows with `no_label` sort last in
   grouped views.
@@ -100,11 +148,55 @@ interface Relationship {
 Refs sharing a `hubId` collapse into
 `Hub { id, relationType, members: {entityId, refIds[]}[], firstPage?, refIds[] }`.
 
-**Simplification vs real Uwazi:** in v1/v2 each hub member can carry its own
-relation role; the prototype uses **one shared label per hub** (taken from the
-first ref). If per-member roles matter for the port, the data layer grows a
-`role` on the member — the UI shell (`RelationshipRow kind="hub"`) already
-renders members individually and won't need restructuring.
+**Simplification vs real Uwazi:** in Uwazi each hub member row carries its
+own `template` (type), and a hub may have no untyped centre; the prototype
+uses **one shared label per hub** (taken from the first ref). When porting,
+read each member's type from its own row; the UI shell
+(`RelationshipRow kind="hub"`) already renders members individually and
+won't need restructuring.
+
+### 4a. Siblings in a hub (Uwazi; not confirmed on an instance)
+
+Research read this from `react/V2/formatters/relationships/formatRelationships.ts`
+and did not see it on a running instance. Confirm it there before designing
+around it.
+
+- The V2 tab draws one row per (hub, other member), so **every other member
+  of a hub is listed, siblings included**. If a relationship field on A
+  holds B and C, the field's writes put A, B and C in one hub; B's tab then
+  lists A and also C, under the field's type, although B and C were never
+  linked to each other.
+- The prototype does not do this: a reference names one source and one
+  target, and a hub id only groups references that already exist.
+- Open call for the Outline: keep siblings, label them ("Listed together
+  with"), or hide them.
+
+### 4b. What the Relationships Outline needs per column
+
+From Design's iteration 5 of the Outline preview (2026-12-02, playground
+`dc167976`). A column is drawn only when the panel's references carry it and
+the pane is wide enough.
+
+| Column | Holds | Uwazi fills it from | Requests |
+|---|---|---|---|
+| Record | chevron, template dot, title | `summary` (`entityData.title`) | `summary` alone |
+| Direction | ← or ↔ on a generic group's rows | `summary`: which row holds the type, and anchors | `summary` alone |
+| Template | the connected record's template | `summary` (`entityData.template`) plus the templates | `summary` alone |
+| Type | the row's types, in a group that mixes types | `summary` (`template` on each member row) | `summary` alone |
+| Refs | "3 refs" where a record has more than one | `summary` | `summary` alone |
+| Grouping (type, field, hub) | group and sub-group headers | `summary` plus the templates' field definitions | `summary` alone |
+| Properties | up to three card properties | the connected entities | one entity request per record, or a batched search |
+| When | the record's date; the link's period on Nepal | the date from the connected entities; the period has no field | as Properties; the period: none possible |
+| Page / Time | first page tag; time tag | page: `/api/relationships/anchors` (first rectangle, one file) or `/resolved` (text and rectangles) | one more request; time anchors: none possible |
+| Quote (opened row) | the passage | `/resolved` | one more request |
+| Second hop (opened row) | "Its relationships" | `summary` for the opened record | one `summary` per opened row; knowing in advance whether a row has any needs one per row |
+| Evidence | status chip | nothing: connections have no metadata | none possible |
+| Sources | "12 sources" | nothing | none possible |
+| Note | the researcher's note | nothing | none possible |
+
+`summary` returns `_id, hub, entity, template, file?, entityData { title,
+template }` per row; Research saw no paging. `anchors` needs a file. No
+endpoint was found for the "Connect to…" paths.
 
 ## 5. Where each shape appears in the UI
 
@@ -157,7 +249,9 @@ Design decisions that ARE spec:
   stale the moment an intermediate edge changes.
 - **The graph is injected** (`registerInheritanceGraph(provider)`), so the
   resolver stays data-source-agnostic. In the real repo the provider wraps
-  the v2 relationships API instead of the mock graph.
+  `/api/relationships/summary` (one request per hop) instead of the mock
+  graph. Uwazi itself inherits one property per field and loads up to two
+  hops (issues 2307, 8223); multi-hop `inheritPath` is prototype-only.
 - **Provenance travels with the value.** Multi-hop values carry the
   intermediary nodes they were reached through (`steps`). The record does not
   draw them (issue 9891): the field's head names the relationship, the
@@ -172,22 +266,29 @@ Design decisions that ARE spec:
   "showing first N" instead of implying completeness.
 
 **The one big simplification (⚠ do not port as-is):** connections live as an
-explicit `connectedEntityIds` array on the field. Real Uwazi derives them from
-the relationships collection, which is where direction/inverse handling comes
-back in. Porting plan: keep the resolver and UI contracts, replace
-`connectedEntityIds` with a query over relationships filtered by
-`relationType` + `targetTypeId`.
+explicit `connectedEntityIds` array on the field, apart from references. In
+Uwazi the field's values *are* connection rows: every row in the entity's
+hubs whose `template` equals the field's `relationType` and whose entity's
+template is the field's target (§1). So the Outline preview's cases "field
+record with no reference", "reference of the type to a record not in the
+field" and the "· not in the field" group cannot happen in Uwazi, except
+through the target-template restriction or stale data. Porting plan: keep
+the resolver and UI contracts, replace `connectedEntityIds` with that
+selection over the `summary` rows.
 
 ## 7. Known gaps — intentional, don't paper over
 
 | Gap | Status | If you need it |
 |---|---|---|
-| Inverse relation labels ("source rel type vs target rel type") | prototype only: a relationship type may carry an optional `inverseLabel`, "Name from the other end" in Settings › Relationship types (`atoms/relationTypes.ts`, seeds in `data/relationTypeInverses.ts`). The Relationships outline (preview) names a record's incoming groups with it ("Succeeded by"); without one, the source template and the field ("Casualty record · via Event"). The stored reference still has one `type`, like v2 | needs Uwazi: a field on the relation type (`relationtypes` collection), its form in Settings, and the translation context for it |
+| Inverse relation labels ("source rel type vs target rel type") | prototype only: a relationship type may carry an optional `inverseLabel`, "Name from the other end" in Settings › Relationship types (`atoms/relationTypes.ts`, seeds in `data/relationTypeInverses.ts`). The Relationships outline (preview) names a record's incoming groups with it ("Succeeded by"); without one, the source template and the field ("Casualty record · via Event"). Uwazi types have an id and a name only (issue 4407, open). Without an inverse label, incoming groups read "<Template> · via <Field>" (from the other template's field definitions and which row is typed) or "<type>, from other records" | needs Uwazi: a field on the relation type (`relationtypes` collection), its form in Settings, and the translation context for it |
 | Generic relation types ("Cites", "Relacionado a") | prototype only: a relationship type may carry `generic: true`, "Generic: says nothing about the role" in Settings › Relationship types (seeds in `data/relationTypeInverses.ts`). The outline lists a generic type's links after every specific group, both ends in one group under the type's name, rows from the other end marked ← | needs Uwazi: a boolean on the relation type and its checkbox in Settings |
 | `createdBy` / `sourceKind` (manual vs IX-suggested) / confidence | not on `Reference` | data layer grows first, then filters |
 | Jump-to-target-passage navigation | target quotes render; navigation doesn't | open UX work |
 | Grouping/filtering by target-side text | not implemented | open |
-| Per-member hub roles | single shared label per hub | add `role` to hub member |
+| Per-member hub types | single shared label per hub | Uwazi already types each member row: read `template` per row, do not add a field |
+| Link metadata (verification, period, media anchor, sources, quotes as evidence, note, contest, supersedes) | prototype only, Nepal and Las Vegas | connections have no metadata since migration 200; model as entities or wait for a new relationships model |
+| References that differ by language | every reference shows in every language | Uwazi leaves out a text reference whose file is not a document in the reader's language |
+| Sibling members of a hub | not listed (§4a) | decide before porting |
 | IX suggestions surface | built but unmounted (atoms/data/component live) | remount = 2 imports + 1 prop |
 
 ## 8. Library search — the snippets seam
@@ -424,15 +525,16 @@ manifest in IndexedDB stand in for a server-side draft.
 
 ## 11. Porting checklist
 
-1. Map `Reference` → v2 `Relationship` rows (`direction` flag → from/to
-   position; selections carry over per-endpoint).
-2. Reimplement `deriveRelationships` / `deriveHubs` over the v2 API response —
+1. Map `/api/relationships/summary` rows → `Reference` (one per other
+   member of each of the focused entity's hubs; `direction` from which row
+   is typed; selections from each row's `file` + `reference`).
+2. Reimplement `deriveRelationships` / `deriveHubs` over that response —
    keep them pure functions over the flat list; keep the `(target, type)`
    key and the `directions[]` merge.
 3. Port `useFilteredReferences` as the single filter pipeline; wire every view
    (list/tree/graph) through it.
 4. Keep `resolveInherited` + `registerInheritanceGraph`; swap the provider to
-   a v2-backed graph. Delete nothing else — provenance and reduce ride along.
+   one backed by `summary`. Delete nothing else — provenance and reduce ride along.
 5. Replace `connectedEntityIds` with a relationships query (§6 warning).
 6. Counter parity check: header count must equal tree-leaf count in every
    filter state — it's the regression test for the whole seam.
