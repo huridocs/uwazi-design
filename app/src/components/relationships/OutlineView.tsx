@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { ChevronRight, Trash2 } from "lucide-react";
 import { useEntityScopeId, useRelAtomValue, useScopedReferences } from "../../hooks/useEntityScope";
@@ -14,14 +14,19 @@ import { entityCorpusOf, getEntity, getEntityType } from "../../data/entities";
 import { datesOf } from "../../data/entityDates";
 import { selectionPage, type Reference } from "../../data/references";
 import { formatMoment, formatMomentSpan, formatTime } from "../../utils/dateFormat";
+import { relationDisplayLabel } from "../../utils/inheritance";
+import { evidenceSummary } from "../../utils/refEvidence";
+import { entityCardFields } from "../../utils/entityFields";
+import { periodLabel } from "../../utils/relationships";
 import { outlineGroups, type OutlineGroup, type OutlineRow, type OutlineSubGroup } from "../../utils/relationshipGroups";
 import { noStrayWords } from "../../utils/typography";
 import { PageTag } from "../shared/PageTag";
 import { TimeTag } from "../shared/TimeTag";
 import { PinToggle } from "../shared/PinToggle";
+import { SectionLabel } from "../shared/SectionLabel";
 import { PREVIEWED_RING } from "../library/EntitySelectBox";
 import { EvidenceStatus } from "./rows/EvidenceStatus";
-import { RefStatus } from "./rows/RefStatus";
+import { RefStatus, mixWords, statusMix } from "./rows/RefStatus";
 import { GroupShapeEnd, GroupShapeSpan, groupShape, type GroupShape } from "./GroupSummary";
 import { outlineContextFor } from "./outlineContext";
 import { useFilteredReferences } from "./useFilteredReferences";
@@ -36,10 +41,100 @@ import { useFilteredReferences } from "./useFilteredReferences";
  * row's title opens its preview). The controls inside a line keep their own
  * tab stops. */
 
-/** Rows a group shows before "Show N more". Every group opens. */
-const FIRST_ROWS = 5;
-/** A generic type's group ("Cites") opens with fewer. */
-const GENERIC_FIRST_ROWS = 3;
+/** Rows a group shows before "Show N more". Every group opens. A generic
+ *  type's group ("Cites") opens with fewer. A pane wide enough for columns
+ *  shows more, and more again when it is also tall: read once, when the
+ *  outline mounts, so a resize never changes what a list shows. */
+const FIRST_ROWS = { plain: 5, generic: 3 };
+const FIRST_ROWS_WIDE = { plain: 8, generic: 5 };
+const FIRST_ROWS_TALL = { plain: 12, generic: 6 };
+/** The scroller height, in rem, from which a wide pane counts as tall. */
+const TALL_REM = 50;
+
+/* Columns. From 48rem of pane a row is a grid: its record, then one cell
+ * per fact, on one template for the whole outline, so the cells line up down
+ * every group. A column is drawn only when the panel's references carry it
+ * and the pane has reached its width. */
+type ColKey = "dir" | "type" | "template" | "props" | "when" | "status" | "sources" | "tag" | "refs" | "note";
+/** What a connection and its record say first (Uwazi stores these), then
+ *  what only some collections add to a link (status, sources, note). */
+const COL_ORDER: ColKey[] = ["dir", "template", "type", "props", "when", "tag", "refs", "status", "sources", "note"];
+const COL_WIDTH: Record<ColKey, string> = {
+  dir: "1rem",
+  type: "8rem",
+  template: "7rem",
+  props: "minmax(0,1fr)",
+  when: "6.5rem",
+  status: "9.5rem",
+  sources: "4.5rem",
+  tag: "4rem",
+  refs: "3.25rem",
+  note: "minmax(0,1fr)",
+};
+/** The pane width, in rem, a column waits for. */
+const COL_FROM: Record<ColKey, number> = { dir: 48, template: 48, when: 48, tag: 48, refs: 48, status: 48, props: 48, sources: 56, type: 64, note: 88 };
+/** Where links carry a status, the record's properties wait for more room. */
+const PROPS_FROM_WITH_STATUS = 72;
+/** Card properties a row prints. */
+const ROW_PROPS = 3;
+const WIDE_REM = 48;
+/** The steps a pane's width is read in: a resize redraws only across one. */
+const STEPS = [...new Set([...Object.values(COL_FROM), PROPS_FROM_WITH_STATUS])].sort((a, b) => a - b);
+
+/** The connected record's card properties, as its Library card prints them.
+ *  Its date is the When column's. */
+const rowProps = (entityId: string, lang: Parameters<typeof datesOf>[1]) => {
+  const e = getEntity(entityId);
+  if (!e) return [];
+  // A property that repeats the title (Las Vegas names a recording twice)
+  // says nothing beside it.
+  const title = e.title.toLocaleLowerCase();
+  return entityCardFields(e, lang).filter((f) => f.kind !== "date" && f.value && !title.includes(f.value.toLocaleLowerCase()));
+};
+
+interface Cols {
+  keys: ColKey[];
+  has: (key: ColKey) => boolean;
+  /** `grid-template-columns` of every line. */
+  template: string;
+  /** What the tag column holds. */
+  tag: "Page" | "Time" | "Anchor";
+}
+
+const typeNames = (refs: Reference[]) => [...new Set(refs.map((r) => relationDisplayLabel(r.relationType)).filter(Boolean))];
+
+/** The columns the panel's references carry, whatever the width. */
+function panelColumns(groups: OutlineGroup[], lang: Parameters<typeof datesOf>[1]): { carried: Set<ColKey>; tag: Cols["tag"]; mixed: Set<string> } {
+  const carried = new Set<ColKey>();
+  const mixed = new Set<string>();
+  const templates = new Set<string>();
+  let pages = false;
+  let times = false;
+  let dated = false;
+  for (const g of groups) {
+    if (g.kind !== "untyped" && g.kind !== "role-lost" && typeNames(g.refs).length > 1) mixed.add(g.key);
+    for (const row of g.rows) {
+      if (row.direction) carried.add("dir");
+      if (row.ownRefs.length > 1) carried.add("refs");
+      if (templates.size < 2 && !(row.hub?.rule === "none")) templates.add(getEntity(row.entityId)?.typeId ?? "");
+      if (!dated && firstDate(row.entityId, lang)) dated = true;
+      if (!carried.has("props") && row.hub?.rule !== "none" && rowProps(row.entityId, lang).length) carried.add("props");
+    }
+    for (const r of g.refs) {
+      if (r.verification) carried.add("status");
+      if (r.period) dated = true;
+      if (r.sources?.length) carried.add("sources");
+      if (r.note) carried.add("note");
+      if (selectionPage(r.sourceSelection) !== undefined) pages = true;
+      else if (r.mediaAnchor) times = true;
+    }
+  }
+  if (mixed.size) carried.add("type");
+  if (templates.size > 1) carried.add("template");
+  if (dated) carried.add("when");
+  if (pages || times) carried.add("tag");
+  return { carried, tag: pages && times ? "Anchor" : times ? "Time" : "Page", mixed };
+}
 /** A group past this many rows opens only its first two template
  *  sub-groups. */
 const LARGE_GROUP = 100;
@@ -57,6 +152,11 @@ interface OutlineEnv {
   all: Reference[];
   onDelete?: (id: string) => void;
   compact: boolean;
+  /** Set from 48rem of pane: rows are grids on these columns. */
+  cols: Cols | null;
+  /** Groups whose references are of more than one type. */
+  mixed: Set<string>;
+  firstRows: { plain: number; generic: number };
   focusKey: string | null;
   setFocusKey: (key: string) => void;
 }
@@ -134,6 +234,59 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
   );
   const shapes = useMemo(() => groups.map((g) => groupShape(g.refs, "relation-type")), [groups]);
 
+  // The pane's own width, in the steps the columns wait for, and whether it
+  // is tall. Nothing is drawn before the first reading, which is taken
+  // before paint.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [pane, setPane] = useState<{ step: number; tall: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const read = () => {
+      const w = el.clientWidth / rem;
+      setPane((prev) => {
+        let step = 0;
+        for (const from of STEPS) if (w >= from) step = from;
+        // A scrollbar that comes and goes must not flip a step: going down
+        // takes a full rem under the step.
+        if (prev && step < prev.step && w >= prev.step - 1) step = prev.step;
+        if (prev) return prev.step === step ? prev : { ...prev, step };
+        let scroller: HTMLElement | null = el.parentElement;
+        while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+        return { step, tall: (scroller?.clientHeight ?? window.innerHeight) / rem >= TALL_REM };
+      });
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const carried = useMemo(() => panelColumns(groups, lang), [groups, lang]);
+  const step = pane?.step ?? 0;
+  const cols = useMemo<Cols | null>(() => {
+    if (step < WIDE_REM) return null;
+    const from = (k: ColKey) => (k === "props" && carried.carried.has("status") ? PROPS_FROM_WITH_STATUS : COL_FROM[k]);
+    const keys = COL_ORDER.filter((k) => carried.carried.has(k) && step >= from(k));
+    const end = onDelete ? "3rem" : "1.5rem";
+    return {
+      keys,
+      has: (k) => keys.includes(k),
+      // The record shares the slack with its properties and the note.
+      // Without either it stops at 40rem and the cells follow it, so they
+      // are not pushed to the far edge; the last track (pin, delete) stays
+      // at the pane's end.
+      template: keys.includes("note") || keys.includes("props")
+        ? `minmax(14rem,1.5fr) ${keys.map((k) => COL_WIDTH[k]).join(" ")} ${end}`
+        : `minmax(12rem,40rem) ${keys.map((k) => COL_WIDTH[k]).join(" ")} minmax(${end},1fr)`,
+      tag: carried.tag,
+    };
+  }, [step, carried, onDelete]);
+  // Read once: the first width decides how many rows a group opens with.
+  const firstRowsRef = useRef<OutlineEnv["firstRows"] | null>(null);
+  if (pane && !firstRowsRef.current) firstRowsRef.current = pane.step < WIDE_REM ? FIRST_ROWS : pane.tall ? FIRST_ROWS_TALL : FIRST_ROWS_WIDE;
+  const firstRows = firstRowsRef.current ?? FIRST_ROWS;
+
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
   // A focused item that has gone (its group closed, the filters dropped it)
@@ -144,8 +297,8 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
   });
 
   const env = useMemo<OutlineEnv>(
-    () => ({ focusedId, all, onDelete, compact, focusKey, setFocusKey }),
-    [focusedId, all, onDelete, compact, focusKey],
+    () => ({ focusedId, all, onDelete, compact, cols, mixed: carried.mixed, firstRows, focusKey, setFocusKey }),
+    [focusedId, all, onDelete, compact, cols, carried, firstRows, focusKey],
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
@@ -196,20 +349,88 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
 
   return (
     <Env.Provider value={env}>
-      <ul
-        ref={treeRef}
-        role="tree"
-        aria-label="Relationships outline"
-        data-component="OutlineView"
-        onKeyDown={onKeyDown}
-        className="@container body-top flex flex-col gap-stack"
-      >
-        {groups.map((g, i) => (
-          <GroupItem key={g.key} group={g} shape={shapes[i]} first={i === 0} />
-        ))}
-      </ul>
+      <div ref={wrapRef} data-part="outline" data-columns={cols ? cols.keys.join(" ") : undefined} className="@container body-top">
+        {cols && groups.length > 0 && <ColumnHeader />}
+        <ul
+          ref={treeRef}
+          role="tree"
+          aria-label="Relationships outline"
+          data-component="OutlineView"
+          onKeyDown={onKeyDown}
+          className="flex flex-col gap-stack"
+        >
+          {pane && groups.map((g, i) => <GroupItem key={g.key} group={g} shape={shapes[i]} first={i === 0} />)}
+        </ul>
+      </div>
     </Env.Provider>
   );
+}
+
+const LINE_GRID = "grid items-center gap-x-3 pe-1";
+
+/** The cells of a line, in the outline's column order: a cell per drawn
+ *  column, empty where the line has nothing for it. */
+function ColCells({ cells, className = "", hidden }: { cells: Partial<Record<ColKey, ReactNode>>; className?: string; hidden?: boolean }) {
+  const { cols } = useEnv();
+  return (
+    <>
+      {cols!.keys.map((k) => (
+        <span key={k} data-col={k} aria-hidden={hidden || undefined} className={`min-w-0 flex items-center ${className}`}>
+          {cells[k]}
+        </span>
+      ))}
+    </>
+  );
+}
+
+const CELL_TEXT = "min-w-0 truncate text-xs text-ink-tertiary";
+
+/** The columns' names, once, over the outline. Not read out: every row's
+ *  name says what its cells hold. */
+function ColumnHeader() {
+  const { cols } = useEnv();
+  const label: Record<ColKey, string> = {
+    dir: "",
+    type: "Type",
+    template: "Template",
+    props: "Properties",
+    when: "When",
+    status: "Evidence",
+    sources: "Sources",
+    tag: cols!.tag,
+    refs: "Refs",
+    note: "Note",
+  };
+  return (
+    <div aria-hidden data-part="columns" style={{ gridTemplateColumns: cols!.template }} className={`${LINE_GRID} h-7 mb-1 border-b border-border-soft`}>
+      <SectionLabel as="span" className="ps-5">
+        Record
+      </SectionLabel>
+      {cols!.keys.map((k) => (
+        <SectionLabel key={k} as="span" className="truncate">
+          {label[k]}
+        </SectionLabel>
+      ))}
+      <span />
+    </div>
+  );
+}
+
+/** The references' periods as one: the first start to the last end (open
+ *  when one is). */
+function mergedPeriod(refs: Reference[]): { period: NonNullable<Reference["period"]>; each: string[] } | undefined {
+  const periods = refs.map((r) => r.period).filter((x): x is NonNullable<Reference["period"]> => !!x);
+  if (!periods.length) return undefined;
+  const froms = periods.map((x) => x.from);
+  const tos = periods.map((x) => x.to);
+  return {
+    period: {
+      ...periods[0],
+      from: froms.some((x) => x === null) ? null : Math.min(...(froms as number[])),
+      to: tos.some((x) => x === null) ? null : Math.max(...(tos as number[])),
+    },
+    each: [...new Set(periods.map(periodLabel).filter(Boolean))],
+  };
 }
 
 const records = (n: number) => `${n.toLocaleString()} ${n === 1 ? "record" : "records"}`;
@@ -226,7 +447,7 @@ function Chevron({ open }: { open: boolean }) {
 
 /** A group: its header line, then its rows (or template sub-groups). */
 function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupShape; first: boolean }) {
-  const { compact } = useEnv();
+  const { compact, cols, mixed, firstRows: first_ } = useEnv();
   const lang = useAtomValue(languageAtom);
   const refIds = useMemo(() => group.refs.map((r) => r.id), [group.refs]);
   const { expanded, toggle, obeyed } = useGroupExpansion({
@@ -235,7 +456,8 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
     clearJumpSignal: true,
   });
   const dates = useMemo(() => dateMode(group.rows, lang), [group.rows, lang]);
-  const firstRows = group.generic ? GENERIC_FIRST_ROWS : FIRST_ROWS;
+  const firstRows = group.generic ? first_.generic : first_.plain;
+  const types = mixed.has(group.key);
   const name = `${group.label}${group.context ? ` ${group.context}` : ""}`;
   const tip = [group.note, group.alsoMatched ? `Also matches: ${group.alsoMatched.join(", ")}` : undefined].filter(Boolean).join(". ");
   return (
@@ -246,6 +468,36 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
       first={first}
       label={`${name}, ${records(group.count)}`}
       line={
+        cols ? (
+          // Columns: the group's span and evidence mix sit over the rows'
+          // When and Evidence cells.
+          <div
+            data-line
+            data-part="group-header"
+            data-toggle-for={group.key}
+            onClick={toggle}
+            title={tip || undefined}
+            style={{ gridTemplateColumns: cols.template }}
+            className={`${LINE_GRID} h-8 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors`}
+          >
+            <span className="min-w-0 flex items-center gap-2">
+              <Chevron open={expanded} />
+              <span className="min-w-0 flex items-baseline gap-2">
+                <span data-part="group-name" className="min-w-0 truncate text-sm font-semibold text-ink">
+                  {group.label}
+                  {group.context && <span className="font-normal text-ink-tertiary"> {group.context}</span>}
+                </span>
+                <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{group.count.toLocaleString()}</span>
+              </span>
+            </span>
+            <ColCells
+              hidden
+              className="text-meta text-ink-tertiary [&>[data-part=shape-end]]:ms-0"
+              cells={{ when: <GroupShapeSpan shape={shape} />, status: <GroupShapeEnd shape={shape} direction={false} /> }}
+            />
+            <span />
+          </div>
+        ) : (
         <div
           data-line
           data-part="group-header"
@@ -274,6 +526,7 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
             <GroupShapeEnd shape={shape} direction={false} />
           </span>
         </div>
+        )
       }
     >
       {expanded && (
@@ -288,11 +541,12 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
                   dates={dates}
                   firstRows={firstRows}
                   inverse={group.inverse}
+                  types={types}
                   defaultOpen={i < OPEN_SUBGROUPS || group.rows.length <= LARGE_GROUP}
                 />
               ))
             ) : (
-              <RowList listKey={group.key} rows={group.rows} level={2} indent="ps-4" dates={dates} firstRows={firstRows} inverse={group.inverse} />
+              <RowList listKey={group.key} rows={group.rows} level={2} indent="ps-4" dates={dates} firstRows={firstRows} inverse={group.inverse} types={types} />
             )}
           </ul>
         </ObeyedCommandContext.Provider>
@@ -309,6 +563,7 @@ function SubGroupItem({
   dates,
   firstRows,
   inverse,
+  types,
   defaultOpen,
 }: {
   parent: string;
@@ -316,12 +571,13 @@ function SubGroupItem({
   dates: DateMode;
   firstRows: number;
   inverse?: string;
+  types: boolean;
   defaultOpen: boolean;
 }) {
   const key = `${parent}#${sub.templateId}`;
   // Expand all and Collapse all reach it, the ones R7 closed included.
   const { expanded: open, toggle, obeyed } = useGroupExpansion({ defaultExpanded: defaultOpen });
-  const { compact, onDelete } = useEnv();
+  const { compact, onDelete, cols } = useEnv();
   const lang = useAtomValue(languageAtom);
   const color = getEntityType(sub.templateId)?.color;
   const span = useMemo(() => rowSpan(sub.rows, lang, dates), [sub.rows, lang, dates]);
@@ -332,6 +588,33 @@ function SubGroupItem({
       expanded={open}
       label={`${sub.label}, ${records(sub.rows.length)}${span ? `, ${span}` : ""}`}
       line={
+        cols ? (
+          <div
+            data-line
+            data-part="subgroup-header"
+            data-toggle-for={key}
+            onClick={toggle}
+            style={{ gridTemplateColumns: cols.template }}
+            className={`${LINE_GRID} h-8 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors`}
+          >
+            <span className="min-w-0 flex items-center gap-2 ps-4">
+              <Chevron open={open} />
+              <span aria-hidden className="w-2 h-2 rounded-[2px] shrink-0" style={{ backgroundColor: color ?? "var(--text-muted)" }} />
+              <span className="min-w-0 truncate text-xs font-medium text-ink-secondary">{sub.label}</span>
+              <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{sub.rows.length.toLocaleString()}</span>
+            </span>
+            <ColCells
+              cells={{
+                when: span && (
+                  <span data-part="subgroup-span" className="min-w-0 truncate text-meta text-ink-tertiary tabular-nums">
+                    {span}
+                  </span>
+                ),
+              }}
+            />
+            <span />
+          </div>
+        ) : (
         <div
           data-line
           data-part="subgroup-header"
@@ -353,12 +636,13 @@ function SubGroupItem({
           {span && !compact && <span aria-hidden className="w-6 shrink-0" />}
           {span && !compact && onDelete && <span aria-hidden className="w-5 shrink-0" />}
         </div>
+        )
       }
     >
       {open && (
         <ObeyedCommandContext.Provider value={obeyed}>
           <ul role="group">
-            <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" dates={dates} firstRows={firstRows} inverse={inverse} />
+            <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" dates={dates} firstRows={firstRows} inverse={inverse} types={types} sub />
           </ul>
         </ObeyedCommandContext.Provider>
       )}
@@ -375,6 +659,8 @@ function RowList({
   dates,
   firstRows,
   inverse,
+  types,
+  sub,
 }: {
   listKey: string;
   rows: OutlineRow[];
@@ -383,6 +669,10 @@ function RowList({
   dates: DateMode;
   firstRows: number;
   inverse?: string;
+  /** The group's references are of several types: rows say theirs. */
+  types: boolean;
+  /** Under a template sub-group: rows do not repeat the template. */
+  sub?: boolean;
 }) {
   const [limit, setLimit] = useState(firstRows);
   const shown = rows.slice(0, limit);
@@ -391,7 +681,7 @@ function RowList({
   return (
     <>
       {shown.map((row) => (
-        <RowItem key={row.key} row={row} level={level} indent={indent} dates={dates} inverse={inverse} />
+        <RowItem key={row.key} row={row} level={level} indent={indent} dates={dates} inverse={inverse} types={types} sub={sub} />
       ))}
       {left > 0 && (
         <TreeItem
@@ -571,7 +861,7 @@ function TitleButtons({ ids, max, className = "" }: { ids: string[]; max: number
             setAll(true);
           }}
           aria-label={`Show ${left} more`}
-          className="shrink-0 ms-1 text-carbon hover:underline cursor-pointer rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40"
+          className="shrink-0 ms-1 text-carbon-label hover:underline cursor-pointer rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40"
         >
           +{left.toLocaleString()}
         </button>
@@ -589,6 +879,8 @@ function RowItem({
   indent,
   dates,
   inverse,
+  types,
+  sub,
 }: {
   row: OutlineRow;
   level: number;
@@ -596,8 +888,10 @@ function RowItem({
   dates: DateMode;
   /** A generic group's name from the other end, for its marked rows. */
   inverse?: string;
+  types: boolean;
+  sub?: boolean;
 }) {
-  const { focusedId, all, compact } = useEnv();
+  const { focusedId, all, compact, cols } = useEnv();
   const lang = useAtomValue(languageAtom);
   const previewId = useAtomValue(previewEntityIdAtom);
   const activeRefId = useAtomValue(activeRefIdAtom);
@@ -623,24 +917,21 @@ function RowItem({
   const key = row.key;
   const name = together
     ? `Listed together with ${row.hub!.otherIds.map((id) => getEntity(id)?.title ?? "Unknown entity").join(", ")}`
-    : `${title}${outside ? ", not in this collection" : ""}${ends ? `, ${ends.toLocaleLowerCase()}` : ""}${row.verification ? `, ${row.verification === "mixed" ? "mixed status" : row.verification.replace("-", " ")}` : ""}${n > 1 ? `, ${n} references` : ""}`;
-  return (
-    <TreeItem
-      itemKey={key}
-      level={level}
-      expanded={opens ? open : undefined}
-      label={name}
-      line={
-        <div
-          data-line
-          data-part="row"
-          // Below 28rem of pane (phones, a narrow drawer) the facts take a
-          // second line under the title, so the title keeps the width.
-          className={`group/line relative flex items-center gap-2 h-8 ${indent} pe-1 min-w-0 rounded-md transition-colors
-            @max-md:grid @max-md:grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] @max-md:h-auto @max-md:min-h-8 @max-md:gap-y-0 @max-md:py-1.5 ${
-            previewed || active ? "bg-parchment" : "hover:bg-parchment/60"
-          } ${previewed ? PREVIEWED_RING : ""}`}
-        >
+    : `${title}${outside ? ", not in this collection" : ""}${ends ? `, ${ends.toLocaleLowerCase()}` : ""}${row.verification ? `, ${row.verification === "mixed" ? mixWords(statusMix(row.refs)) : row.verification.replace("-", " ")}` : ""}${n > 1 ? `, ${n} references` : ""}`;
+  // The row's cells, for the pane's columns.
+  const held = useMemo(() => mergedPeriod(row.ownRefs.length ? row.ownRefs : row.refs), [row]);
+  const when = held
+    ? { text: periodLabel(held.period), title: `Held ${held.each.join(", ")}` }
+    : date
+      ? { text: dates === "time" ? formatTime(date.t) : formatMoment(date.t, false), title: formatMoment(date.t, dates === "time") }
+      : undefined;
+  const sources = useMemo(() => (cols?.has("sources") ? evidenceSummary(row.refs).sources.length : 0), [cols, row]);
+  const notes = useMemo(() => [...new Set((row.ownRefs.length ? row.ownRefs : row.refs).map((r) => r.note).filter((x): x is string => !!x))], [row]);
+  const props = useMemo(() => (cols?.has("props") && !together ? rowProps(row.entityId, lang).slice(0, ROW_PROPS) : []), [cols, together, row.entityId, lang]);
+  const rowTypes = types ? typeNames(row.ownRefs.length ? row.ownRefs : row.refs).map((t) => t[0].toLocaleUpperCase() + t.slice(1)).join(", ") : "";
+  const templateName = entity ? (getEntityType(entity.typeId)?.name ?? "") : "";
+  const lead = (
+    <>
           {opens ? (
             <span
               data-toggle-for={key}
@@ -683,7 +974,7 @@ function RowItem({
                 className="min-w-0 flex-1 text-start text-sm text-ink cursor-pointer hover:underline"
               >
                 <span data-part="row-title" className="block truncate @max-md:whitespace-normal @max-md:line-clamp-2">
-                  {ends && (
+                  {ends && !cols && (
                     <span aria-hidden title={ends} data-part="other-end" className="me-1 text-ink-tertiary">
                       {row.direction === "both" ? "↔" : "←"}
                     </span>
@@ -695,6 +986,96 @@ function RowItem({
               )}
             </>
           )}
+    </>
+  );
+  return (
+    <TreeItem
+      itemKey={key}
+      level={level}
+      expanded={opens ? open : undefined}
+      label={name}
+      line={
+        cols ? (
+          <div
+            data-line
+            data-part="row"
+            style={{ gridTemplateColumns: cols.template }}
+            className={`group/line relative ${LINE_GRID} h-8 min-w-0 rounded-md transition-colors ${
+              previewed || active ? "bg-parchment" : "hover:bg-parchment/60"
+            } ${previewed ? PREVIEWED_RING : ""}`}
+          >
+            <span className={`min-w-0 flex items-center gap-2 ${indent}`}>{lead}</span>
+            <span data-part="facts" className="contents">
+              <ColCells
+                cells={{
+                  dir: ends && (
+                    <span role="img" aria-label={ends} title={ends} data-part="other-end" className="text-xs text-ink-tertiary">
+                      {row.direction === "both" ? "↔" : "←"}
+                    </span>
+                  ),
+                  type: types && !together && (
+                    <span className={CELL_TEXT} title={rowTypes}>
+                      {rowTypes}
+                    </span>
+                  ),
+                  template: !sub && !together && entity && (
+                    <span className={CELL_TEXT} title={templateName}>
+                      {templateName}
+                    </span>
+                  ),
+                  props: props.length > 0 && (
+                    // One run of text, so it ends in one ellipsis.
+                    <span data-part="row-props" className={`${CELL_TEXT} block`} title={props.map((f) => `${f.label}: ${f.values?.join(", ") ?? f.value}`).join("\n")}>
+                      {props.map((f, i) => (
+                        <Fragment key={f.id}>
+                          {i > 0 && <span aria-hidden className="text-ink-muted"> · </span>}
+                          {f.values?.length ? f.values.join(", ") : f.value}
+                        </Fragment>
+                      ))}
+                    </span>
+                  ),
+                  when: when && (
+                    <span className={`${CELL_TEXT} tabular-nums`} title={when.title}>
+                      {when.text}
+                    </span>
+                  ),
+                  status: <EvidenceStatus verification={row.verification} refs={row.refs} showMix />,
+                  sources: sources > 0 && (
+                    <span className={`${CELL_TEXT} tabular-nums`}>
+                      {sources} {sources === 1 ? "source" : "sources"}
+                    </span>
+                  ),
+                  tag: <FirstTag refs={row.ownRefs} />,
+                  refs: n > 1 && (
+                    <span className={`${CELL_TEXT} tabular-nums`} title={`${n} references`}>
+                      {n} refs
+                    </span>
+                  ),
+                  note: notes.length > 0 && (
+                    <span className={CELL_TEXT} title={notes.join("\n")}>
+                      {notes[0]}
+                    </span>
+                  ),
+                }}
+              />
+            </span>
+            <span className="flex items-center justify-end gap-1">
+              {!together && !outside && <PinToggle entityId={row.entityId} title={title} reveal />}
+              <DeleteButton refId={row.refs.length === 1 && row.ownRefs.length === 1 ? row.refs[0].id : undefined} label={`Delete relationship with ${title || "these records"}`} />
+            </span>
+          </div>
+        ) : (
+        <div
+          data-line
+          data-part="row"
+          // Below 28rem of pane (phones, a narrow drawer) the facts take a
+          // second line under the title, so the title keeps the width.
+          className={`group/line relative flex items-center gap-2 h-8 ${indent} pe-1 min-w-0 rounded-md transition-colors
+            @max-md:grid @max-md:grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] @max-md:h-auto @max-md:min-h-8 @max-md:gap-y-0 @max-md:py-1.5 ${
+            previewed || active ? "bg-parchment" : "hover:bg-parchment/60"
+          } ${previewed ? PREVIEWED_RING : ""}`}
+        >
+          {lead}
           <span
             data-part="facts"
             className="shrink-0 flex items-center gap-2 @max-md:col-start-3 @max-md:col-span-3 @max-md:row-start-2 @max-md:empty:hidden"
@@ -704,7 +1085,7 @@ function RowItem({
                 {dates === "time" ? formatTime(date.t) : formatMoment(date.t, false)}
               </span>
             )}
-            <EvidenceStatus verification={row.verification} period={row.ownRefs.find((r) => r.period)?.period} refs={row.refs} />
+            <EvidenceStatus verification={row.verification} period={held?.period} refs={row.refs} showMix />
             <FirstTag refs={row.ownRefs} />
             {n > 1 && (
               <span className="text-xs text-ink-tertiary tabular-nums whitespace-nowrap" title={`${n} references`}>
@@ -716,6 +1097,7 @@ function RowItem({
           {!together && !outside && (!compact || (open && opens)) && <PinToggle entityId={row.entityId} title={title} reveal />}
           <DeleteButton refId={row.refs.length === 1 && row.ownRefs.length === 1 ? row.refs[0].id : undefined} label={`Delete relationship with ${title || "these records"}`} />
         </div>
+        )
       }
     >
       {open && opens && <RowBody row={row} level={level + 1} indent={indent} />}
@@ -743,23 +1125,28 @@ function opensTo(row: OutlineRow, focusedId: string, all: Reference[]): boolean 
 }
 
 /** What a reference line says: its quote, else what happens at its time,
- *  else its type. */
+ *  else its note, else its type. */
 function refWords(r: Reference, typeLabel: string): { text: string; quote: boolean } {
   if (r.sourceSelection?.text) return { text: r.sourceSelection.text, quote: true };
   if (r.mediaAnchor) {
     const parts = [r.mediaAnchor.label, r.mediaAnchor.clock !== undefined ? formatTime(r.mediaAnchor.clock) : undefined].filter(Boolean);
     if (parts.length) return { text: parts.join(" · "), quote: false };
   }
+  // What the researcher wrote about the link ("Chairman", "Prime Minister,
+  // second term") tells two links of one type apart; the type alone does not.
+  if (r.note) return { text: r.note, quote: false };
   return { text: typeLabel ? typeLabel[0].toLocaleUpperCase() + typeLabel.slice(1) : typeLabel, quote: false };
 }
 
 /** The opened row: hub members, the row's references, then the connected
  *  record's own groups one line each. */
 function RowBody({ row, level, indent }: { row: OutlineRow; level: number; indent: string }) {
-  const { focusedId, all } = useEnv();
+  const { focusedId, all, cols } = useEnv();
   const jump = useJump();
   const together = row.hub?.rule === "none";
-  const pad = `${indent} ms-9`;
+  const wide = !!cols;
+  // Columns: the block is indented once and its lines carry no padding.
+  const pad = wide ? "" : `${indent} ms-9`;
   const statuses = new Set(row.ownRefs.map((r) => r.verification ?? ""));
   const refLines = refLinesOf(row);
   const [allGroups, setAllGroups] = useState(false);
@@ -772,58 +1159,62 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
   }, [ctx, row.entityId, all, focusedId]);
   const lineClass = `flex items-center gap-2 min-h-7 py-0.5 ${pad} min-w-0 rounded-md text-xs`;
   const members = row.hub ? row.hub.otherIds.filter((id) => id !== focusedId) : [];
+  const caps = "text-meta font-semibold uppercase tracking-wider text-ink-tertiary";
 
-  return (
-    <ul role="group" data-part="opened" className="pb-1">
-      {row.hub && members.length > 0 && (
-        <TreeItem
-          itemKey={`${row.key}|members`}
-          level={level}
-          label={`${together ? "Members" : "Listed with"}: ${members.length}`}
-          line={
-            <div data-line className={lineClass}>
-              <span className="shrink-0 text-ink-tertiary">{together ? "Members" : "Listed with"}</span>
-              <TitleButtons ids={members} max={together ? members.length : HOP_TITLES} className="flex-1" />
-            </div>
-          }
-        />
-      )}
-      {refLines.map((r) => {
-        const words = refWords(r, ctx?.typeLabel(r.relationType) ?? r.relationType);
-        const page = selectionPage(r.sourceSelection);
-        return (
-          <TreeItem
-            key={r.id}
-            itemKey={`${row.key}|ref|${r.id}`}
-            level={level}
-            label={words.text}
-            line={
-              <div data-line data-part="reference" className={`group/line ${lineClass}`}>
-                <span className={`min-w-0 flex-1 truncate ${words.quote ? "text-ink-secondary" : "text-ink-tertiary"}`} title={words.text}>
-                  {words.quote ? `“${words.text}”` : words.text}
-                </span>
-                <RefStatus verification={statuses.size > 1 ? r.verification : undefined} period={r.period} />
-                {r.mediaAnchor && <TimeTag anchor={r.mediaAnchor} recordingTitle={getEntity(r.mediaAnchor.recordingId)?.title} />}
-                {page !== undefined && <PageTag page={page} onClick={() => jump(r)} />}
-                <DeleteButton refId={r.id} label="Delete this relationship" />
-              </div>
-            }
-          />
-        );
-      })}
-      {!together && (
-        <TreeItem
-          itemKey={`${row.key}|hop`}
-          level={level}
-          label="Its relationships"
-          line={
-            <div data-line className={`flex items-center h-7 ${pad}`}>
-              <span className="text-meta font-semibold uppercase tracking-wider text-ink-tertiary">Its relationships</span>
-            </div>
-          }
-        />
-      )}
-      {!together && hop.length === 0 && (
+  const membersItem = row.hub && members.length > 0 && (
+    <TreeItem
+      itemKey={`${row.key}|members`}
+      level={level}
+      className={wide ? "col-span-full" : ""}
+      label={`${together ? "Members" : "Listed with"}: ${members.length}`}
+      line={
+        <div data-line className={lineClass}>
+          <span className="shrink-0 text-ink-tertiary">{together ? "Members" : "Listed with"}</span>
+          <TitleButtons ids={members} max={together ? members.length : HOP_TITLES} className="flex-1" />
+        </div>
+      }
+    />
+  );
+  const refItems = refLines.map((r) => {
+    const words = refWords(r, ctx?.typeLabel(r.relationType) ?? r.relationType);
+    const page = selectionPage(r.sourceSelection);
+    return (
+      <TreeItem
+        key={r.id}
+        itemKey={`${row.key}|ref|${r.id}`}
+        level={level}
+        label={words.text}
+        line={
+          // Columns: a quote runs to two lines, its tags on the first.
+          <div data-line data-part="reference" className={`group/line ${lineClass} ${wide ? "items-start py-1" : ""}`}>
+            <span
+              className={`min-w-0 flex-1 ${wide ? "line-clamp-2 leading-5 text-pretty" : "truncate"} ${words.quote ? "text-ink-secondary" : "text-ink-tertiary"}`}
+              title={words.text}
+            >
+              {words.quote ? `“${words.text}”` : words.text}
+            </span>
+            <RefStatus verification={statuses.size > 1 ? r.verification : undefined} period={r.period} />
+            {r.mediaAnchor && <TimeTag anchor={r.mediaAnchor} recordingTitle={getEntity(r.mediaAnchor.recordingId)?.title} />}
+            {page !== undefined && <PageTag page={page} onClick={() => jump(r)} />}
+            <DeleteButton refId={r.id} label="Delete this relationship" />
+          </div>
+        }
+      />
+    );
+  });
+  const hopItems = !together && (
+    <>
+      <TreeItem
+        itemKey={`${row.key}|hop`}
+        level={level}
+        label="Its relationships"
+        line={
+          <div data-line className={`flex items-center h-7 ${pad}`}>
+            <span className={caps}>Its relationships</span>
+          </div>
+        }
+      />
+      {hop.length === 0 && (
         <TreeItem
           itemKey={`${row.key}|hop-none`}
           level={level}
@@ -835,23 +1226,26 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
           }
         />
       )}
-      {(allGroups ? hop : hop.slice(0, HOP_GROUPS)).map(({ g, ids }) => (
-        <TreeItem
-          key={g.key}
-          itemKey={`${row.key}|hop|${g.key}`}
-          level={level}
-          label={`${g.label}${g.context ? ` ${g.context}` : ""}: ${ids.length}`}
-          line={
-            <div data-line className={lineClass}>
-              <span className="shrink-0 text-ink-tertiary whitespace-nowrap">
-                {g.label}
-                {g.context ? ` ${g.context}` : ""}
-              </span>
-              <TitleButtons ids={ids} max={HOP_TITLES} className="flex-1" />
-            </div>
-          }
-        />
-      ))}
+      {(allGroups ? hop : hop.slice(0, HOP_GROUPS)).map(({ g, ids }) => {
+        const name = `${g.label}${g.context ? ` ${g.context}` : ""}`;
+        return (
+          <TreeItem
+            key={g.key}
+            itemKey={`${row.key}|hop|${g.key}`}
+            level={level}
+            label={`${name}: ${ids.length}`}
+            line={
+              <div data-line className={lineClass}>
+                {/* Columns: the names keep one width, so the titles line up. */}
+                <span className={`shrink-0 text-ink-tertiary ${wide ? "w-40 truncate" : "whitespace-nowrap"}`} title={wide ? name : undefined}>
+                  {name}
+                </span>
+                <TitleButtons ids={ids} max={HOP_TITLES} className="flex-1" />
+              </div>
+            }
+          />
+        );
+      })}
       {!allGroups && hop.length > HOP_GROUPS && (
         <TreeItem
           itemKey={`${row.key}|hop-more`}
@@ -872,7 +1266,46 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
           }
         />
       )}
+    </>
+  );
+
+  if (wide) {
+    // Side by side: the row's references, then the record's own
+    // relationships. With no reference line the relationships take the width.
+    const two = refItems.length > 0 && !together;
+    return (
+      <ul role="group" data-part="opened" data-layout={two ? "two" : "one"} className={`grid ${two ? "grid-cols-2" : "grid-cols-1"} gap-x-8 pb-2 ${indent} ms-9 me-1`}>
+        {membersItem}
+        {refItems.length > 0 && (
+          <li role="none" data-part="opened-references" className="min-w-0">
+            <ul role="group">
+              <TreeItem
+                itemKey={`${row.key}|refs`}
+                level={level}
+                label="References"
+                line={
+                  <div data-line className="flex items-center h-7">
+                    <span className={caps}>References</span>
+                  </div>
+                }
+              />
+              {refItems}
+            </ul>
+          </li>
+        )}
+        {hopItems && (
+          <li role="none" data-part="opened-relationships" className="min-w-0">
+            <ul role="group">{hopItems}</ul>
+          </li>
+        )}
+      </ul>
+    );
+  }
+  return (
+    <ul role="group" data-part="opened" className="pb-1">
+      {membersItem}
+      {refItems}
+      {hopItems}
     </ul>
   );
 }
-

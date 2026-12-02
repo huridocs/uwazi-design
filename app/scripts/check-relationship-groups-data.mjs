@@ -159,10 +159,31 @@ function parity(where, g, metadata, label) {
   await p.keyboard.press("ArrowDown");
   const second = await p.evaluate(() => document.activeElement?.getAttribute("aria-level"));
   check("Oli keys", second === "2", `ArrowDown from the first group lands on level ${second}`);
+  // Iteration 5: at 1440 the main tab's pane is wide enough for columns, and
+  // every row's cells start where the header's do.
+  const cols = await p.locator("[data-part=outline]").getAttribute("data-columns");
+  check("Oli columns", /template/.test(cols ?? "") && /when/.test(cols ?? "") && /status/.test(cols ?? ""), `columns: ${cols}`);
+  const lefts = await p.evaluate(() => {
+    const of = (el) => [...el.querySelectorAll("[data-col=status]")].map((c) => Math.round(c.getBoundingClientRect().left));
+    const out = new Set(of(document.querySelector("[data-part=outline]")));
+    return [...out];
+  });
+  check("Oli columns", lefts.length === 1, `the Evidence cells start at ${lefts.join(", ")} px`);
+  // A mixed status says its mix, in a cell of one width.
+  const mixed = await p.locator('[data-part="row"]:has-text("Office of the Prime Minister") [data-status="mixed"]').first().innerText();
+  check("Oli columns", /2 single/.test(mixed) && /1 disputed/.test(mixed) && !/Mixed/.test(mixed), `mixed status reads "${mixed.replace(/\s+/g, " ")}"`);
   // Axe with a row open: its references, hub members and second hop.
   await p.locator('[data-part="row"]:has-text("Office of the Prime Minister") [data-toggle-for]').click();
   await p.locator('[data-part="row"]:has-text("Cabinet meeting") [data-toggle-for]').click();
   await p.waitForSelector('[data-part="opened"]');
+  // The opened row: references beside the record's own relationships.
+  const sides = await p.evaluate(() => {
+    const o = document.querySelector('[data-part="opened"][data-layout="two"]');
+    const a = o?.querySelector("[data-part=opened-references]")?.getBoundingClientRect();
+    const b = o?.querySelector("[data-part=opened-relationships]")?.getBoundingClientRect();
+    return a && b ? [Math.round(a.right), Math.round(b.left), Math.round(a.top), Math.round(b.top)] : null;
+  });
+  check("Oli opened row", !!sides && sides[1] >= sides[0] && sides[2] === sides[3], `references end at ${sides?.[0]}, its relationships start at ${sides?.[1]}, tops ${sides?.[2]} and ${sides?.[3]}`);
   await p.addScriptTag({ content: AXE });
   const violations = await p.evaluate(async () => {
     const r = await window.axe.run('[data-component="OutlineView"]');
@@ -212,10 +233,15 @@ function parity(where, g, metadata, label) {
   const edges = await p.evaluate(() => {
     const span = document.querySelector("[data-part=subgroup-span]");
     const sub = span?.closest("[role=treeitem]");
-    const date = sub?.querySelector("[data-part=row] [data-part=facts] > span");
-    return span && date ? [Math.round(span.getBoundingClientRect().right), Math.round(date.getBoundingClientRect().right)] : null;
+    // Iteration 5: both sit in the When column, so they start together.
+    const date = sub?.querySelector("[data-part=row] [data-col=when] > span");
+    return span && date ? [Math.round(span.getBoundingClientRect().left), Math.round(date.getBoundingClientRect().left)] : null;
   });
-  check("Corte IDH view", !!edges && Math.abs(edges[0] - edges[1]) <= 2, `range ends at ${edges?.[0]}, the rows' date at ${edges?.[1]}`);
+  check("Corte IDH view", !!edges && Math.abs(edges[0] - edges[1]) <= 2, `range starts at ${edges?.[0]}, the rows' date at ${edges?.[1]}`);
+  // Iteration 5: CEJIL links carry no status or sources, so neither column
+  // is drawn; the record's template and card properties are.
+  const cejilCols = await p.locator("[data-part=outline]").getAttribute("data-columns");
+  check("Corte IDH view", /template/.test(cejilCols ?? "") && /props/.test(cejilCols ?? "") && !/status|sources|note/.test(cejilCols ?? ""), `columns: ${cejilCols}`);
   await p.getByText("Expand all", { exact: true }).click();
   await p.waitForTimeout(400);
   const openAll = await p.locator('[data-part="rows"] > [role="treeitem"][aria-level="2"]:has(> [data-part="subgroup-header"])').evaluateAll((els) => els.slice(0, 5).map((el) => el.getAttribute("aria-expanded")));
