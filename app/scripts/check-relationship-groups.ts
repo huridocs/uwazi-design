@@ -91,7 +91,8 @@ function world(edges: Edge[], o: WorldOpts = {}) {
     ...(o.generic ? { isGeneric: (t: string) => o.generic!.includes(t) } : {}),
     ...(o.known ? { knows: (id: string) => o.known!.includes(id) } : {}),
   });
-  return (focusedId: string) => outlineGroups(refsOf(focusedId), ctx(focusedId));
+  // `keep`: the panel's filters. The context still reads the unfiltered set.
+  return (focusedId: string, keep: (r: Reference) => boolean = () => true) => outlineGroups(refsOf(focusedId).filter(keep), ctx(focusedId));
 }
 
 const summary = (r: ReturnType<ReturnType<typeof world>>) =>
@@ -305,6 +306,25 @@ test("hub centre by field ownership: a member lists its peers as listed together
   // From the centre, the members are its rows.
   const fromR1 = outline("r1");
   assert.equal(fromR1.hubs[0].centreId, "r1");
+});
+
+test("hub siblings follow the centre's row through the filters, never re-list a direct link, and come last", () => {
+  const outline = world(
+    [
+      { from: "ev1", to: "oli", type: "involved", hub: "h", v: "confirmed" },
+      { from: "ev1", to: "uml", type: "involved", hub: "h" },
+      { from: "ev1", to: "dahal", type: "involved", hub: "h" },
+      { from: "oli", to: "uml", type: "member_of", v: "single-source" },
+      { from: "oli", to: "c", type: "no_label", hub: "h2" },
+    ],
+    { roleLost: true },
+  );
+  assert.deepEqual(summary(outline("oli")), ["Member of: uml", "Event · via Involved: ev1", "Role not recorded: c", "Listed together with: dahal"]);
+  // Confirmed only: the link to UML is hidden, and UML does not come back
+  // as a sibling of the event.
+  assert.deepEqual(summary(outline("oli", (r) => r.verification === "confirmed")), ["Event · via Involved: ev1", "Listed together with: dahal"]);
+  // Single source only: the centre's row is hidden, and its siblings with it.
+  assert.deepEqual(summary(outline("oli", (r) => r.verification === "single-source")), ["Member of: uml"]);
 });
 
 test("hub centre by the stored shape when several members own the field", () => {

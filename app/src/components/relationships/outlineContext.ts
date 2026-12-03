@@ -18,6 +18,12 @@ import type { OutlineContext, OutlineField } from "../../utils/relationshipGroup
  *  inverse label there, huridocs/uwazi issue 4407). */
 export const outlineInverseNamesDefault = (corpus: ReturnType<typeof entityCorpusOf>) => corpus === "nepal" || corpus === "vegas";
 
+/** No relationship type: `no_label`, or CEJIL's "related", which its adapter
+ *  writes for a relationship stored with no type (`cejilReferencesFor`); its
+ *  registry has no such type. */
+export const relationIsUntyped = (corpus: ReturnType<typeof entityCorpusOf>, type: string) =>
+  type === NO_LABEL_RELATION_TYPE || (corpus === "cejil" && type === "related");
+
 /** What the outline's grouping (`utils/relationshipGroups.ts`) reads about the
  *  collection, for one record. `all` is the Sample's live reference corpus;
  *  the imported collections read their own. `ownRefs` is the record's
@@ -39,9 +45,7 @@ export function outlineContextFor(focusedId: string, all: Reference[], ownRefs?:
     typeLabel: (type) => relationDisplayLabel(type),
     inverseLabel: (type) => (inverse ? relationInverseLabel(corpus, type) : undefined),
     isGeneric: (type) => relationIsGeneric(corpus, type),
-    // CEJIL's adapter writes "related" for a relationship stored with no type
-    // (`cejilReferencesFor`); its registry has no such type.
-    isUntyped: (type) => type === NO_LABEL_RELATION_TYPE || (corpus === "cejil" && type === "related"),
+    isUntyped: (type) => relationIsUntyped(corpus, type),
     // Every CEJIL link is a collapsed hub edge, and the import kept only the
     // `to` member's role: an untyped one had a role in Uwazi that is gone.
     roleLost: (ref) => corpus === "cejil" && ref.relationType === "related" && !!ref.hubId,

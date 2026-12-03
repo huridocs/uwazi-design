@@ -180,7 +180,19 @@ function parity(where, g, metadata, label) {
     return d;
   });
   check("Oli columns", stuck === 0, `scrolled 900 px, the column header sits ${stuck} px from the scroller's top`);
-  // Hub siblings: listed together under the hub's centre, with no cells.
+  // Hub siblings: the last group, closed until opened; listed together
+  // under the hub's centre, with no cells.
+  const together = await p.evaluate(() => {
+    const groups = [...document.querySelectorAll('[data-part=outline] [role=treeitem][aria-level="1"]')];
+    const i = groups.findIndex((li) => li.getAttribute("aria-label")?.startsWith("Listed together with"));
+    return { last: i === groups.length - 1, closed: groups[i]?.getAttribute("aria-expanded") === "false" };
+  });
+  check("Oli hub siblings", together.last && together.closed, `"Listed together with" is ${together.last ? "" : "not "}the last group and opens ${together.closed ? "closed" : "open"}`);
+  await p.evaluate(() => {
+    const g = [...document.querySelectorAll('[data-part=outline] [role=treeitem][aria-level="1"]')].find((li) => li.getAttribute("aria-label")?.startsWith("Listed together with"));
+    g?.querySelector(":scope > [data-part=group-header]")?.click();
+  });
+  await p.waitForTimeout(300);
   const sib = await p.evaluate(() => {
     const g = [...document.querySelectorAll('[data-part=outline] [role=treeitem][aria-level="1"]')].find((li) => li.getAttribute("aria-label")?.startsWith("Listed together with"));
     const rows = g ? [...g.querySelectorAll("[data-part=row]")] : [];

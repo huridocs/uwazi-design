@@ -130,6 +130,22 @@ const STATUS_FILL: Record<Verification, string> = {
   disputed: "var(--warning)",
 };
 
+/** The span as its tooltip says it ("held 2015–2025"); undefined where no
+ *  link is dated. */
+export const shapeSpanWords = (s: GroupShape) =>
+  s.span ? `${s.span.basis === "held" ? "held" : "reported"} ${spanText(s.span, false)}` : undefined;
+
+/** The evidence mix in words ("3 confirmed, 1 disputed"); undefined where no
+ *  link has a status. */
+export function shapeMixWords(s: GroupShape): string | undefined {
+  const rated = STATUS_ORDER.reduce((n, v) => n + s.status[v], 0);
+  if (!rated) return undefined;
+  const mix = STATUS_ORDER.filter((v) => s.status[v])
+    .map((v) => `${s.status[v]} ${VERIFICATION_LABEL[v].toLowerCase()}`)
+    .join(", ");
+  return `${mix}${rated < s.total ? `; ${s.total - rated} without a status` : ""}`;
+}
+
 /** The sentence a screen reader hears for the header, and its tooltip. */
 export function groupShapeLabel(title: string, s: GroupShape, by: GroupBy): string {
   const parts = [`${title}, ${countOf(s.total, "reference")}`];
@@ -155,16 +171,13 @@ export function groupShapeLabel(title: string, s: GroupShape, by: GroupBy): stri
  *  the titles' ends line up down the list. `direction={false}` leaves the glyph
  *  out where the group's name says it (the outline's "Listed as" groups). */
 export function GroupShapeEnd({ shape, direction = true }: { shape: GroupShape; direction?: boolean }) {
-  const rated = STATUS_ORDER.reduce((n, v) => n + shape.status[v], 0);
-  const mix = STATUS_ORDER.filter((v) => shape.status[v])
-    .map((v) => `${shape.status[v]} ${VERIFICATION_LABEL[v].toLowerCase()}`)
-    .join(", ");
+  const mix = shapeMixWords(shape);
   return (
     <span data-part="shape-end" aria-hidden className="ms-auto shrink-0 flex items-center gap-2">
-      {rated > 0 && (
+      {mix && (
         <span
           data-part="evidence-mix"
-          title={`${mix}${rated < shape.total ? `; ${shape.total - rated} without a status` : ""}`}
+          title={mix}
           className="flex w-12 h-1.5 rounded-full overflow-hidden bg-vellum"
         >
           {STATUS_ORDER.map((v) =>

@@ -22,9 +22,11 @@
  *      both ends in one group under the type's name, rows from the other end
  *      marked (`OutlineRow.direction`), by reference count, never split by
  *      template; then "No relationship type", a generic group too;
- *   5. "Listed together with": hubs whose centre cannot be resolved;
- *   6. "Role not recorded": an untyped link whose type the import lost
- *      (`roleLost`), for records no other group lists.
+ *   5. "Role not recorded": an untyped link whose type the import lost
+ *      (`roleLost`), for records no other group lists;
+ *   6. "Listed together with", last: hubs whose centre cannot be resolved,
+ *      and a hub's other members, listed under its centre (no reference of
+ *      the focused record reaches them).
  *
  * Hub centres: field ownership first (one member's template declares a
  * relationship field of the hub's type that reaches another member), then the
@@ -180,7 +182,7 @@ export interface OutlineResult {
 export const SUBGROUP_THRESHOLD = 12;
 
 /** Generic types' groups sort after the specific types' ([2, …]) and before
- *  "Listed together with" ([3]). */
+ *  "Role not recorded" ([5]) and "Listed together with" ([6]). */
 const GENERIC_ORDER = 2.5;
 
 const FROM_OTHERS = "· from other records";
@@ -502,7 +504,10 @@ export function outlineGroups(
   };
 
   const byHub = new Map<string, Reference[]>();
-  /** Members of hubs the focused record is in, by the hubs' centres. */
+  /** Members of hubs the focused record is in, by the hubs' centres. Only a
+   *  hub the centre's row holds a reference of in `refs` lists them: a
+   *  sibling has no reference of its own, so the panel's filters and search
+   *  reach it through that row's. */
   const siblings = new Map<string, string[]>();
   const listTogether = (hub: HubResolution) => {
     for (const s of hub.memberIds) {
@@ -540,7 +545,7 @@ export function outlineGroups(
       for (const r of list) add(p, row, r);
       listTogether(hub);
     } else {
-      const p: Placement = { key: "together", kind: "together", label: "Listed together with", order: [3] };
+      const p: Placement = { key: "together", kind: "together", label: "Listed together with", order: [6] };
       const row = rowIn(p, `together|${hubId}`, others[0], { id: hubId, rule: "none", otherIds: others });
       for (const r of list) add(p, row, r);
     }
@@ -548,12 +553,23 @@ export function outlineGroups(
 
   // A hub's other members are listed with the focused record under the
   // hub's centre, as Uwazi lists them (every member of a hub shows in the
-  // others' lists). The ones no reference reaches get a row saying so; a
-  // record linked directly keeps only that row.
+  // others' lists). The ones no reference reaches get a row saying so. A
+  // record with a row of its own in the unfiltered outline (a link, a field's
+  // record, a hub's centre) is never listed this way, whether the filters
+  // show its row or hide it.
   if (siblings.size) {
+    const own = ctx.referencesOf(F);
+    // `refs` is a subset of the focused record's set: the same length is the
+    // same set, and its hubs are resolved already.
+    const allHubs = own.length === refs.length ? hubs : resolveHubs(own, ctx);
     const linked = new Set<string>();
-    for (const g of groups.values()) for (const row of g.rows.values()) if (row.hub?.rule !== "none") linked.add(row.entityId);
-    const p: Placement = { key: "together", kind: "together", label: "Listed together with", order: [3] };
+    for (const fg of fieldGroups) for (const id of fg.ids) linked.add(id);
+    for (const r of own) {
+      // As the loop above places it: a hub's reference is its centre's row.
+      const hub = !fieldOf(r) && r.hubId ? allHubs.get(r.hubId) : undefined;
+      linked.add(hub?.centreId && hub.centreId !== F ? hub.centreId : r.targetEntityId);
+    }
+    const p: Placement = { key: "together", kind: "together", label: "Listed together with", order: [6] };
     for (const [s, via] of siblings) if (!linked.has(s)) rowIn(p, `sibling|${s}`, s).via = via;
   }
 
