@@ -53,6 +53,12 @@ export function defaultSortFor(view: View): SortOrder {
  *  follows each view's default until the user picks a sort. */
 export const relSortOrderAtom = atom<SortOrder | null>(null);
 
+/** The outline's incoming group names. `true`: a type's name from the other
+ *  end ("Succeeded by"), which Uwazi has no field for (huridocs/uwazi issue
+ *  4407). `false`: what Uwazi's data can say ("Judgment · via Cited cases").
+ *  `null`: the collection's default (`outlineInverseNamesDefault`). */
+export const relOutlineInverseNamesAtom = atom<boolean | null>(null);
+
 /** Every mounted group's open state, by scope (`""` = the host) then group id.
  *  The collapse pair reads its enablement from here. Each group writes its own
  *  entry and removes it on unmount, so the totals are always the groups on

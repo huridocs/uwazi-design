@@ -3,7 +3,7 @@ import { useAtomValue, useSetAtom } from "jotai";
 import { ChevronRight, Trash2 } from "lucide-react";
 import { useEntityScopeId, useRelAtomValue, useScopedReferences } from "../../hooks/useEntityScope";
 import { ObeyedCommandContext, useGroupExpansion } from "../../hooks/useGroupExpansion";
-import { relSortOrderAtom } from "../../atoms/filters";
+import { relOutlineInverseNamesAtom, relSortOrderAtom } from "../../atoms/filters";
 import { activeRefIdAtom, referencesAtom, referencesFor, scrollToHighlightAtom } from "../../atoms/references";
 import { previewEntityIdAtom } from "../../atoms/entityPreview";
 import { currentPageAtom } from "../../atoms/selection";
@@ -51,35 +51,46 @@ const FIRST_ROWS_TALL = { plain: 12, generic: 6 };
 /** The scroller height, in rem, from which a wide pane counts as tall. */
 const TALL_REM = 50;
 
-/* Columns. From 48rem of pane a row is a grid: its record, then one cell
+/* Columns. From 40rem of pane a row is a grid: its record, then one cell
  * per fact, on one template for the whole outline, so the cells line up down
- * every group. A column is drawn only when the panel's references carry it
- * and the pane has reached its width. */
+ * every group.
+ *
+ * One rule decides which: the record keeps `RECORD_MIN`, and the columns the
+ * panel's references carry are added in `COL_PRIORITY` order while their
+ * minimum widths fit the pane. The first that does not fit ends the list, so
+ * a narrowing pane drops the lowest-ranked column first. */
 type ColKey = "dir" | "type" | "template" | "props" | "when" | "status" | "sources" | "tag" | "refs" | "note";
-/** What a connection and its record say first (Uwazi stores these), then
- *  what only some collections add to a link (status, sources, note). */
+/** Left to right: what a connection and its record say (Uwazi stores
+ *  these), then what only some collections add to a link. */
 const COL_ORDER: ColKey[] = ["dir", "template", "type", "props", "when", "tag", "refs", "status", "sources", "note"];
-const COL_WIDTH: Record<ColKey, string> = {
-  dir: "1rem",
-  type: "8rem",
-  template: "7rem",
-  props: "minmax(0,1fr)",
-  when: "6.5rem",
-  status: "9.5rem",
-  sources: "4.5rem",
-  tag: "4rem",
-  refs: "3.25rem",
-  note: "minmax(0,1fr)",
-};
-/** The pane width, in rem, a column waits for. */
-const COL_FROM: Record<ColKey, number> = { dir: 48, template: 48, when: 48, tag: 48, refs: 48, status: 48, props: 48, sources: 56, type: 64, note: 88 };
-/** Where links carry a status, the record's properties wait for more room. */
-const PROPS_FROM_WITH_STATUS = 72;
+/** Kept longest first. The first five are what the narrow row prints, so a
+ *  pane that crosses `COLUMNS_FROM` loses nothing. The template is late: the
+ *  row's dot already says it. */
+const COL_PRIORITY: ColKey[] = ["when", "tag", "refs", "dir", "status", "props", "sources", "template", "type", "note"];
+/** Minimum widths, in rem. Properties and the note take the spare width. */
+const COL_MIN: Record<ColKey, number> = { dir: 1, type: 8, template: 7, props: 9, when: 6.5, status: 9, sources: 4.5, tag: 4, refs: 3.25, note: 12 };
+const COL_FLEX: Partial<Record<ColKey, true>> = { props: true, note: true };
+const RECORD_MIN = 13;
+const COL_GAP = 0.75;
+const COLUMNS_FROM = 40;
 /** Card properties a row prints. */
 const ROW_PROPS = 3;
-const WIDE_REM = 48;
-/** The steps a pane's width is read in: a resize redraws only across one. */
-const STEPS = [...new Set([...Object.values(COL_FROM), PROPS_FROM_WITH_STATUS])].sort((a, b) => a - b);
+
+/** The columns a pane of `w` rem draws, in priority order; null under
+ *  `COLUMNS_FROM`. `end` is the last track (pin, delete). */
+function fitColumns(w: number, carried: Set<ColKey>, end: number): ColKey[] | null {
+  if (w < COLUMNS_FROM) return null;
+  const keys: ColKey[] = [];
+  let used = RECORD_MIN + COL_GAP + end;
+  for (const k of COL_PRIORITY) {
+    if (!carried.has(k)) continue;
+    const need = COL_MIN[k] + COL_GAP;
+    if (used + need > w) break;
+    used += need;
+    keys.push(k);
+  }
+  return keys;
+}
 
 /** The connected record's card properties, as its Library card prints them.
  *  Its date is the When column's. */
@@ -99,26 +110,46 @@ interface Cols {
   template: string;
   /** What the tag column holds. */
   tag: "Page" | "Time" | "Anchor";
+  /** The pane's ground, for the sticky header. */
+  ground: string;
 }
 
 const typeNames = (refs: Reference[]) => [...new Set(refs.map((r) => relationDisplayLabel(r.relationType)).filter(Boolean))];
 
 /** The columns the panel's references carry, whatever the width. */
-function panelColumns(groups: OutlineGroup[], lang: Parameters<typeof datesOf>[1]): { carried: Set<ColKey>; tag: Cols["tag"]; mixed: Set<string> } {
+/** A group named for its template ("Judgment · via Cited cases") does not
+ *  say the template again. */
+const sameStart = (label: string, template: string) => label.toLocaleLowerCase().startsWith(template.toLocaleLowerCase());
+
+/** Exported for the timing script (`scripts/time-outline.mjs`). */
+export function panelColumns(
+  groups: OutlineGroup[],
+  lang: Parameters<typeof datesOf>[1],
+): { carried: Set<ColKey>; tag: Cols["tag"]; mixed: Set<string>; oneTemplate: Map<string, string> } {
   const carried = new Set<ColKey>();
   const mixed = new Set<string>();
-  const templates = new Set<string>();
+  /** Groups whose rows are all of one template: the header says it once. */
+  const oneTemplate = new Map<string, string>();
   let pages = false;
   let times = false;
   let dated = false;
   for (const g of groups) {
     if (g.kind !== "untyped" && g.kind !== "role-lost" && typeNames(g.refs).length > 1) mixed.add(g.key);
+    const templates = new Set<string>();
     for (const row of g.rows) {
+      // Listed together under a hub: one line of words, no cells.
+      if (row.via) continue;
       if (row.direction) carried.add("dir");
       if (row.ownRefs.length > 1) carried.add("refs");
       if (templates.size < 2 && !(row.hub?.rule === "none")) templates.add(getEntity(row.entityId)?.typeId ?? "");
+    }
+    // The column is for a group that mixes templates in one list; a group
+    // split into template sub-groups names them there.
+    if (templates.size > 1 && !g.subGroups) carried.add("template");
+    else if (templates.size === 1 && [...templates][0]) oneTemplate.set(g.key, [...templates][0]);
+    for (const row of g.rows) {
       if (!dated && firstDate(row.entityId, lang)) dated = true;
-      if (!carried.has("props") && row.hub?.rule !== "none" && rowProps(row.entityId, lang).length) carried.add("props");
+      if (!carried.has("props") && !row.via && row.hub?.rule !== "none" && rowProps(row.entityId, lang).length) carried.add("props");
     }
     for (const r of g.refs) {
       if (r.verification) carried.add("status");
@@ -130,10 +161,9 @@ function panelColumns(groups: OutlineGroup[], lang: Parameters<typeof datesOf>[1
     }
   }
   if (mixed.size) carried.add("type");
-  if (templates.size > 1) carried.add("template");
   if (dated) carried.add("when");
   if (pages || times) carried.add("tag");
-  return { carried, tag: pages && times ? "Anchor" : times ? "Time" : "Page", mixed };
+  return { carried, tag: pages && times ? "Anchor" : times ? "Time" : "Page", mixed, oneTemplate };
 }
 /** A group past this many rows opens only its first two template
  *  sub-groups. */
@@ -156,7 +186,10 @@ interface OutlineEnv {
   cols: Cols | null;
   /** Groups whose references are of more than one type. */
   mixed: Set<string>;
+  /** Groups of one template, by key: the template's id. */
+  oneTemplate: Map<string, string>;
   firstRows: { plain: number; generic: number };
+  inverseNames: boolean | null;
   focusKey: string | null;
   setFocusKey: (key: string) => void;
 }
@@ -222,23 +255,24 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
   // regroup when Settings changes it.
   const registry = useAtomValue(relationTypesOfAtom(relationTypesCorpus(entityCorpusOf(focusedId))));
   const lang = useAtomValue(languageAtom);
+  const inverseNames = useRelAtomValue(relOutlineInverseNamesAtom);
   // With nothing filtered out, a field lists every record Metadata does, a
   // record with no reference of its type included.
   const fieldRows = filtered.length === own.length;
 
   const { groups } = useMemo(
-    () => outlineGroups(filtered, outlineContextFor(focusedId, all, own), { sort, fieldRows }),
+    () => outlineGroups(filtered, outlineContextFor(focusedId, all, own, inverseNames), { sort, fieldRows }),
     // `registry` and `lang` are read through the context.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [filtered, focusedId, all, own, sort, fieldRows, registry, lang],
+    [filtered, focusedId, all, own, sort, fieldRows, registry, lang, inverseNames],
   );
   const shapes = useMemo(() => groups.map((g) => groupShape(g.refs, "relation-type")), [groups]);
 
-  // The pane's own width, in the steps the columns wait for, and whether it
-  // is tall. Nothing is drawn before the first reading, which is taken
-  // before paint.
+  // The pane's own width, in rem, whether it is tall, and its ground (the
+  // sticky header paints it). Nothing is drawn before the first reading,
+  // which is taken before paint.
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [pane, setPane] = useState<{ step: number; tall: boolean } | null>(null);
+  const [pane, setPane] = useState<{ w: number; tall: boolean; ground: string } | null>(null);
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -246,15 +280,12 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
     const read = () => {
       const w = el.clientWidth / rem;
       setPane((prev) => {
-        let step = 0;
-        for (const from of STEPS) if (w >= from) step = from;
-        // A scrollbar that comes and goes must not flip a step: going down
-        // takes a full rem under the step.
-        if (prev && step < prev.step && w >= prev.step - 1) step = prev.step;
-        if (prev) return prev.step === step ? prev : { ...prev, step };
+        // Under a rem of change redraws nothing, so a scrollbar that comes
+        // and goes cannot flip a column.
+        if (prev) return Math.abs(prev.w - w) < 1 ? prev : { ...prev, w };
         let scroller: HTMLElement | null = el.parentElement;
         while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-        return { step, tall: (scroller?.clientHeight ?? window.innerHeight) / rem >= TALL_REM };
+        return { w, tall: (scroller?.clientHeight ?? window.innerHeight) / rem >= TALL_REM, ground: el.closest(".bg-warm") ? "bg-warm" : "bg-paper" };
       });
     };
     read();
@@ -263,28 +294,33 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
     return () => ro.disconnect();
   }, []);
   const carried = useMemo(() => panelColumns(groups, lang), [groups, lang]);
-  const step = pane?.step ?? 0;
+  const end = onDelete ? 3 : 1.5;
+  const fitted = pane ? fitColumns(pane.w, carried.carried, end) : null;
+  const fitKey = fitted ? fitted.join(" ") : null;
   const cols = useMemo<Cols | null>(() => {
-    if (step < WIDE_REM) return null;
-    const from = (k: ColKey) => (k === "props" && carried.carried.has("status") ? PROPS_FROM_WITH_STATUS : COL_FROM[k]);
-    const keys = COL_ORDER.filter((k) => carried.carried.has(k) && step >= from(k));
-    const end = onDelete ? "3rem" : "1.5rem";
+    if (fitKey === null) return null;
+    const drawn = new Set(fitKey.split(" "));
+    const keys = COL_ORDER.filter((k) => drawn.has(k));
+    const track = (k: ColKey) => (COL_FLEX[k] ? `minmax(${COL_MIN[k]}rem,1fr)` : `${COL_MIN[k]}rem`);
     return {
       keys,
-      has: (k) => keys.includes(k),
-      // The record shares the slack with its properties and the note.
+      has: (k) => drawn.has(k),
+      // The record shares the spare width with its properties and the note.
       // Without either it stops at 40rem and the cells follow it, so they
       // are not pushed to the far edge; the last track (pin, delete) stays
       // at the pane's end.
-      template: keys.includes("note") || keys.includes("props")
-        ? `minmax(14rem,1.5fr) ${keys.map((k) => COL_WIDTH[k]).join(" ")} ${end}`
-        : `minmax(12rem,40rem) ${keys.map((k) => COL_WIDTH[k]).join(" ")} minmax(${end},1fr)`,
+      template: keys.some((k) => COL_FLEX[k])
+        ? `minmax(${RECORD_MIN}rem,1.5fr) ${keys.map(track).join(" ")} ${end}rem`
+        : `minmax(${RECORD_MIN}rem,40rem) ${keys.map(track).join(" ")} minmax(${end}rem,1fr)`,
       tag: carried.tag,
+      ground: pane?.ground ?? "bg-paper",
     };
-  }, [step, carried, onDelete]);
+    // `pane.ground` is read once, with the first width.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey, carried.tag, end]);
   // Read once: the first width decides how many rows a group opens with.
   const firstRowsRef = useRef<OutlineEnv["firstRows"] | null>(null);
-  if (pane && !firstRowsRef.current) firstRowsRef.current = pane.step < WIDE_REM ? FIRST_ROWS : pane.tall ? FIRST_ROWS_TALL : FIRST_ROWS_WIDE;
+  if (pane && !firstRowsRef.current) firstRowsRef.current = pane.w < COLUMNS_FROM ? FIRST_ROWS : pane.tall ? FIRST_ROWS_TALL : FIRST_ROWS_WIDE;
   const firstRows = firstRowsRef.current ?? FIRST_ROWS;
 
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -297,8 +333,8 @@ export function OutlineView({ onDelete }: { onDelete?: (id: string) => void }) {
   });
 
   const env = useMemo<OutlineEnv>(
-    () => ({ focusedId, all, onDelete, compact, cols, mixed: carried.mixed, firstRows, focusKey, setFocusKey }),
-    [focusedId, all, onDelete, compact, cols, carried, firstRows, focusKey],
+    () => ({ focusedId, all, onDelete, compact, cols, mixed: carried.mixed, oneTemplate: carried.oneTemplate, firstRows, inverseNames, focusKey, setFocusKey }),
+    [focusedId, all, onDelete, compact, cols, carried, firstRows, inverseNames, focusKey],
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
@@ -372,13 +408,27 @@ const LINE_GRID = "grid items-center gap-x-3 pe-1";
  *  column, empty where the line has nothing for it. */
 function ColCells({ cells, className = "", hidden }: { cells: Partial<Record<ColKey, ReactNode>>; className?: string; hidden?: boolean }) {
   const { cols } = useEnv();
+  const keys = cols!.keys;
+  // A row that says no template or type (its group has one) gives those
+  // cells' room to its properties.
+  const at = keys.indexOf("props");
+  let from = at;
+  while (from > 0 && (keys[from - 1] === "template" || keys[from - 1] === "type") && !cells[keys[from - 1]]) from--;
   return (
     <>
-      {cols!.keys.map((k) => (
-        <span key={k} data-col={k} aria-hidden={hidden || undefined} className={`min-w-0 flex items-center ${className}`}>
-          {cells[k]}
-        </span>
-      ))}
+      {keys.map((k, i) =>
+        at > -1 && i >= from && i < at ? null : (
+          <span
+            key={k}
+            data-col={k}
+            aria-hidden={hidden || undefined}
+            style={i === at && from < at ? { gridColumn: `span ${at - from + 1}` } : undefined}
+            className={`min-w-0 flex items-center ${className}`}
+          >
+            {cells[k]}
+          </span>
+        ),
+      )}
     </>
   );
 }
@@ -402,7 +452,7 @@ function ColumnHeader() {
     note: "Note",
   };
   return (
-    <div aria-hidden data-part="columns" style={{ gridTemplateColumns: cols!.template }} className={`${LINE_GRID} h-7 mb-1 border-b border-border-soft`}>
+    <div aria-hidden data-part="columns" style={{ gridTemplateColumns: cols!.template }} className={`${LINE_GRID} sticky top-0 z-10 h-7 mb-1 border-b border-border-soft ${cols!.ground}`}>
       <SectionLabel as="span" className="ps-5">
         Record
       </SectionLabel>
@@ -447,7 +497,7 @@ function Chevron({ open }: { open: boolean }) {
 
 /** A group: its header line, then its rows (or template sub-groups). */
 function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupShape; first: boolean }) {
-  const { compact, cols, mixed, firstRows: first_ } = useEnv();
+  const { compact, cols, mixed, oneTemplate, firstRows: first_ } = useEnv();
   const lang = useAtomValue(languageAtom);
   const refIds = useMemo(() => group.refs.map((r) => r.id), [group.refs]);
   const { expanded, toggle, obeyed } = useGroupExpansion({
@@ -458,6 +508,9 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
   const dates = useMemo(() => dateMode(group.rows, lang), [group.rows, lang]);
   const firstRows = group.generic ? first_.generic : first_.plain;
   const types = mixed.has(group.key);
+  // One template for the whole group: the header says it, the rows do not.
+  const only = group.subGroups ? undefined : getEntityType(oneTemplate.get(group.key) ?? "");
+  const templates = !only && !group.subGroups;
   const name = `${group.label}${group.context ? ` ${group.context}` : ""}`;
   const tip = [group.note, group.alsoMatched ? `Also matches: ${group.alsoMatched.join(", ")}` : undefined].filter(Boolean).join(". ");
   return (
@@ -466,7 +519,7 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
       level={1}
       expanded={expanded}
       first={first}
-      label={`${name}, ${records(group.count)}`}
+      label={`${name}, ${records(group.count)}${only && cols ? `, ${only.name}` : ""}`}
       line={
         cols ? (
           // Columns: the group's span and evidence mix sit over the rows'
@@ -483,12 +536,18 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
             <span className="min-w-0 flex items-center gap-2">
               <Chevron open={expanded} />
               <span className="min-w-0 flex items-baseline gap-2">
-                <span data-part="group-name" className="min-w-0 truncate text-sm font-semibold text-ink">
+                <span data-part="group-name" title={name} className="min-w-0 truncate text-sm font-semibold text-ink">
                   {group.label}
                   {group.context && <span className="font-normal text-ink-tertiary"> {group.context}</span>}
                 </span>
                 <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{group.count.toLocaleString()}</span>
               </span>
+              {only && !sameStart(group.label, only.name) && (
+                <span data-part="group-template" className="shrink-0 flex items-center gap-1.5 ms-1 text-xs text-ink-tertiary">
+                  <span aria-hidden className="w-2 h-2 rounded-[2px]" style={{ backgroundColor: only.color ?? "var(--text-muted)" }} />
+                  {only.name}
+                </span>
+              )}
             </span>
             <ColCells
               hidden
@@ -546,7 +605,7 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
                 />
               ))
             ) : (
-              <RowList listKey={group.key} rows={group.rows} level={2} indent="ps-4" dates={dates} firstRows={firstRows} inverse={group.inverse} types={types} />
+              <RowList listKey={group.key} rows={group.rows} level={2} indent="ps-4" dates={dates} firstRows={firstRows} inverse={group.inverse} types={types} templates={templates} />
             )}
           </ul>
         </ObeyedCommandContext.Provider>
@@ -642,7 +701,7 @@ function SubGroupItem({
       {open && (
         <ObeyedCommandContext.Provider value={obeyed}>
           <ul role="group">
-            <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" dates={dates} firstRows={firstRows} inverse={inverse} types={types} sub />
+            <RowList listKey={key} rows={sub.rows} level={3} indent="ps-8" dates={dates} firstRows={firstRows} inverse={inverse} types={types} />
           </ul>
         </ObeyedCommandContext.Provider>
       )}
@@ -660,7 +719,7 @@ function RowList({
   firstRows,
   inverse,
   types,
-  sub,
+  templates,
 }: {
   listKey: string;
   rows: OutlineRow[];
@@ -671,8 +730,8 @@ function RowList({
   inverse?: string;
   /** The group's references are of several types: rows say theirs. */
   types: boolean;
-  /** Under a template sub-group: rows do not repeat the template. */
-  sub?: boolean;
+  /** The list mixes templates: rows say theirs. */
+  templates?: boolean;
 }) {
   const [limit, setLimit] = useState(firstRows);
   const shown = rows.slice(0, limit);
@@ -681,7 +740,7 @@ function RowList({
   return (
     <>
       {shown.map((row) => (
-        <RowItem key={row.key} row={row} level={level} indent={indent} dates={dates} inverse={inverse} types={types} sub={sub} />
+        <RowItem key={row.key} row={row} level={level} indent={indent} dates={dates} inverse={inverse} types={types} templates={templates} />
       ))}
       {left > 0 && (
         <TreeItem
@@ -880,7 +939,7 @@ function RowItem({
   dates,
   inverse,
   types,
-  sub,
+  templates,
 }: {
   row: OutlineRow;
   level: number;
@@ -889,7 +948,7 @@ function RowItem({
   /** A generic group's name from the other end, for its marked rows. */
   inverse?: string;
   types: boolean;
-  sub?: boolean;
+  templates?: boolean;
 }) {
   const { focusedId, all, compact, cols } = useEnv();
   const lang = useAtomValue(languageAtom);
@@ -913,11 +972,20 @@ function RowItem({
   const opens = useMemo(() => opensTo(row, focusedId, all), [row, focusedId, all]);
   const previewed = !together && previewId === row.entityId;
   const active = activeRefId !== null && row.refs.some((r) => r.id === activeRefId);
+  // Reached only through hubs it shares with the focused record: the
+  // centres they are both listed under.
+  const via = useMemo(() => (row.via ?? []).map((id) => getEntity(id)?.title ?? "Unknown entity"), [row.via]);
   const n = row.ownRefs.length;
   const key = row.key;
+  const viaHint = via.length > 0 && (
+    <span data-part="row-via" title={`Listed together under ${via.join(", ")}`} className="min-w-0 flex-1 truncate text-xs text-ink-tertiary">
+      under {via[0]}
+      {via.length > 1 ? ` +${via.length - 1}` : ""}
+    </span>
+  );
   const name = together
     ? `Listed together with ${row.hub!.otherIds.map((id) => getEntity(id)?.title ?? "Unknown entity").join(", ")}`
-    : `${title}${outside ? ", not in this collection" : ""}${ends ? `, ${ends.toLocaleLowerCase()}` : ""}${row.verification ? `, ${row.verification === "mixed" ? mixWords(statusMix(row.refs)) : row.verification.replace("-", " ")}` : ""}${n > 1 ? `, ${n} references` : ""}`;
+    : `${title}${outside ? ", not in this collection" : ""}${via.length ? `, listed together under ${via.length === 1 ? via[0] : `${via.length} records`}` : ""}${ends ? `, ${ends.toLocaleLowerCase()}` : ""}${row.verification ? `, ${row.verification === "mixed" ? mixWords(statusMix(row.refs)) : row.verification.replace("-", " ")}` : ""}${n > 1 ? `, ${n} references` : ""}`;
   // The row's cells, for the pane's columns.
   const held = useMemo(() => mergedPeriod(row.ownRefs.length ? row.ownRefs : row.refs), [row]);
   const when = held
@@ -971,7 +1039,7 @@ function RowItem({
                 data-activate-for={key}
                 onClick={() => setPreview(row.entityId)}
                 title={title}
-                className="min-w-0 flex-1 text-start text-sm text-ink cursor-pointer hover:underline"
+                className={`min-w-0 ${via.length && !cols ? "shrink-0 max-w-[60%]" : "flex-1"} text-start text-sm text-ink cursor-pointer hover:underline`}
               >
                 <span data-part="row-title" className="block truncate @max-md:whitespace-normal @max-md:line-clamp-2">
                   {ends && !cols && (
@@ -1004,8 +1072,17 @@ function RowItem({
               previewed || active ? "bg-parchment" : "hover:bg-parchment/60"
             } ${previewed ? PREVIEWED_RING : ""}`}
           >
-            <span className={`min-w-0 flex items-center gap-2 ${indent}`}>{lead}</span>
-            <span data-part="facts" className="contents">
+            <span className={`min-w-0 flex items-center gap-2 ${indent}`}>
+              {lead}
+            </span>
+            {via.length > 0 && (
+              // No reference, so no cells: where it is listed, across them.
+              <span data-part="row-via" style={{ gridColumn: "2 / -2" }} title={`Listed together under ${via.join(", ")}`} className="min-w-0 truncate text-xs text-ink-tertiary">
+                under {via.slice(0, 2).join(", ")}
+                {via.length > 2 ? ` +${via.length - 2}` : ""}
+              </span>
+            )}
+            <span data-part="facts" className={via.length ? "hidden" : "contents"}>
               <ColCells
                 cells={{
                   dir: ends && (
@@ -1018,7 +1095,7 @@ function RowItem({
                       {rowTypes}
                     </span>
                   ),
-                  template: !sub && !together && entity && (
+                  template: templates && !together && entity && (
                     <span className={CELL_TEXT} title={templateName}>
                       {templateName}
                     </span>
@@ -1076,6 +1153,7 @@ function RowItem({
           } ${previewed ? PREVIEWED_RING : ""}`}
         >
           {lead}
+          {viaHint}
           <span
             data-part="facts"
             className="shrink-0 flex items-center gap-2 @max-md:col-start-3 @max-md:col-span-3 @max-md:row-start-2 @max-md:empty:hidden"
@@ -1141,7 +1219,7 @@ function refWords(r: Reference, typeLabel: string): { text: string; quote: boole
 /** The opened row: hub members, the row's references, then the connected
  *  record's own groups one line each. */
 function RowBody({ row, level, indent }: { row: OutlineRow; level: number; indent: string }) {
-  const { focusedId, all, cols } = useEnv();
+  const { focusedId, all, cols, inverseNames } = useEnv();
   const jump = useJump();
   const together = row.hub?.rule === "none";
   const wide = !!cols;
@@ -1150,7 +1228,7 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
   const statuses = new Set(row.ownRefs.map((r) => r.verification ?? ""));
   const refLines = refLinesOf(row);
   const [allGroups, setAllGroups] = useState(false);
-  const ctx = useMemo(() => (together ? null : outlineContextFor(row.entityId, all)), [together, row.entityId, all]);
+  const ctx = useMemo(() => (together ? null : outlineContextFor(row.entityId, all, undefined, inverseNames)), [together, row.entityId, all, inverseNames]);
   const hop = useMemo(() => {
     if (!ctx) return [];
     return outlineGroups(referencesFor(row.entityId, all), ctx, { fieldRows: false })
@@ -1166,10 +1244,10 @@ function RowBody({ row, level, indent }: { row: OutlineRow; level: number; inden
       itemKey={`${row.key}|members`}
       level={level}
       className={wide ? "col-span-full" : ""}
-      label={`${together ? "Members" : "Listed with"}: ${members.length}`}
+      label={`${together ? "Members" : "Listed together with"}: ${members.length}`}
       line={
         <div data-line className={lineClass}>
-          <span className="shrink-0 text-ink-tertiary">{together ? "Members" : "Listed with"}</span>
+          <span className="shrink-0 text-ink-tertiary">{together ? "Members" : "Listed together with"}</span>
           <TitleButtons ids={members} max={together ? members.length : HOP_TITLES} className="flex-1" />
         </div>
       }

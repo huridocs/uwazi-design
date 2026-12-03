@@ -46,9 +46,11 @@ const check = (where, ok, what) => {
 
 /** Open the app, switch to `corpus`, find `title`, and return its outline
  *  (group label, context, rows as [title, template], reference count). */
-async function outlineOf(page, corpus, title, { open = false } = {}) {
+/** `inverse`: the Display menu's "Group names" (true: from the other end;
+ *  omitted: the collection's default). */
+async function outlineOf(page, corpus, title, { open = false, inverse = null } = {}) {
   return page.evaluate(
-    async ({ corpus, title, open }) => {
+    async ({ corpus, title, open, inverse }) => {
       const urls = performance.getEntriesByType("resource").map((r) => r.name);
       // The app's own module instance (after an edit Vite serves it as `?t=…`).
       const imp = (path) => import(urls.filter((n) => new URL(n).pathname === path).pop() ?? path);
@@ -77,7 +79,7 @@ async function outlineOf(page, corpus, title, { open = false } = {}) {
       const G = await imp("/src/utils/relationshipGroups.ts");
       const all = store.get(R.referencesAtom);
       const refs = R.referencesFor(e.id, all);
-      const { groups } = G.outlineGroups(refs, C.outlineContextFor(e.id, all, refs));
+      const { groups } = G.outlineGroups(refs, C.outlineContextFor(e.id, all, refs, inverse));
       const P = await imp("/src/data/entityProfiles.ts");
       const L = await imp("/src/atoms/language.ts");
       // Metadata's relationship fields: label → connected ids.
@@ -92,6 +94,7 @@ async function outlineOf(page, corpus, title, { open = false } = {}) {
         store.set(pv.entityTabRequestAtom, "relationships");
         store.set(fe.openEntityAtom, e.id);
         await new Promise((r) => setTimeout(r, 1000));
+        store.set(f.relOutlineInverseNamesAtom, inverse);
         store.set(f.relViewAtom, "outline");
       }
       const out = groups.map((g) => ({
@@ -107,7 +110,7 @@ async function outlineOf(page, corpus, title, { open = false } = {}) {
       }));
       return { groups: out, metadata };
     },
-    { corpus, title, open },
+    { corpus, title, open, inverse },
   );
 }
 
@@ -162,19 +165,40 @@ function parity(where, g, metadata, label) {
   // Iteration 5: at 1440 the main tab's pane is wide enough for columns, and
   // every row's cells start where the header's do.
   const cols = await p.locator("[data-part=outline]").getAttribute("data-columns");
-  check("Oli columns", /template/.test(cols ?? "") && /when/.test(cols ?? "") && /status/.test(cols ?? ""), `columns: ${cols}`);
+  // Iteration 6: the columns that fit, by priority. At 53rem Nepal keeps
+  // its properties and sources and has no room for the template.
+  check("Oli columns", cols === "props when refs status sources", `columns: ${cols}`);
+  // The header row stays at the scroller's top.
+  const stuck = await p.evaluate(async () => {
+    const o = document.querySelector("[data-part=outline]");
+    let s = o.parentElement;
+    while (s && !/auto|scroll/.test(getComputedStyle(s).overflowY)) s = s.parentElement;
+    s.scrollTop = 900;
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    const d = Math.round(o.querySelector("[data-part=columns]").getBoundingClientRect().top - s.getBoundingClientRect().top);
+    s.scrollTop = 0;
+    return d;
+  });
+  check("Oli columns", stuck === 0, `scrolled 900 px, the column header sits ${stuck} px from the scroller's top`);
+  // Hub siblings: listed together under the hub's centre, with no cells.
+  const sib = await p.evaluate(() => {
+    const g = [...document.querySelectorAll('[data-part=outline] [role=treeitem][aria-level="1"]')].find((li) => li.getAttribute("aria-label")?.startsWith("Listed together with"));
+    const rows = g ? [...g.querySelectorAll("[data-part=row]")] : [];
+    return { rows: rows.length, via: rows.filter((r) => /^under /.test(r.querySelector("[data-part=row-via]")?.textContent ?? "")).length, status: rows.filter((r) => r.querySelector("[data-status]")).length };
+  });
+  check("Oli hub siblings", sib.rows > 0 && sib.via === sib.rows && sib.status === 0, `${sib.rows} rows, ${sib.via} say "under <centre>", ${sib.status} carry a status`);
   const lefts = await p.evaluate(() => {
-    const of = (el) => [...el.querySelectorAll("[data-col=status]")].map((c) => Math.round(c.getBoundingClientRect().left));
+    const of = (el) => [...el.querySelectorAll("[data-col=status]")].filter((c) => c.getBoundingClientRect().width > 0).map((c) => Math.round(c.getBoundingClientRect().left));
     const out = new Set(of(document.querySelector("[data-part=outline]")));
     return [...out];
   });
   check("Oli columns", lefts.length === 1, `the Evidence cells start at ${lefts.join(", ")} px`);
   // A mixed status says its mix, in a cell of one width.
-  const mixed = await p.locator('[data-part="row"]:has-text("Office of the Prime Minister") [data-status="mixed"]').first().innerText();
+  const mixed = await p.locator('[data-part="row"]:has([data-part="row-title"]:has-text("Office of the Prime Minister")) [data-status="mixed"]').first().innerText();
   check("Oli columns", /2 single/.test(mixed) && /1 disputed/.test(mixed) && !/Mixed/.test(mixed), `mixed status reads "${mixed.replace(/\s+/g, " ")}"`);
   // Axe with a row open: its references, hub members and second hop.
-  await p.locator('[data-part="row"]:has-text("Office of the Prime Minister") [data-toggle-for]').click();
-  await p.locator('[data-part="row"]:has-text("Cabinet meeting") [data-toggle-for]').click();
+  await p.locator('[data-part="row"]:has([data-part="row-title"]:has-text("Office of the Prime Minister")) [data-toggle-for]').click();
+  await p.locator('[data-part="row"]:has([data-part="row-title"]:has-text("Cabinet meeting")) [data-toggle-for]').first().click();
   await p.waitForSelector('[data-part="opened"]');
   // The opened row: references beside the record's own relationships.
   const sides = await p.evaluate(() => {
@@ -203,24 +227,32 @@ function parity(where, g, metadata, label) {
 }
 {
   const p = await page();
-  const { groups: g } = await outlineOf(p, "cejil", "Rafael Nieto Navia");
+  // CEJIL's default reads as Uwazi's data can (iteration 6); the merged
+  // groups with template sub-groups are the "From the other end" names.
+  const { groups: g } = await outlineOf(p, "cejil", "Rafael Nieto Navia", { inverse: true });
   const JUEZ = "58b2f3a35d59f31e1345b4b6";
   common("Nieto Navia", g);
-  const peers = g.flatMap((x) => x.rows.filter(([, tpl]) => tpl === JUEZ).map(([t]) => `${x.label}: ${t}`));
-  check("Nieto Navia", peers.length === 0, peers.length ? `judges on rows: ${peers.join("; ")}` : "no judge peers");
+  // Iteration 6: the judges he signed with are rows of "Listed together
+  // with" only, never of a group that reads as a link.
+  const peers = g.flatMap((x) => (x.label === "Listed together with" ? [] : x.rows.filter(([, tpl]) => tpl === JUEZ).map(([t]) => `${x.label}: ${t}`)));
+  check("Nieto Navia", peers.length === 0, peers.length ? `judges on rows: ${peers.join("; ")}` : "no judge peers outside Listed together with");
+  const listed = g.find((x) => x.label === "Listed together with");
+  check("Nieto Navia", (listed?.rows.length ?? 0) > 0 && listed.rows.every(([, tpl]) => tpl === JUEZ), `Listed together with: ${listed?.rows.length} judges`);
+  const plain = (await outlineOf(p, "cejil", "Rafael Nieto Navia")).groups.map((x) => `${x.label}${x.context}`);
+  check("Nieto Navia", plain.some((l) => /· via Firmantes$/.test(l)) && !plain.includes("Firmó"), `as Uwazi stores them: ${plain.join(" | ")}`);
   const signed = g.find((x) => x.label === "Firmó");
   check("Nieto Navia", (signed?.sub?.length ?? 0) === 2, `Firmó: ${signed?.rows.length} rows in ${signed?.sub?.map(([l, n]) => `${l} ${n}`).join(", ")}`);
   await p.context().close();
 }
 {
   const p = await page();
-  const { groups: g } = await outlineOf(p, "cejil", "Corte Interamericana de Derechos Humanos");
+  const { groups: g } = await outlineOf(p, "cejil", "Corte Interamericana de Derechos Humanos", { inverse: true });
   common("Corte IDH", g);
   const docs = g.find((x) => x.label === "Documentos de este mecanismo");
   check("Corte IDH", (docs?.sub?.length ?? 0) === 5, `Documentos de este mecanismo: ${docs?.rows.length} rows, ${docs?.sub?.map(([l, n]) => `${l} ${n}`).join(", ")}`);
   const last = g[g.length - 1];
   check("Corte IDH", last?.kind === "role-lost" && last.label === "Role not recorded" && last.rows.length === 1066, `last group ${last?.label} with ${last?.rows.length} records`);
-  await outlineOf(p, "cejil", "Corte Interamericana de Derechos Humanos", { open: true });
+  await outlineOf(p, "cejil", "Corte Interamericana de Derechos Humanos", { open: true, inverse: true });
   await p.waitForSelector('[data-component="OutlineView"]');
   // R7: a group past 100 rows opens its first two template sub-groups.
   const subs = await p.locator('[data-part="rows"] > [role="treeitem"][aria-level="2"]:has(> [data-part="subgroup-header"])').evaluateAll((els) =>
@@ -238,10 +270,6 @@ function parity(where, g, metadata, label) {
     return span && date ? [Math.round(span.getBoundingClientRect().left), Math.round(date.getBoundingClientRect().left)] : null;
   });
   check("Corte IDH view", !!edges && Math.abs(edges[0] - edges[1]) <= 2, `range starts at ${edges?.[0]}, the rows' date at ${edges?.[1]}`);
-  // Iteration 5: CEJIL links carry no status or sources, so neither column
-  // is drawn; the record's template and card properties are.
-  const cejilCols = await p.locator("[data-part=outline]").getAttribute("data-columns");
-  check("Corte IDH view", /template/.test(cejilCols ?? "") && /props/.test(cejilCols ?? "") && !/status|sources|note/.test(cejilCols ?? ""), `columns: ${cejilCols}`);
   await p.getByText("Expand all", { exact: true }).click();
   await p.waitForTimeout(400);
   const openAll = await p.locator('[data-part="rows"] > [role="treeitem"][aria-level="2"]:has(> [data-part="subgroup-header"])').evaluateAll((els) => els.slice(0, 5).map((el) => el.getAttribute("aria-expanded")));
@@ -265,6 +293,27 @@ function parity(where, g, metadata, label) {
     subs: document.querySelectorAll('[data-part="subgroup-header"]').length,
   }));
   check("Corte IDH view", shut.open === 0 && shut.subs === 0, `after Collapse all: ${shut.open} open items, ${shut.subs} sub-groups drawn`);
+  // Back to the collection's default names.
+  await p.evaluate(async () => {
+    const urls = performance.getEntriesByType("resource").map((r) => r.name);
+    const { getDefaultStore } = await import(urls.find((n) => /\/deps\/jotai\.js/.test(n)));
+    const f = await import(urls.filter((n) => new URL(n).pathname === "/src/atoms/filters.ts").pop());
+    getDefaultStore().set(f.relOutlineInverseNamesAtom, null);
+  });
+  await p.waitForTimeout(600);
+  // Iteration 5: CEJIL links carry no status or sources, so neither column
+  // is drawn; the record's template and card properties are.
+  const cejilCols = await p.locator("[data-part=outline]").getAttribute("data-columns");
+  // Iteration 6: every group there is of one template, so the header says
+  // it once and no Template column is drawn.
+  check("Corte IDH view", cejilCols === "props when", `columns: ${cejilCols}`);
+  const heads = await p.evaluate(() => ({
+    paises: document.querySelector('[data-part=outline] [role=treeitem][aria-level="1"] [data-part=group-template]')?.textContent,
+    names: [...document.querySelectorAll("[data-part=outline] [data-part=group-name]")].map((n) => n.textContent),
+  }));
+  check("Corte IDH view", heads.paises === "País", `the first group's header names its template: ${heads.paises}`);
+  // Incoming groups read as Uwazi's data can: the template, then the field.
+  check("Corte IDH view", heads.names.filter((n) => / · via Mecanismo$/.test(n)).length >= 5, `groups: ${heads.names.join(" | ")}`);
   await p.context().close();
 }
 {

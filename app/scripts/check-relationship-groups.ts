@@ -115,7 +115,9 @@ test("own fields in template order, then other templates' fields, then types, th
     "Person · via Succeeded: karki",
     "Event · via Involved: ev1",
     "Mentions: a",
-    "Organisation · via Mentions: b",
+    // No field names it and the type has no name from the other end
+    // (iteration 6): the type, "from other records".
+    "Mentions · from other records: b",
     "No relationship type: c",
   ]);
 });
@@ -239,7 +241,7 @@ test("a generic type's two ends are one group, after every specific group, rows 
   )("oli");
   assert.deepEqual(summary(r), [
     // Specific types first, by name: Mentions, then Zeal.
-    "Event · via Mentions: ev1",
+    "Mentions · from other records: ev1",
     "Zeal: uml",
     "Cites: c,a,b",
     "No relationship type: dahal",
@@ -284,7 +286,7 @@ test("one row per connected record; disputed first, then most references, then t
   assert.equal(g.count, 2);
 });
 
-test("hub centre by field ownership: a member never lists its peers", () => {
+test("hub centre by field ownership: a member lists its peers as listed together, never as links", () => {
   // CEJIL's shape: the stored `from` is a judge, the ruling owns the field.
   const outline = world([
     { from: "j1", to: "j2", type: "signed", hub: "h" },
@@ -292,7 +294,12 @@ test("hub centre by field ownership: a member never lists its peers", () => {
     { from: "j1", to: "r1", type: "no_label", hub: "h" },
   ]);
   const fromJ2 = outline("j2");
-  assert.deepEqual(summary(fromJ2), ["Ruling · via Signed by: r1"]);
+  // Iteration 6: the peers are rows of "Listed together with", as Uwazi
+  // lists every member of a hub, each naming the centre and no reference.
+  assert.deepEqual(summary(fromJ2), ["Ruling · via Signed by: r1", "Listed together with: j1,j3"]);
+  const peers = fromJ2.groups[1].rows;
+  assert.deepEqual(peers.map((r) => r.via), [["r1"], ["r1"]]);
+  assert.ok(peers.every((r) => r.refs.length === 0));
   assert.deepEqual(fromJ2.groups[0].rows[0].hub?.otherIds.sort(), ["j1", "j3"]);
   assert.equal(fromJ2.hubs[0].rule, "field");
   // From the centre, the members are its rows.

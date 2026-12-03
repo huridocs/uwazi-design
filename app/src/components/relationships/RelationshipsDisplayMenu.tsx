@@ -1,4 +1,6 @@
-import { useRelAtom, useRelAtomValue } from "../../hooks/useEntityScope";
+import { useEntityScopeId, useRelAtom, useRelAtomValue } from "../../hooks/useEntityScope";
+import { entityCorpusOf } from "../../data/entities";
+import { outlineInverseNamesDefault } from "./outlineContext";
 import { useState, type ReactNode } from "react";
 import { useAtomValue } from "jotai";
 import { SlidersHorizontal } from "lucide-react";
@@ -7,6 +9,7 @@ import {
   relGroupByAtom,
   relSubGroupByAtom,
   relSortOrderAtom,
+  relOutlineInverseNamesAtom,
   relZoomAtom,
   DEFAULT_GROUP_BY,
   DEFAULT_SUB_GROUP_BY,
@@ -59,6 +62,11 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
   const sortOrder = chosenSort ?? defaultSortFor(view);
   const zoom = useAtomValue(relZoomAtom);
   const [open, setOpen] = useState(false);
+  // The outline's incoming group names: the collection's default until the
+  // reader picks.
+  const [inverseChoice, setInverseChoice] = useRelAtom(relOutlineInverseNamesAtom);
+  const inverseDefault = outlineInverseNamesDefault(entityCorpusOf(useEntityScopeId()));
+  const inverseNames = inverseChoice ?? inverseDefault;
 
   const isGraph = isUngroupedView(view);
   // The outline groups by template fields and draws one density: only Sort
@@ -79,7 +87,8 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
     (showGroupBy && groupBy !== DEFAULT_GROUP_BY) ||
     (showThenBy && subGroupBy !== DEFAULT_SUB_GROUP_BY) ||
     sortOrder !== defaultSortFor(view) ||
-    (showDensity && zoom !== DEFAULT_ZOOM);
+    (showDensity && zoom !== DEFAULT_ZOOM) ||
+    (view === "outline" && inverseNames !== inverseDefault);
 
 
   // "None" plus every axis not already spoken for on the other level — the two
@@ -159,6 +168,21 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
                 options={SORTS.map((s) => ({ value: s.id, label: s.label }))}
               />
             </Row>
+
+            {isOutline && (
+              <Row label="Group names">
+                <Select
+                  value={inverseNames ? "inverse" : "uwazi"}
+                  onChange={(v) => setInverseChoice(v === "inverse")}
+                  ariaLabel="Group names"
+                  align="end"
+                  options={[
+                    { value: "uwazi", label: "As Uwazi stores them" },
+                    { value: "inverse", label: "From the other end" },
+                  ]}
+                />
+              </Row>
+            )}
 
             {showDensity && (
               <Row label="Density">

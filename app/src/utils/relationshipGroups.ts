@@ -16,7 +16,8 @@
  *      of one name merge, with template sub-groups (its own template first,
  *      then template order);
  *   3. references no field holds: outgoing by the type's name, incoming named
- *      as in 2 (by the type's name, outgoing first);
+ *      as in 2 where the type has a name from the other end, else by the
+ *      type with "· from other records" (by the type's name, outgoing first);
  *   4. the same for a generic type (`isGeneric`: "Cites", "Relacionado a"),
  *      both ends in one group under the type's name, rows from the other end
  *      marked (`OutlineRow.direction`), by reference count, never split by
@@ -122,6 +123,9 @@ export interface OutlineRow {
   /** Set when the row stands for a hub (a resolved centre the focused record
    *  is a member of, or a hub with no centre). */
   hub?: { id: string; rule: HubRule; centreId?: string; otherIds: string[] };
+  /** Set when the record reaches the focused one only through hubs they are
+   *  both members of: the centres of those hubs. It carries no reference. */
+  via?: string[];
   /** In a generic group, which holds both ends: the row's links come from the
    *  other end (`incoming`) or run both ways. Unset when they all leave the
    *  focused record. */
@@ -353,7 +357,10 @@ function place(
     if (theirs.length) return theirPlacement(true);
   }
   if (ctx.isGeneric?.(rt)) return generic;
-  return incoming ? incomingPlacement(ctx, rt, byId(tTpl), name, [2, 1], "type", name) : typeOut;
+  if (!incoming) return typeOut;
+  // No field names it. With a name from the other end, that name; without
+  // one, the type itself, "from other records", whatever their template.
+  return incomingPlacement(ctx, rt, ctx.inverseLabel?.(rt) ? byId(tTpl) : undefined, name, [2, 1], "type", name);
 }
 
 function statusOf(refs: Reference[]): Verification | "mixed" | undefined {
@@ -495,13 +502,26 @@ export function outlineGroups(
   };
 
   const byHub = new Map<string, Reference[]>();
+  /** Members of hubs the focused record is in, by the hubs' centres. */
+  const siblings = new Map<string, string[]>();
+  const listTogether = (hub: HubResolution) => {
+    for (const s of hub.memberIds) {
+      if (s === F || s === hub.centreId) continue;
+      let via = siblings.get(s);
+      if (!via) siblings.set(s, (via = []));
+      if (!via.includes(hub.centreId!)) via.push(hub.centreId!);
+    }
+  };
   for (const r of refs) {
     const fg = fieldOf(r);
+    const hub = r.hubId ? hubs.get(r.hubId) : undefined;
     if (fg) {
       add(fg.p, rowIn(fg.p, `${fg.p.key}|${r.targetEntityId}`, r.targetEntityId), r);
+      // Its own field reaches the hub's centre (a recording's Captures):
+      // the hub's other members are still listed with it.
+      if (hub?.centreId && hub.centreId !== F) listTogether(hub);
       continue;
     }
-    const hub = r.hubId ? hubs.get(r.hubId) : undefined;
     if (hub && hub.centreId !== F) {
       let list = byHub.get(hub.id);
       if (!list) byHub.set(hub.id, (list = []));
@@ -518,11 +538,23 @@ export function outlineGroups(
       const p = centrePlacement(hub, list);
       const row = rowIn(p, `${p.key}|${hub.centreId}`, hub.centreId, { id: hubId, rule: hub.rule, centreId: hub.centreId, otherIds: others });
       for (const r of list) add(p, row, r);
+      listTogether(hub);
     } else {
       const p: Placement = { key: "together", kind: "together", label: "Listed together with", order: [3] };
       const row = rowIn(p, `together|${hubId}`, others[0], { id: hubId, rule: "none", otherIds: others });
       for (const r of list) add(p, row, r);
     }
+  }
+
+  // A hub's other members are listed with the focused record under the
+  // hub's centre, as Uwazi lists them (every member of a hub shows in the
+  // others' lists). The ones no reference reaches get a row saying so; a
+  // record linked directly keeps only that row.
+  if (siblings.size) {
+    const linked = new Set<string>();
+    for (const g of groups.values()) for (const row of g.rows.values()) if (row.hub?.rule !== "none") linked.add(row.entityId);
+    const p: Placement = { key: "together", kind: "together", label: "Listed together with", order: [3] };
+    for (const [s, via] of siblings) if (!linked.has(s)) rowIn(p, `sibling|${s}`, s).via = via;
   }
 
   // "Role not recorded" holds only the records no other group lists: the

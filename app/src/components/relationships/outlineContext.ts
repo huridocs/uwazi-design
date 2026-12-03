@@ -12,13 +12,20 @@ import { relationDisplayLabel } from "../../utils/inheritance";
 import { isContested } from "../../utils/refEvidence";
 import type { OutlineContext, OutlineField } from "../../utils/relationshipGroups";
 
+/** Whether a collection's outline names incoming groups from the other end
+ *  by default. Nepal and Las Vegas seed those names for every type; the
+ *  Sample and CEJIL read as Uwazi's data can (a relationship type has no
+ *  inverse label there, huridocs/uwazi issue 4407). */
+export const outlineInverseNamesDefault = (corpus: ReturnType<typeof entityCorpusOf>) => corpus === "nepal" || corpus === "vegas";
+
 /** What the outline's grouping (`utils/relationshipGroups.ts`) reads about the
  *  collection, for one record. `all` is the Sample's live reference corpus;
  *  the imported collections read their own. `ownRefs` is the record's
  *  unfiltered set, so hub members are read whatever the filters hide. Other
  *  records' references are read once per context. */
-export function outlineContextFor(focusedId: string, all: Reference[], ownRefs?: Reference[]): OutlineContext {
+export function outlineContextFor(focusedId: string, all: Reference[], ownRefs?: Reference[], inverseNames?: boolean | null): OutlineContext {
   const corpus = entityCorpusOf(focusedId);
+  const inverse = inverseNames ?? outlineInverseNamesDefault(corpus);
   const cache = new Map<string, Reference[]>();
   if (ownRefs) cache.set(focusedId, ownRefs);
   const templates = templatesMirror(corpus);
@@ -30,7 +37,7 @@ export function outlineContextFor(focusedId: string, all: Reference[], ownRefs?:
     knows: (id) => !!getEntity(id),
     typeIdOf: (type) => relationTypeIdOf(corpus, type),
     typeLabel: (type) => relationDisplayLabel(type),
-    inverseLabel: (type) => relationInverseLabel(corpus, type),
+    inverseLabel: (type) => (inverse ? relationInverseLabel(corpus, type) : undefined),
     isGeneric: (type) => relationIsGeneric(corpus, type),
     // CEJIL's adapter writes "related" for a relationship stored with no type
     // (`cejilReferencesFor`); its registry has no such type.
