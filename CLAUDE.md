@@ -97,8 +97,10 @@ Known gaps, kept on purpose:
 - Target-side anchors exist only in `ref-tt-1..3`; there is no jump to the target passage and no
   grouping or filtering by target text.
 - A hub has one shared type (the first reference's); Uwazi types each member row.
-- Sibling members of a hub are not listed in each other's panels; Uwazi's V2 tab lists them
-  (from its code, not confirmed on an instance).
+- Sibling members of a hub are listed only in the Outline preview's last group, "Listed together
+  with" (closed by default, filtered through their hub's reference, never a record linked
+  directly). The other views do not list them. Uwazi's V2 tab lists them (from its code, not
+  confirmed on an instance).
 - Language: every reference shows in every language; Uwazi drops a text reference whose file is
   not a document in the reader's language.
 - No `createdBy`, source kind or confidence on references. Filters on those need data first.
