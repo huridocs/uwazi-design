@@ -51,7 +51,7 @@ interface DocumentViewerProps {
 
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 4;
-const ZOOM_PHONE_DEFAULT = 2;
+const ZOOM_PHONE_DEFAULT = 1;
 const ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5, 3, 4];
 /** How far past the viewport pages are rendered, above and below: one and a
  *  half viewport heights, one or two pages each side. */
@@ -186,9 +186,10 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
     return () => ro.disconnect();
   }, []);
 
-  /* Zoom, phones only (M21). Fit width on a 390px phone draws body text at
-     about 5px, so a phone opens at 200% of fit (about 11px) and the action bar
-     carries −, the % readout, + and Fit. Pinch zooms the pages only: the pages
+  /* Zoom, phones only (M21). A phone opens at fit width, so the whole line is
+     on screen before anything is pressed (UX audit H1: opening at 200% put the
+     right half of every line off screen). The % readout counts from that fit
+     (100% = fit) and the action bar carries −, the readout, + and Fit. Pinch zooms the pages only: the pages
      take `touch-action: pan-x pan-y`, a two-finger gesture scales them live
      with a CSS transform and re-renders at the new width on release; the
      viewport's own pinch is stopped by the viewport meta (M05). Desktop keeps
