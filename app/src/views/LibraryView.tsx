@@ -163,6 +163,7 @@ import { MobileBottomSheet } from "../components/layout/MobileBottomSheet";
 import { DrawerTabs } from "../components/layout/DrawerTabs";
 import { ResultsBody } from "../components/library/ResultsSnippets/ResultsBody";
 import { ResultsMainView } from "../components/library/ResultsSnippets/ResultsMainView";
+import { ZeroResults } from "../components/library/ResultsSnippets/ResultRecord";
 import { SearchTipsPopover } from "../components/library/SearchTipsPopover";
 import { RecentSearches } from "../components/library/RecentSearches";
 import { logSearchAtom } from "../atoms/savedViews";
@@ -335,6 +336,25 @@ export function LibraryView() {
   const [searchDraft, setSearchDraft] = useAtom(librarySearchDraftAtom);
   const clearSearch = useSetAtom(clearLibrarySearchAtom);
   const recordSearch = useSetAtom(logSearchAtom);
+  // Recent searches keep only queries that found something (UX audit H2): a
+  // query with no result is nothing to return to. Settle, Enter and blur ask
+  // through `logSearchIfFound`; when the query's result is not drawn yet, it
+  // waits in `pendingSearchLog` for the effect beside `unbounded`.
+  const shownResult = useRef({ query: "", count: 0 });
+  const pendingSearchLog = useRef<string | null>(null);
+  const logSearchIfFound = useCallback(
+    (raw: string) => {
+      const t = raw.trim();
+      if (!t) return;
+      if (shownResult.current.query !== t) {
+        pendingSearchLog.current = t;
+        return;
+      }
+      pendingSearchLog.current = null;
+      if (shownResult.current.count > 0) recordSearch(t);
+    },
+    [recordSearch],
+  );
   const submitSearch = useSetAtom(submitLibrarySearchAtom);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -828,9 +848,9 @@ export function LibraryView() {
     // waiting for the render that displays it.
     const t = committedQuery.trim();
     if (!t) return;
-    const id = window.setTimeout(() => recordSearch(t), SEARCH_SETTLE_MS);
+    const id = window.setTimeout(() => logSearchIfFound(t), SEARCH_SETTLE_MS);
     return () => window.clearTimeout(id);
-  }, [committedQuery, recordSearch]);
+  }, [committedQuery, logSearchIfFound]);
 
   // A box emptied by hand ends the search once it stays empty for the settle
   // time; retyping before then keeps the results on screen. In synced Split the
@@ -1046,16 +1066,6 @@ export function LibraryView() {
     [entities, filterState, q],
   );
 
-  // With no result, the switches that would bring some back (the Results
-  // bodies' zero state). Counted only while the result is empty.
-  const zeroSuggestions = useMemo(
-    () =>
-      q && matchTypeBase.length === 0
-        ? zeroResultSuggestions(entities, filterState, { query, match: searchMatch })
-        : NO_ZERO_SUGGESTIONS,
-    [q, matchTypeBase.length, entities, filterState, query, searchMatch],
-  );
-
   // Everything but the map's area: what the map draws, so panning brings pins
   // in and out of the area without rebuilding the map. `filtered` narrows it
   // by the area with the same test the `map` node compiles to.
@@ -1117,6 +1127,27 @@ export function LibraryView() {
     // `cejilReady`: once the corpus loads, full-text blobs go empty→real, so the
     // filtered set must recompute to surface document-body-only matches.
   }, [entities, matchTypeBase, categoriesOf, scoreOf, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, fromMs, toMs, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, sort, sortDir, countByEntity, searchIndex, cejilReady, matchTypes, searchScope, searchMatch]);
+  // With no result, the switches that would bring some back (`ZeroResults`,
+  // in Results, Cards and List). Counted only while the result is empty: with a
+  // query, before the match-type chips narrow it; without one, the filters.
+  const resultEmpty = q ? matchTypeBase.length === 0 : unbounded.length === 0;
+  const zeroSuggestions = useMemo(
+    () =>
+      resultEmpty
+        ? zeroResultSuggestions(entities, filterState, { query, match: searchMatch })
+        : NO_ZERO_SUGGESTIONS,
+    [resultEmpty, entities, filterState, query, searchMatch],
+  );
+  // A query recorded by `logSearchIfFound` before its result was drawn is
+  // decided here, once the result for it is known.
+  useEffect(() => {
+    shownResult.current = { query: query.trim(), count: unbounded.length };
+    const pending = pendingSearchLog.current;
+    if (pending === null || pending !== query.trim()) return;
+    pendingSearchLog.current = null;
+    if (unbounded.length > 0) recordSearch(pending);
+  }, [query, unbounded.length, recordSearch]);
+
   const mapBounds = useAtomValue(libraryMapBoundsAtom);
   const filtered = useMemo(
     () => (mapBounds ? unbounded.filter((e) => entityInMapBounds(e, mapBounds)) : unbounded),
@@ -1882,7 +1913,7 @@ export function LibraryView() {
             onClick={() => setSearchFocused(true)}
             onBlur={() => {
               setSearchFocused(false);
-              recordSearch(searchDraft);
+              logSearchIfFound(searchDraft);
               submitSearch();
             }}
             onKeyDown={(e) => {
@@ -1899,7 +1930,7 @@ export function LibraryView() {
                 // focus, and the same Enter's keypress would then press the
                 // sheet's Close button.
                 e.preventDefault();
-                recordSearch(searchDraft);
+                logSearchIfFound(searchDraft);
                 setSearchFocused(false);
                 submitSearch();
               }
@@ -2196,8 +2227,16 @@ export function LibraryView() {
           // the same thing here.
           <LibraryEvidenceView entities={filtered} selectedId={selectedId} onSelect={handleSelect} />
         ) : filtered.length === 0 ? (
-          <div className="flex items-center justify-center h-40 text-sm text-ink-tertiary">
-            No entities match your filters.
+          // The Library's one zero-result state (UX audit H2): the same
+          // sentence and switches as Results, with Clear search and Clear filters.
+          <div data-part="zero-results" className="flex flex-col min-h-[16rem]">
+            <ZeroResults
+              query={query.trim()}
+              scope={searchScope}
+              suggestions={zeroSuggestions}
+              onClearSearch={handleClearSearch}
+              onClearFilters={handleClearFacets}
+            />
           </div>
         ) : viewMode === "cards" ? (
           <ul ref={cardGridRef} className={`grid ${colCount ? "" : cardGridCols} gap-3`} style={cardGridStyle}>

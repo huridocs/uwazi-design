@@ -238,7 +238,7 @@ export const ResultsBody = memo(function ResultsBody({
   if (totalMatches === 0) {
     return (
       <Shell>
-        <ZeroResults query={trimmed} scope={scope} suggestions={zeroSuggestions} onClearSearch={onClearSearch} />
+        <ZeroResults query={trimmed} scope={scope} suggestions={zeroSuggestions} onClearSearch={onClearSearch} onClearFilters={onClearFilters} />
       </Shell>
     );
   }

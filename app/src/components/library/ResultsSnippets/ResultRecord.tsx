@@ -10,6 +10,7 @@ import {
   type MetadataSnippet,
 } from "../../../utils/librarySnippets";
 import {
+  libraryActiveFilterCountAtom,
   librarySearchMatchInputAtom,
   librarySearchScopeInputAtom,
   resultsCurrentPageAtom,
@@ -860,25 +861,32 @@ export function NoSearchState({ hint }: { hint: string }) {
   );
 }
 
-/** No result for the query. Says so, then offers each switch that would bring
- *  results back, with how many it would return (`zeroResultSuggestions`):
- *  partial words while Match is whole words, every field while Search in is
- *  narrowed, each excluding facet dropped. One click applies one. Clear search
- *  stays last. */
+/** No result for the query or the filters: the Library's one zero-result
+ *  state (Results, Adv. Search, Cards and List). One sentence names the query
+ *  and how many filters are on, in Settings' words ("Nothing matches “q”").
+ *  Then each switch that would bring results back, with how many it would
+ *  return (`zeroResultSuggestions`): partial words while Match is whole words,
+ *  every field while Search in is narrowed, each excluding facet dropped. One
+ *  click applies one. Clear search and Clear filters stay last. */
 export function ZeroResults({
   query,
   scope,
   suggestions,
   onClearSearch,
+  onClearFilters,
 }: {
   query: string;
   scope: SearchScope;
   suggestions: readonly ZeroResultSuggestion[];
   onClearSearch: () => void;
+  /** Offered when filters are on. */
+  onClearFilters?: () => void;
 }) {
   const setMatch = useSetAtom(librarySearchMatchInputAtom);
   const setScope = useSetAtom(librarySearchScopeInputAtom);
   const filters = useActiveFilters();
+  const filterCount = useAtomValue(libraryActiveFilterCountAtom);
+  const withFilters = filterCount === 0 ? "" : `${filterCount} ${filterCount === 1 ? "filter" : "filters"}`;
   const offers = suggestions.flatMap((sg) => {
     if (sg.kind === "match") return [{ key: "match", label: "Partial words", count: sg.count, apply: () => setMatch("partial") }];
     if (sg.kind === "scope") return [{ key: "scope", label: "Search everywhere", count: sg.count, apply: () => setScope("all") }];
@@ -896,7 +904,11 @@ export function ZeroResults({
   return (
     <ResultsBlank>
       <span dir="ltr" className="text-sm font-medium text-ink-secondary">
-        No matches for “{query}”{scope === "all" ? "" : ` in ${SEARCH_SCOPE_LABEL[scope]}`}
+        {query
+          ? <>Nothing matches “{query}”{scope === "all" ? "" : ` in ${SEARCH_SCOPE_LABEL[scope]}`}{withFilters && ` with ${withFilters} on`}</>
+          : withFilters
+            ? `Nothing matches the ${filterCount === 1 ? "filter" : withFilters} on`
+            : "Nothing in this collection yet"}
       </span>
       {/* Document bodies are scanned from three characters (`fullTextSearch`),
           so a shorter query in Full text can only come back empty. */}
@@ -909,7 +921,8 @@ export function ZeroResults({
             {o.label}: <span className="tabular-nums">{o.count.toLocaleString()}</span>
           </WarmButton>
         ))}
-        <WarmButton onClick={onClearSearch}>Clear search</WarmButton>
+        {query && <WarmButton onClick={onClearSearch}>Clear search</WarmButton>}
+        {withFilters && onClearFilters && <WarmButton onClick={onClearFilters}>Clear filters</WarmButton>}
       </span>
     </ResultsBlank>
   );

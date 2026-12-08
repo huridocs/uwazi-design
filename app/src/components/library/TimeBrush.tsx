@@ -228,7 +228,9 @@ export function TimeBrush({ entities }: { entities: Entity[] }) {
               : "No results to plot"}
           </span>
           <div className="flex-1" />
-          {hasNarrowing && (
+          {/* With no result the pane above draws `ZeroResults`, which holds the
+              way out; the strip keeps its line only (UX audit H2). */}
+          {hasNarrowing && entities.length > 0 && (
             <button
               type="button"
               data-part="clear-filters"
@@ -245,7 +247,7 @@ export function TimeBrush({ entities }: { entities: Entity[] }) {
             style={{ height: 1, backgroundColor: "var(--border-primary)" }}
           />
           <span className="absolute inset-0 flex items-center justify-center text-meta text-ink-tertiary">
-            {entities.length ? "Nothing to plot on the timeline" : "Widen your filters to see the timeline"}
+            {entities.length ? "Nothing to plot on the timeline" : ""}
           </span>
         </div>
         <div className="h-3.5" />

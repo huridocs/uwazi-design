@@ -55,7 +55,11 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     its reference, anything else to its record. A passage joins its record's entry, or gets one of
     its own.
   - No result: `ZeroResults` offers the `zeroResultSuggestions` switches, each with its count and
-    applied in one click; the empty Filters lane says why its cards are gone.
+    applied in one click; the empty Filters lane says why its cards are gone. It is the one
+    zero-result state in Results, Adv. Search, Cards and List: one line in Settings' words
+    ("Nothing matches “q” with 2 filters on"), the switches, then Clear search and Clear filters.
+    The time strip keeps its "No results to plot" line and no button. A query with no result is
+    not recorded in recent searches (`logSearchIfFound` in `LibraryView`).
   - In Adv. Search the readout is the count alone; the query is the field and the bar's term
     chips, and the drawer's Active filters leave it out. With no result, facets at 0 hide
     (`data-results="empty"`, ticked rows stay), the chart's button names what it clears, and

@@ -328,7 +328,7 @@ export function ResultsMainView({
   if (totalMatches === 0) {
     return (
       <Frame bar={bar}>
-        <ZeroResults query={trimmed} scope={scope} suggestions={zeroSuggestions} onClearSearch={onClearSearch} />
+        <ZeroResults query={trimmed} scope={scope} suggestions={zeroSuggestions} onClearSearch={onClearSearch} onClearFilters={onClearFilters} />
       </Frame>
     );
   }
