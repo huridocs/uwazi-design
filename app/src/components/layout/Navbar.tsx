@@ -252,7 +252,7 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
       data-part="menu-trigger"
       aria-haspopup="dialog"
       aria-expanded={mobileMenuOpen}
-      className="flex items-center justify-center rounded-md hover:bg-warm transition-colors w-8 h-8"
+      className="touch-target flex items-center justify-center rounded-md hover:bg-warm transition-colors w-8 h-8"
       style={{ color: "var(--text-secondary)" }}
       aria-label="Open menu"
     >
@@ -509,7 +509,7 @@ export function Navbar({ onLogoClick, appView = "entity", onNavigate, rtl, onTog
           type="button"
           onClick={() => openAgent(true)}
           data-part="ask-bert"
-          className="flex items-center gap-1.5 px-2.5 h-7 text-tab font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors"
+          className="touch-target flex items-center gap-1.5 px-2.5 h-7 text-tab font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors"
           title={`${t("System", "Ask Bert")} (${shortcutLabel})`}
         >
           <Sparkles size={14} className="text-carbon" />

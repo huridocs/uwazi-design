@@ -696,6 +696,15 @@ button:not(:disabled):not([aria-disabled="true"]) {
     inset-inline-end: -0.25rem;
     transform: translateY(-50%);
   }
+  /* A control set in a card's 0.75rem padding at its top inline-start corner
+     (the Files tab's phone checkboxes): the box starts at the card's corner,
+     because a centred one would be clipped by the card. */
+  .touch-target-corner::after {
+    left: auto;
+    top: -0.75rem;
+    inset-inline-start: -0.75rem;
+    transform: none;
+  }
 }
 
 /* Login fields under browser autofill. Chrome and Safari paint their own

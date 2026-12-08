@@ -340,7 +340,7 @@ function FilesActionBar({
             type="button"
             onClick={allSelected ? onDeselectAll : onSelectAll}
             disabled={totalCount === 0}
-            className="text-meta font-medium px-1 text-ink hover:text-ink-secondary disabled:text-ink-muted transition-colors cursor-pointer disabled:cursor-default"
+            className="touch-target text-meta font-medium px-1 text-ink hover:text-ink-secondary disabled:text-ink-muted transition-colors cursor-pointer disabled:cursor-default"
           >
             {allSelected ? "Deselect all" : "Select all"}
           </button>

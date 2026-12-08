@@ -242,7 +242,7 @@ export function FileTable({
                 }}
                 className="absolute inset-0 w-full cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ink/20"
               />
-              <label data-part="select" className="relative flex items-center pt-0.5" onClick={(e) => e.stopPropagation()}>
+              <label data-part="select" className="touch-target touch-target-corner relative flex items-center pt-0.5" onClick={(e) => e.stopPropagation()}>
                 <Checkbox
                   checked={isSelected}
                   onChange={() => onSelect(file.id)}
@@ -289,12 +289,12 @@ export function FileTable({
       width: "28px",
       align: "center",
       header: (
-        <label className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+        <label className="touch-target flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
           <Checkbox checked={allSelected} onChange={onSelectAll} ariaLabel="Select all files" />
         </label>
       ),
       cell: (file) => (
-        <label className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+        <label className="touch-target flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
           <Checkbox
             checked={selectedIds.has(file.id)}
             onChange={() => onSelect(file.id)}

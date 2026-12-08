@@ -48,7 +48,7 @@ export function PinToggle({
         aria-pressed={pinned}
         aria-label={label}
         onClick={onClick}
-        className={`shrink-0 inline-flex items-center gap-1.5 px-2 h-7 text-xs font-medium rounded-md transition-colors cursor-pointer
+        className={`touch-target shrink-0 inline-flex items-center gap-1.5 px-2 h-7 text-xs font-medium rounded-md transition-colors cursor-pointer
           focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40 ${
             pinned ? "bg-parchment text-ink" : "bg-warm text-ink-secondary hover:bg-parchment hover:text-ink"
           } ${className}`}

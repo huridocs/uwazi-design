@@ -12,9 +12,12 @@
  *
  *  Action bars at the foot of a pane are not toolbars; they keep the ladder.
  *
+ *  On phones the shape carries `touch-target`: a 44px hit box that changes no
+ *  drawing (UX audit H4).
+ *
  *  Shape only; the caller adds the box (`TOOL_ICON_BOX` for an icon-only
  *  button, `h-8` and padding for a labelled one) and one of the states below. */
-export const TOOL_SHAPE = "relative inline-flex items-center justify-center rounded-md border transition-colors";
+export const TOOL_SHAPE = "touch-target relative inline-flex items-center justify-center rounded-md border transition-colors";
 
 /** An icon-only toolbar button's box. The icon is 14px. */
 export const TOOL_ICON_BOX = "w-8 h-8";

@@ -1780,7 +1780,7 @@ export function LibraryView() {
             onClick={() => setPhoneActionsOpen(true)}
             aria-haspopup="dialog"
             aria-expanded={phoneActionsOpen}
-            className={`sm:hidden shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${BAR_LEAD} rounded-md cursor-pointer`}
+            className={`touch-target sm:hidden shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${BAR_LEAD} rounded-md cursor-pointer`}
           >
             <MoreHorizontal size={13} className="text-ink-tertiary" aria-hidden /> Actions
           </button>
@@ -1864,7 +1864,7 @@ export function LibraryView() {
                 onClick={() => setOpenSection("filters")}
                 aria-haspopup="dialog"
                 aria-label={activeFilterCount ? `Filters, ${activeFilterCount} active` : "Filters"}
-                className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${BAR_GHOST} rounded-md cursor-pointer`}
+                className={`touch-target shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${BAR_GHOST} rounded-md cursor-pointer`}
               >
                 <Filter size={13} className="text-ink-tertiary" aria-hidden />
                 Filters

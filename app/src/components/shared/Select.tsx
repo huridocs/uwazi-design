@@ -175,7 +175,7 @@ export function Select({
         // own parchment on hover and keeps its border, so it settles INTO the bar
         // rather than rising off it, which is the direction that was wanted.
         // `transition-colors`, not `transition-all`: colour is all that changes now.
-        className={`inline-flex items-center gap-1 ${variant === "quiet" ? "h-7 ps-1.5 pe-1" : "h-8 ps-3 pe-2"} text-xs font-medium
+        className={`touch-target inline-flex items-center gap-1 ${variant === "quiet" ? "h-7 ps-1.5 pe-1" : "h-8 ps-3 pe-2"} text-xs font-medium
           rounded-md transition-colors cursor-pointer
           focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/35 ${
             tone === "carbon"

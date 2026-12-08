@@ -140,6 +140,11 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   bottom sheet, and sheets stack: `sheetStackAtom` (`atoms/sheetStack.ts`) holds the open layers
   and `useSheetLayer` registers one. `MobileBottomSheet` and `Modal` both register, so a dialog
   opened from a sheet is the next layer. Desktop never registers.
+- Phone targets are 44px (`touch-target`, an invisible ::after that changes no drawing): the
+  navbar's menu, Beacon, Notebook and Bert, every toolbar button (`TOOL_SHAPE`) and `Select`
+  trigger, search tips, the Library footer's Actions and Filters, Pin, and the Files tab's
+  checkboxes (`touch-target-corner`, which starts the box at the card's corner) and Select all.
+  A control that already has `hit-area` (the pager) is 52px and takes nothing more.
 - Tablets (768–1023): every drawer opens at its minimum, `DRAWER_MIN_WIDTH` (360), so the Library
   keeps two columns of cards and the PDF keeps its width. The resize handle stays; a width dragged
   there is kept apart from the desktop one (`drawerWidthTabletAtom`).

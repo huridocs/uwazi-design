@@ -225,13 +225,15 @@ export function Beacon({ rtl = false, overlay = false }: { rtl?: boolean; overla
             transitionDuration: "0.42s",
           }}
         >
-          {/* Clip wrapper keeps rail content rounded through the width morph. */}
-          <div className="overflow-hidden" style={{ borderRadius: "inherit" }}>
+          {/* Clip wrapper keeps rail content rounded through the width morph.
+              Phones never expand the Beacon, so there it lets the trigger's
+              44px hit box (`touch-target`) out. */}
+          <div className="overflow-hidden max-md:overflow-visible" style={{ borderRadius: "inherit" }}>
             <button
               type="button"
               onClick={() => { setOpen(true); setFlash(null); }}
               data-part="trigger"
-              className={`relative flex items-center w-full h-7 px-2.5 hover:bg-parchment transition-colors`}
+              className={`touch-target relative flex items-center w-full h-7 px-2.5 hover:bg-parchment transition-colors`}
               aria-label={`Notifications${unread > 0 ? `, ${unread} unread` : ""}`}
               aria-haspopup="dialog"
               aria-expanded={open}

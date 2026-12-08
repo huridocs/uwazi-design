@@ -22,7 +22,7 @@ export function NotebookButton({ rtl = false, compact = false }: { rtl?: boolean
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`${label}, ${count} pinned`}
-        className="flex items-center gap-1.5 px-2.5 h-7 text-tab font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors"
+        className="touch-target flex items-center gap-1.5 px-2.5 h-7 text-tab font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors"
       >
         <Pin size={13} aria-hidden fill={count ? "currentColor" : "none"} className={count ? "text-ink" : ""} />
         {!compact && label}
