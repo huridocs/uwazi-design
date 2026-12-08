@@ -59,6 +59,14 @@ table rows, and the file/attachment lists.
 > A row with **no** nested controls may be `as="button"` (a real `<button>` shell).
 > The moment a control lands inside, switch to the stretched-button form.
 
+**One tab stop per card in a long list** (Library cards, `cardKeys.ts`): the
+stretched button is the card's only stop. Its nested controls sit at
+`tabIndex={-1}` while focus is outside them; the inline-end arrow from the card
+enters them, arrows, Home and End move between them, Tab and Shift+Tab work
+inside, and leaving the card puts them back at -1. Thirty cards are thirty stops,
+not about 210. Skip links after the masthead ("Skip to the footer", "Skip to the
+side panel") pass the results.
+
 ### 1.2 Always-mounted slide-overs get `inert` while closed
 
 Drawers that stay mounted and translate off-pane keep their controls in the tab

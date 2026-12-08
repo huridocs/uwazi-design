@@ -3,7 +3,8 @@ import { IncompleteMark } from "./IncompleteMark";
 import { missingRequired } from "../../utils/createRules";
 import { PinToggle } from "../shared/PinToggle";
 import { UploadStateMark } from "./UploadStateMark";
-import { Fragment, memo } from "react";
+import { Fragment, memo, useLayoutEffect, useRef } from "react";
+import { onCardBlur, onCardFocus, onCardKeyDown, syncCardStops } from "./cardKeys";
 import {
   AudioLines,
   CirclePlay,
@@ -229,6 +230,10 @@ export const EntityCard = memo(function EntityCard({
   preview?: boolean;
 }) {
   const store = useStore();
+  // One tab stop per card (`cardKeys.ts`): the inner controls are put back at
+  // -1 after every render unless focus is on one of them.
+  const cardRef = useRef<HTMLElement & HTMLLIElement>(null);
+  useLayoutEffect(() => syncCardStops(cardRef.current));
   const language = useAtomValue(languageAtom);
   const sort = useAtomValue(librarySortAtom);
   const info = useAtomValue(libraryCardInfoAtom);
@@ -333,8 +338,12 @@ export const EntityCard = memo(function EntityCard({
     // thumbnail or a `QuietMark`, so rows align and carry the type colour.
     return (
       <Root
+        ref={cardRef}
         data-component="EntityCard"
         data-layout="list"
+        onFocus={onCardFocus}
+        onBlur={onCardBlur}
+        onKeyDown={onCardKeyDown}
         onClick={(e) => onSelect(entity.id, e)}
         onMouseDown={holdTextSelection}
         className={`${base} ${surface} w-full ${className}`}
@@ -454,7 +463,13 @@ export const EntityCard = memo(function EntityCard({
       data-card-layout={side ? "side" : "stacked"}
       // The keyboard peek is CSS (`:focus-visible`) but still needs the room
       // above it measured.
-      onFocus={peekDoc ? (e) => measurePeekRoom(e.currentTarget) : undefined}
+      ref={cardRef}
+      onFocus={(e) => {
+        onCardFocus(e);
+        if (peekDoc) measurePeekRoom(e.currentTarget);
+      }}
+      onBlur={onCardBlur}
+      onKeyDown={onCardKeyDown}
       onClick={(e) => onSelect(entity.id, e)}
       onMouseDown={holdTextSelection}
       className={`${base} ${surface} ${minHeight} grid ${standalone ? OWN_ROWS[rowCount] : `grid-rows-subgrid ${ROW_SPAN[rowCount]}`} gap-y-2.5 p-3 ${

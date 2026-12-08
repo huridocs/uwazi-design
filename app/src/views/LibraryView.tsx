@@ -164,6 +164,7 @@ import { DrawerTabs } from "../components/layout/DrawerTabs";
 import { ResultsBody } from "../components/library/ResultsSnippets/ResultsBody";
 import { ResultsMainView } from "../components/library/ResultsSnippets/ResultsMainView";
 import { ZeroResults } from "../components/library/ResultsSnippets/ResultRecord";
+import { LibrarySkipLinks } from "../components/library/LibrarySkipLinks";
 import { SearchTipsPopover } from "../components/library/SearchTipsPopover";
 import { RecentSearches } from "../components/library/RecentSearches";
 import { logSearchAtom } from "../atoms/savedViews";
@@ -1892,7 +1893,7 @@ export function LibraryView() {
         ref={foldRefs.masthead}
         data-part="masthead"
         data-fold-tier={foldTier}
-        className="bleed shrink-0 py-2 bg-parchment"
+        className="bleed relative shrink-0 py-2 bg-parchment"
         style={{ borderBottom: "1px solid var(--border-primary)" }}
       >
       <div data-part="masthead-row" className="flex items-center gap-2">
@@ -2081,6 +2082,12 @@ export function LibraryView() {
         >
           {readoutContent}
         </p>
+      )}
+      {/* Past the results: the next stops after the masthead (UX audit H5).
+          The footer is skipped to only where it is drawn in this pane (Split
+          portals it); the side panel only where a drawer is drawn. */}
+      {(viewMode === "cards" || viewMode === "list") && (
+        <LibrarySkipLinks footer={!splitPane} drawer={!isMobile && !overview && !fullWidth} />
       )}
       </div>
 

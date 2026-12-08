@@ -334,6 +334,9 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   its first child (focus ring, `aria-pressed`, accessible name); content sits above it in a
   `relative` wrapper so nested controls work. Used by `EntityCard`, `DataTable` and
   `ListCardRow` with `onClick`. Give `DataTable` a `rowAriaLabel`; the fallback is "Open row".
+- A Library card is one tab stop (`components/library/cardKeys.ts`): its inner controls are
+  `tabIndex -1` until focus is on one of them; the inline-end arrow enters them from the card.
+  Skip links after the masthead (`LibrarySkipLinks`) reach the footer and the drawer.
 - A row whose actions are all visible controls has no row target. Relationship rows
   (`rows/RowShell.tsx`) expose the entity pill ("Open Case 12.045") and the page tag ("Go to page
   14"); delete stays behind hover. `PageTag` and `RowEntityPill` stop propagation.
