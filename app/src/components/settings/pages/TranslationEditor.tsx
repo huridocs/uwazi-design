@@ -46,6 +46,7 @@ export function TranslationEditor({ context, onClose }: { context: TranslationCo
   const { draft: rows, setDraft: setRows, dirty, saved, markSaved } = useSettingsDraft({
     id: `translations:${context.id}`,
     label: "Translation edits",
+    name: context.name,
     saved: stored,
   });
   const source = languages.find((l) => l.default) ?? languages[0];

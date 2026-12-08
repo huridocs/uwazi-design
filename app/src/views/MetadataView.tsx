@@ -18,7 +18,7 @@ import {
   countBySeverity,
   type ValidationIssue,
 } from "../utils/validation";
-import { discardNewEntityMessage, discardNewEntityPrompt, fieldIssue, hasValue, requiredLabel, requiredNames } from "../utils/createRules";
+import { discardChangesMessage, discardChangesPrompt, discardNewEntityMessage, discardNewEntityPrompt, fieldIssue, hasValue, requiredLabel, requiredNames } from "../utils/createRules";
 import { fillTargetAtom, fillRequestAtom } from "../atoms/fillTarget";
 import { ListeningChip } from "../components/metadata/ListeningChip";
 import { MultiLanguageField } from "../components/metadata/MultiLanguageField";
@@ -956,17 +956,22 @@ function EntityEditBody({
   /* ── Dirty guard ── registered while mounted, so navigation asks to confirm
      while anything differs from the opening values. Save and Cancel unmount
      the session, which unregisters it. */
-  const dirty =
-    LANGUAGES.some((l) => titles[l] !== initialTitles[l]) ||
-    LANGUAGES.some((l) =>
-      fieldsByLang[l].some(
-        (f) => f.value !== initialFieldsByLang[l].find((i) => i.id === f.id)?.value,
-      ),
-    ) ||
-    connectionDefs.some((d) => {
+  // Values changed since the form opened: each language's title and fields,
+  // and each connection. The guard says how many would be lost.
+  const changedValues =
+    LANGUAGES.filter((l) => titles[l] !== initialTitles[l]).length +
+    LANGUAGES.reduce(
+      (n, l) =>
+        n +
+        fieldsByLang[l].filter((f) => f.value !== initialFieldsByLang[l].find((i) => i.id === f.id)?.value).length,
+      0,
+    ) +
+    connectionDefs.filter((d) => {
       const ids = connections[d.key];
       return ids !== undefined && ids.join("|") !== d.entityIds.join("|");
-    }) ||
+    }).length;
+  const dirty =
+    changedValues > 0 ||
     copyActive ||
     draftFiles.length > 0 ||
     // A draft that moved (beside its document, onto another template) with
@@ -974,7 +979,8 @@ function EntityEditBody({
     (!!draft && touchedId === focusedId);
   /** A draft's guard names what goes: the new entity, how many values it
    *  holds and which files. An untouched draft closes without asking. */
-  const discardPrompt = draft ? discardNewEntityPrompt(template?.name) : undefined;
+  // An edit names the record as saved and how many values go (UX audit M1).
+  const discardPrompt = draft ? discardNewEntityPrompt(template?.name) : discardChangesPrompt(initialTitles[language]);
   const discardMessage = draft
     ? discardNewEntityMessage({
         templateName: template?.name,
@@ -982,7 +988,7 @@ function EntityEditBody({
         values: (title.trim() ? 1 : 0) + scalarEditable.filter((f) => hasValue(f)).length + (fields.some((f) => f.id === "description" && hasValue(f)) ? 1 : 0),
         files: orderDraftFiles(draftFiles).map((f) => f.file.name),
       })
-    : undefined;
+    : discardChangesMessage(changedValues);
   useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage, draft ? focusedId : undefined);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const cancel = () => {

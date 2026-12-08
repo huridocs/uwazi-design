@@ -157,6 +157,7 @@ function ThesaurusEditorBody({
   const { draft, setField, dirty } = useSettingsDraft({
     id: `thesaurus:${base?.id ?? "new"}`,
     label: "Thesaurus edits",
+    name: base?.name,
     saved: { name: base?.name ?? "", items: seedItems() },
   });
   const { name, items } = draft;

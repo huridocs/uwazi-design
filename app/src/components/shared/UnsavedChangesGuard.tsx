@@ -30,12 +30,13 @@ export function UnsavedChangesGuard() {
   return (
     <ConfirmDialog
       open={pending !== null}
-      // Uwazi's wording for every unsaved form, unless the form names what
-      // discarding it loses (a new entity that does not exist yet).
+      // The form names what discarding it loses: the record and how many
+      // values (UX audit M1), or a new entity that does not exist yet. With
+      // several dirty forms the dialog names them all.
       title={pending?.prompt ?? "Discard changes?"}
-      message={pending?.prompt ? (pending.message ?? "Nothing of it has been saved.") : "You have unsaved changes. Do you want to continue?"}
-      confirmLabel={pending?.prompt ? "Discard" : "Discard changes"}
-      cancelLabel={pending?.prompt ? "Keep editing" : "Cancel"}
+      message={pending?.prompt ? (pending.message ?? "Nothing of it has been saved.") : `${pending?.label ?? "Your changes"} will be\u00a0lost.`}
+      confirmLabel="Discard"
+      cancelLabel="Keep editing"
       variant="danger"
       onConfirm={confirmPending}
       onCancel={() => setPending(null)}

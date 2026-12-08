@@ -59,6 +59,7 @@ export function UserEditor({
   const { draft, update, dirty } = useSettingsDraft<UserDraft>({
     id: `user:${userId}`,
     label: "User edits",
+    name: base?.username,
     saved: { ...saved, groupIds: [...saved.groupIds].sort(), password: "" },
   });
   /** The user was deleted (or the demo data reset) while this was open. */

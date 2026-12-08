@@ -153,6 +153,18 @@ export const isIncomplete = (entity: Entity) => missingRequired(entity).length >
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
+/** The question an edit's discard asks, naming the record when there is one:
+ *  "Discard changes to “jnkemba”?" */
+export function discardChangesPrompt(name: string | undefined): string {
+  const n = name?.trim();
+  return n ? `Discard changes to “${n}”?` : "Discard changes?";
+}
+
+/** What that discard loses: "2 changed values will be lost." */
+export function discardChangesMessage(changed: number): string {
+  return changed > 0 ? `${count(changed, "changed value")} will be\u00a0lost.` : "Your changes will be\u00a0lost.";
+}
+
 /** The question a new entity's discard asks: "Discard the new Diligencia?" */
 export function discardNewEntityPrompt(templateName: string | undefined): string {
   return `Discard the new ${templateName ?? "entity"}?`;

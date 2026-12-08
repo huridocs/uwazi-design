@@ -28,6 +28,7 @@ export function GroupEditor({
   const { draft, update, dirty } = useSettingsDraft({
     id: `group:${groupId}`,
     label: "Group edits",
+    name: base?.name,
     // Members as a sorted set: unticking and re-ticking is no change.
     saved: { name: base?.name ?? "", memberIds: [...(base?.memberIds ?? [])].sort() },
   });

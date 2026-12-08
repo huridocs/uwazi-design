@@ -32,6 +32,7 @@ export function RelationTypeEditor({ typeId, onClose }: { typeId: string | "new"
   const { draft, setField, dirty } = useSettingsDraft({
     id: `relation-type:${typeId}`,
     label: "Relationship type edits",
+    name: base?.label,
     saved: { name: base?.label ?? "", inverse: base?.inverseLabel ?? "", generic: !!base?.generic },
   });
   const { name, inverse, generic } = draft;

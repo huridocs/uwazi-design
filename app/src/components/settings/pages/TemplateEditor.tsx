@@ -128,6 +128,7 @@ function TemplateEditorBody({
   const { draft, setDraft, setField, dirty } = useSettingsDraft<TemplateDef>({
     id: `template:${base?.id ?? "new"}`,
     label: "Template edits",
+    name: base?.name,
     saved: base ?? fresh,
   });
   const setProps = setField("properties");
