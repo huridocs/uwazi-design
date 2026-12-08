@@ -140,3 +140,6 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   bottom sheet, and sheets stack: `sheetStackAtom` (`atoms/sheetStack.ts`) holds the open layers
   and `useSheetLayer` registers one. `MobileBottomSheet` and `Modal` both register, so a dialog
   opened from a sheet is the next layer. Desktop never registers.
+- Tablets (768–1023): every drawer opens at its minimum, `DRAWER_MIN_WIDTH` (360), so the Library
+  keeps two columns of cards and the PDF keeps its width. The resize handle stays; a width dragged
+  there is kept apart from the desktop one (`drawerWidthTabletAtom`).

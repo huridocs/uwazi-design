@@ -6,8 +6,9 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useAtom } from "jotai";
-import { drawerWidthAtom } from "../atoms/session";
+import { useAtom, useAtomValue } from "jotai";
+import { drawerWidthAtom, drawerWidthTabletAtom } from "../atoms/session";
+import { breakpointAtom } from "../atoms/viewport";
 
 /** One minimum for every drawer host. The width is shared across hosts, so
  *  different minimums would let one host clamp a width dragged in another. 360 is
@@ -18,7 +19,9 @@ export const DRAWER_MIN_WIDTH = 360;
 /** The right drawer's width for one host: the stored `drawerWidthAtom` (shared by
  *  every host), else the host's default, clamped into [minimum, half the container].
  *  Clamped on read, not on write, so shrinking the window does not overwrite the
- *  stored width and growing it again restores the dragged width. */
+ *  stored width and growing it again restores the dragged width. On a tablet
+ *  (768–1023px) the default is the minimum and the stored width is
+ *  `drawerWidthTabletAtom`, so the view beside the drawer keeps the room. */
 export function useDrawerWidth(
   containerRef: RefObject<HTMLElement | null>,
   {
@@ -33,7 +36,12 @@ export function useDrawerWidth(
     mainMin?: number;
   },
 ) {
-  const [storedWidth, setStoredWidth] = useAtom(drawerWidthAtom);
+  const tablet = useAtomValue(breakpointAtom) === "tablet";
+  const [desktopStored, setDesktopStored] = useAtom(drawerWidthAtom);
+  const [tabletStored, setTabletStored] = useAtom(drawerWidthTabletAtom);
+  const storedWidth = tablet ? tabletStored : desktopStored;
+  const setStoredWidth = tablet ? setTabletStored : setDesktopStored;
+  const openWidth = tablet ? minWidth : defaultWidth;
   const [containerWidth, setContainerWidth] = useState(Infinity);
   const [measured, setMeasured] = useState(false);
 
@@ -62,7 +70,7 @@ export function useDrawerWidth(
   return {
     /** The width this host shows when nothing is being dragged. Undragged, a
      *  host with `mainMin` still opens at no more than half. */
-    width: clamp(storedWidth ?? (mainMin === undefined ? defaultWidth : Math.min(defaultWidth, containerWidth / 2))),
+    width: clamp(storedWidth ?? (mainMin === undefined ? openWidth : Math.min(openWidth, containerWidth / 2))),
     clamp,
     /** Half the container, or what `mainMin` leaves. The divider is a
      *  `role="separator"` and needs it for `aria-valuemax`. */

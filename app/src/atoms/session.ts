@@ -62,6 +62,22 @@ export const drawerWidthAtom = sessionSetting<number | null>(
       v <= DRAWER_WIDTH_SANE.max),
 );
 
+/** The drawer's width between 768 and 1023px, apart from `drawerWidthAtom`.
+ *  There the drawer opens at its minimum (UX audit H3: half a 900px window left
+ *  the Library one column of cards and the PDF about 300px), and a drag in
+ *  that range is remembered for that range only, so it neither takes nor
+ *  overwrites the width dragged on a desktop window. */
+export const drawerWidthTabletAtom = sessionSetting<number | null>(
+  "drawerWidthTablet",
+  null,
+  (v): v is number | null =>
+    v === null ||
+    (typeof v === "number" &&
+      Number.isFinite(v) &&
+      v >= DRAWER_WIDTH_SANE.min &&
+      v <= DRAWER_WIDTH_SANE.max),
+);
+
 /** How the Library's collection view is laid out, switched from the navbar's
  *  Settings dropdown (experimental). `drawer` is the docked drawer (the
  *  default); `full` gives the main pane the whole width with a floating rail
