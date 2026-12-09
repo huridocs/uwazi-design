@@ -246,6 +246,9 @@ export interface MetadataEditBodyProps {
     /** Where a dropped file is caught for this draft's Files: the whole
      *  Create entity modal, not only the form. */
     dropHost?: RefObject<HTMLElement | null>;
+    /** What the host has to say in the bar, after Copy from: one line in a
+     *  slot that is always there, so the bar's buttons never move. */
+    status?: ReactNode;
   };
 }
 
@@ -1584,7 +1587,7 @@ function EntityEditBody({
               onClick={() => setPickerOpen(true)}
               data-gutter-align="box"
               aria-label="Copy from…"
-              className={`me-auto shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap
+              className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap
                 ${BAR_GHOST} rounded-md transition-colors cursor-pointer ${touch}
                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`}
             >
@@ -1593,6 +1596,17 @@ function EntityEditBody({
             </button>
           )}
         </Hint>
+
+        {/* The room between the bar's two ends: the host's status line (the
+            Create entity modal's "Created … · Undo"), or nothing. Always
+            mounted, and it takes only the room the bar has left. */}
+        <div
+          role="status"
+          data-part="bar-status"
+          className="me-auto flex-1 min-w-0 h-6 flex items-center gap-1.5 text-xs text-ink-tertiary whitespace-nowrap"
+        >
+          {draft?.status}
+        </div>
 
         {/* Always mounted at one width, so the buttons beside it never move.
             Empty at zero; seal after a Save that was blocked. */}

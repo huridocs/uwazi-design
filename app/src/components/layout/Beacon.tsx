@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { useAtom, useAtomValue } from "jotai";
-import { beaconSlotAtom } from "../../atoms/notifications";
+import { useAtom } from "jotai";
 import { CheckCircle2, XCircle, AlertTriangle, Info } from "lucide-react";
 import {
   notificationsAtom,
@@ -38,10 +36,7 @@ const kindColor: Record<NotificationKind, string> = {
  * and the expanded rail opens over what is beside it, toward the bar's start,
  * so the menu links next to it neither move nor fold.
  */
-export function Beacon({ rtl = false, overlay: overlayProp = false }: { rtl?: boolean; overlay?: boolean }) {
-  const slot = useAtomValue(beaconSlotAtom);
-  // In a dialog's header there are no menu links to open over.
-  const overlay = overlayProp && !slot;
+export function Beacon({ rtl = false, overlay = false }: { rtl?: boolean; overlay?: boolean }) {
   const [notifications, setNotifications] = useAtom(notificationsAtom);
   const [tasks, setTasks] = useAtom(tasksAtom);
   const [open, setOpen] = useAtom(beaconOpenAtom);
@@ -289,9 +284,7 @@ export function Beacon({ rtl = false, overlay: overlayProp = false }: { rtl?: bo
       <span aria-live="polite" data-component="Beacon" data-part="announcer" className="sr-only">
         {flash?.message ?? ""}
       </span>
-      {/* Under a full-viewport dialog the pill moves into that dialog's header
-          (`beaconSlotAtom`), where it can be seen and reached. */}
-      {slot ? createPortal(pill, slot) : pill}
+      {pill}
 
       <NotificationsSlideOver rtl={rtl} />
     </>

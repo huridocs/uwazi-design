@@ -14,18 +14,22 @@ import {
   draftParentsAtom,
   draftVersionAtom,
   recordCreatedUndoAtom,
+  undoAtom,
+  undoConflictsAtom,
+  undoOpAtom,
   startDraftAtom,
   type DraftParent,
 } from "../../atoms/entityChanges";
-import { ENTITY_VIEW_ATOMS, rightPaneStore } from "../../atoms/librarySplit";
+import { closeEntityInEveryPane, ENTITY_VIEW_ATOMS, rightPaneStore } from "../../atoms/librarySplit";
+import { BAR_GHOST } from "../shared/warmButton";
 import { libraryPaneSideAtom } from "../../atoms/paneSide";
 import { filtersDrawerBase, overlayEntityBase, overlayStackBase } from "../../atoms/rightPane";
 import { focusedEntityIdAtom, focusEntityForPreviewAtom } from "../../atoms/focusedEntity";
 import { fillTargetAtom } from "../../atoms/fillTarget";
 import { dirtyFormsListAtom, draftsDiscardedAtom } from "../../atoms/dirtyGuard";
 import { useRegisterDirtyForm } from "../../hooks/useDirtyGuard";
-import { attachUploadsAtom } from "../../atoms/fileUploads";
-import { beaconSlotAtom, toastsAtom } from "../../atoms/notifications";
+import { attachUploadsAtom, cancelUploadsOfAtom } from "../../atoms/fileUploads";
+import { toastsAtom } from "../../atoms/notifications";
 import { libraryOpenEntityIdAtom } from "../../atoms/library";
 import { appViewAtom } from "../../atoms/navigation";
 import { languageAtom } from "../../atoms/language";
@@ -244,14 +248,15 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
     };
   }, []);
 
-  /* The Beacon draws in this dialog's header while it covers the navbar, so
-     "Created …" and its Undo are seen and reached. */
-  const setBeaconSlot = useSetAtom(beaconSlotAtom);
-  const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
-  useEffect(() => {
-    setBeaconSlot(slotEl);
-    return () => setBeaconSlot(null);
-  }, [slotEl, setBeaconSlot]);
+  /* ── What the last child save did ── The navbar and its Beacon are under
+     this dialog, so the parent's bar says it: "Created Ana Ministerio · Undo",
+     until the next save, a close or the Undo. The notification is recorded as
+     always and is in the Beacon once the dialog closes. */
+  const [lastSaved, setLastSaved] = useState<{ parentId: string; id: string; title: string; ref: string } | null>(null);
+  const undoOp = useAtomValue(undoOpAtom);
+  const undoConflicts = useAtomValue(undoConflictsAtom);
+  const undo = useSetAtom(undoAtom);
+  const cancelUploadsOf = useSetAtom(cancelUploadsOfAtom);
 
   if (!draftId) return null;
   const entity = getEntity(draftId);
@@ -298,6 +303,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
     });
     attachUploads({ corpus, entityId: draftId, files });
     const ref = store.set(recordCreatedUndoAtom, { corpus, ids: [draftId] });
+    setLastSaved(parent?.kind === "draft" ? { parentId: parent.id, id: draftId, title, ref } : null);
     store.set(toastsAtom, (prev) => [
       ...prev,
       {
@@ -347,6 +353,38 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
     startDraft({ typeId, corpus, carry: result.fieldsByLang, only: pinned });
   };
 
+  const said = lastSaved?.parentId === draftId ? lastSaved : null;
+  const canUndo = !!said && undoOp?.ref === said.ref && undoConflicts === 0;
+  const savedStatus = said ? (
+    <>
+      {/* In a bar too narrow for the sentence (a phone) Undo stands alone;
+          the sentence is still read out. */}
+      <span className="sr-only @[27rem]:not-sr-only @[27rem]:min-w-0 @[27rem]:truncate">Created {said.title}</span>
+      {canUndo && (
+        <>
+          <span aria-hidden className="hidden @[27rem]:inline text-ink-muted">·</span>
+          <button
+            type="button"
+            data-part="undo-created"
+            aria-label={`Undo creating ${said.title}`}
+            onClick={() => {
+              // As the notification's Undo: the entity leaves the collection,
+              // its files stop uploading, and the field here lets go of it.
+              if (!undo(said.ref)) return;
+              cancelUploadsOf([said.id]);
+              closeEntityInEveryPane([said.id]);
+              setLastSaved(null);
+            }}
+            className={`shrink-0 px-1.5 py-1 -mx-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${BAR_GHOST} ${phone ? "touch-target" : ""}
+              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`}
+          >
+            Undo
+          </button>
+        </>
+      )}
+    </>
+  ) : null;
+
   const crumbs = [
     ...parents.map((_p, i) => ({ label: names[i], ...(i === parents.length - 1 ? { onClick: cancelTop } : {}) })),
     { label: topName },
@@ -370,14 +408,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
         title={topName}
         hideTitle
         leading={phone && parent ? <LayerBack to={parentName} onClick={cancelTop} /> : undefined}
-        header={
-          <div className="flex-1 min-w-0 flex items-center gap-2">
-            <div className="flex-1 min-w-0">
-              <LayerBreadcrumb crumbs={crumbs} label="Entities being created" />
-            </div>
-            <div ref={setSlotEl} data-part="beacon-slot" className="shrink-0 flex items-center" />
-          </div>
-        }
+        header={<LayerBreadcrumb crumbs={crumbs} label="Entities being created" />}
         panelProps={{ "data-layers": String(parents.length + 1) }}
       >
         {parents.map((p) => p.kind === "draft" && <WaitingDraft key={p.id} parent={p} />)}
@@ -447,6 +478,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
                     beside,
                     measure: true,
                     dropHost,
+                    status: savedStatus,
                   }}
                 />
               )}
