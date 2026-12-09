@@ -686,6 +686,11 @@ export interface DraftParent {
   discardMessage?: string;
 }
 
+/** The open draft's title as its form holds it now (the mirror's entity
+ *  keeps the title the draft opened with): the Create entity modal names the
+ *  layer by it. Written by the form, a beat after typing stops. */
+export const draftLiveTitleAtom = atom<{ id: string; title: string } | null>(null);
+
 /** The forms under the open draft, outermost first. */
 export const draftParentsAtom = atom<DraftParent[]>([]);
 

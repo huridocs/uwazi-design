@@ -9,6 +9,7 @@ import {
   draftCancelRequestAtom,
   draftEntityIdAtom,
   draftFilesAtom,
+  draftLiveTitleAtom,
   draftOriginPaneAtom,
   draftParentsAtom,
   draftVersionAtom,
@@ -97,8 +98,23 @@ function Scoped() {
 
 const typeNameOf = (typeId: string | undefined) => getEntityType(typeId ?? "")?.name ?? "entity";
 /** How a layer is named in the path and the rail. */
-const layerName = (p: Pick<DraftParent, "kind" | "typeId" | "title">) =>
-  p.kind === "draft" ? `New ${typeNameOf(p.typeId)}` : p.title || typeNameOf(p.typeId);
+type LayerId = { kind: "draft" | "entity"; typeId: string | undefined; title: string };
+/** How each layer is named in the path, the rail and the dialog's title:
+ *  by its title when it has one, else "New <template>" (an existing entity
+ *  with no title, its template). Untitled layers that would read the same
+ *  take their place among them from the second on: "New Court Case",
+ *  "New Court Case 2". */
+export function layerNames(layers: LayerId[]): string[] {
+  const seen = new Map<string, number>();
+  return layers.map((l) => {
+    const title = l.title.trim();
+    if (title) return title;
+    const base = l.kind === "draft" ? `New ${typeNameOf(l.typeId)}` : typeNameOf(l.typeId);
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return n === 1 ? base : `${base} ${n}`;
+  });
+}
 
 /** A draft put aside for a child stays in the dirty registry while its form
  *  is unmounted, so a reload, a closed tab and every guarded navigation still
@@ -121,6 +137,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   useAtomValue(draftVersionAtom);
   const parents = useAtomValue(draftParentsAtom);
   const parent = parents[parents.length - 1];
+  const liveTitle = useAtomValue(draftLiveTitleAtom);
   const language = useAtomValue(languageAtom);
   const phone = useAtomValue(breakpointAtom) === "mobile";
   const store = useStore();
@@ -239,6 +256,13 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   if (!draftId) return null;
   const entity = getEntity(draftId);
   const typeName = typeNameOf(entity?.typeId);
+  const topTitle = liveTitle?.id === draftId ? liveTitle.title : (entity?.title ?? "");
+  const names = layerNames([
+    ...parents.map((p) => ({ kind: p.kind, typeId: p.typeId, title: p.title })),
+    { kind: "draft" as const, typeId: entity?.typeId, title: topTitle },
+  ]);
+  const topName = names[names.length - 1];
+  const parentName = names[names.length - 2] ?? "";
   const sessionId = `create-entity:${draftId}`;
   const cancelTop = () => requestCancel({ id: draftId, nonce: ++nonce });
 
@@ -324,8 +348,8 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   };
 
   const crumbs = [
-    ...parents.map((p, i) => ({ label: layerName(p), ...(i === parents.length - 1 ? { onClick: cancelTop } : {}) })),
-    { label: `New ${typeName}` },
+    ...parents.map((_p, i) => ({ label: names[i], ...(i === parents.length - 1 ? { onClick: cancelTop } : {}) })),
+    { label: topName },
   ];
 
   return (
@@ -343,9 +367,9 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
           else cancelTop();
         }}
         closeLabel={parents.length ? "Close every layer" : "Close"}
-        title={`New ${typeName}`}
+        title={topName}
         hideTitle
-        leading={phone && parent ? <LayerBack to={layerName(parent)} onClick={cancelTop} /> : undefined}
+        leading={phone && parent ? <LayerBack to={parentName} onClick={cancelTop} /> : undefined}
         header={
           <div className="flex-1 min-w-0 flex items-center gap-2">
             <div className="flex-1 min-w-0">
@@ -362,8 +386,8 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
             <LayerRail
               label="Opened from"
               mark={<ModalTypeDot color={getEntityType(parent.typeId)?.color} />}
-              kicker={parent.kind === "draft" ? `New ${typeNameOf(parent.typeId)}` : typeNameOf(parent.typeId)}
-              title={parent.title || "Untitled"}
+              kicker={typeNameOf(parent.typeId)}
+              title={parentName}
               progress={
                 parent.required.total
                   ? `${parent.required.filled} of ${parent.required.total} required filled`
@@ -386,7 +410,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
                 </span>
                 {lent && (
                   <span data-part="lent" className="shrink-0 text-xs text-ink-tertiary whitespace-nowrap">
-                    Document of {layerName(lent.from)}
+                    Document of {names[parents.indexOf(lent.from)]}
                   </span>
                 )}
               </div>

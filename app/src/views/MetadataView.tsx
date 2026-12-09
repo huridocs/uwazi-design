@@ -52,7 +52,7 @@ import type { Corpus } from "../data/entityChanges";
 import type { ThesaurusValue } from "../data/settings";
 import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
-import { draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
+import { draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
 import { templateMirror } from "../data/templates/mirror";
 import { corpusTypes } from "../atoms/dataSource";
@@ -313,6 +313,15 @@ function EntityEditBody({
   /** Languages holding a machine-written value no human has touched yet. */
   const [machineTitles, setMachineTitles] = useState<Partial<Record<Language, boolean>>>({});
   const title = titles[language];
+  /* A draft's layer is named by its title (the Create entity modal's
+     breadcrumb and rail): published a beat after typing stops, so the modal
+     does not render on every key. */
+  const setLiveTitle = useSetAtom(draftLiveTitleAtom);
+  useEffect(() => {
+    if (!draft) return;
+    const t = window.setTimeout(() => setLiveTitle({ id: focusedId, title: (title ?? "").trim() }), 200);
+    return () => window.clearTimeout(t);
+  }, [draft, focusedId, title, setLiveTitle]);
   const setTitle = (v: string) => setTitleFor(language, v);
   /* A draft's files (Create entity): held with the draft, uploaded after Save. */
   const [draftFilesState, setDraftFilesState] = useAtom(draftFilesAtom);
