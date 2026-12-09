@@ -52,7 +52,7 @@ import type { Corpus } from "../data/entityChanges";
 import type { ThesaurusValue } from "../data/settings";
 import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
-import { draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
+import { draftMarksAtom, draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
 import { templateMirror } from "../data/templates/mirror";
 import { corpusTypes } from "../atoms/dataSource";
@@ -311,7 +311,13 @@ function EntityEditBody({
   const initialFields = initialFieldsByLang[language];
   const [titles, setTitles] = useState<Record<Language, string>>(initialTitles);
   /** Languages holding a machine-written value no human has touched yet. */
-  const [machineTitles, setMachineTitles] = useState<Partial<Record<Language, boolean>>>({});
+  // A draft back from a child draft mounts with the marks it held.
+  const store = useStore();
+  const [heldMarks] = useState(() => {
+    const m = draft ? store.get(draftMarksAtom) : null;
+    return m?.id === focusedId ? m : null;
+  });
+  const [machineTitles, setMachineTitles] = useState<Partial<Record<Language, boolean>>>(heldMarks?.machineTitles ?? {});
   const title = titles[language];
   /* A draft's layer is named by its title (the Create entity modal's
      breadcrumb and rail): published a beat after typing stops, so the modal
@@ -366,7 +372,7 @@ function EntityEditBody({
   /** Machine-written values, by field id then language. Cleared per cell the
    *  moment a person types in it. */
   const [machineFields, setMachineFields] =
-    useState<Record<string, Partial<Record<Language, boolean>>>>({});
+    useState<Record<string, Partial<Record<Language, boolean>>>>(heldMarks?.machineFields ?? {});
   const [showIcon, setShowIcon] = useState(true);
   /* The icon section stays closed until "Add icon" in the Title row opens it,
      since most entities have none. An entity with an icon shows it open: a set
@@ -700,7 +706,7 @@ function EntityEditBody({
         ) as Record<Language, MetadataField[]>,
     );
   /** Labels created from this form, tagged "New" in their list until it closes. */
-  const [freshLabels, setFreshLabels] = useState<ReadonlySet<string>>(new Set());
+  const [freshLabels, setFreshLabels] = useState<ReadonlySet<string>>(new Set(heldMarks?.freshLabels ?? []));
   const corpus = entityCorpusOf(focusedId);
 
   /** Every language's value for one field — what the translation rows show. */
@@ -1071,7 +1077,9 @@ function EntityEditBody({
         required: { total, filled: total - missingIds.length },
         ...(draft ? { discardMessage } : {}),
       },
-      held: draft ? { fieldsByLang, titles, connections: connectionsByField(), dirty } : undefined,
+      held: draft
+        ? { fieldsByLang, titles, connections: connectionsByField(), dirty, marks: { machineTitles, machineFields, freshLabels: [...freshLabels] } }
+        : undefined,
       child: { typeId: d.targetTypeId, title: typedTitle, corpus },
     });
   };

@@ -682,9 +682,24 @@ export interface DraftParent {
   files?: { id: string; files: DraftFile[]; titleFrom?: string } | null;
   /** It held changes: it stays dirty when its form mounts again. */
   touched?: boolean;
+  /** What its form knew beyond the values (see `DraftMarks`). */
+  marks?: DraftMarks;
   /** What discarding it loses, for the guard that closes every layer. */
   discardMessage?: string;
 }
+
+/** What a draft's form knows that its record does not: which values a
+ *  machine wrote (auto-translate) and no person has touched, and which
+ *  thesaurus labels were created from this form (tagged "New"). */
+export interface DraftMarks {
+  machineTitles: Partial<Record<Language, boolean>>;
+  machineFields: Record<string, Partial<Record<Language, boolean>>>;
+  freshLabels: string[];
+}
+/** The marks of a draft that was put aside for a child, for the form that
+ *  mounts again when the child ends: it seeds itself from them, alongside
+ *  the values, connections, titles and files. */
+export const draftMarksAtom = atom<({ id: string } & DraftMarks) | null>(null);
 
 /** The open draft's title as its form holds it now (the mirror's entity
  *  keeps the title the draft opened with): the Create entity modal names the
@@ -741,6 +756,7 @@ export const openChildDraftAtom = atom(
         titles: Record<Language, string>;
         connections: Record<string, string[]>;
         dirty: boolean;
+        marks?: DraftMarks;
       };
       child: { typeId: string; title: string; corpus: Corpus };
     },
@@ -761,6 +777,7 @@ export const openChildDraftAtom = atom(
         titles: held.titles,
         files: get(draftFilesAtom)?.id === parent.id ? get(draftFilesAtom) : null,
         touched: held.dirty || get(draftTouchedAtom) === parent.id,
+        ...(held.marks ? { marks: held.marks } : {}),
       };
     } else if (get(draftEntityIdAtom)) return null;
     // Asked from an existing entity's form: that form's pane is the origin.
@@ -796,6 +813,7 @@ export const closeChildDraftAtom = atom(null, (get, set, { linked = null }: { li
     set(draftFilesAtom, parent.files ?? null);
     set(draftTitlesAtom, parent.titles ? { id: parent.id, titles: parent.titles } : null);
     set(draftTouchedAtom, parent.touched ? parent.id : null);
+    set(draftMarksAtom, parent.marks ? { id: parent.id, ...parent.marks } : null);
   } else {
     setDraftMirror(null);
     set(draftEntityIdAtom, null);
@@ -822,6 +840,7 @@ export const discardDraftStackAtom = atom(null, (_get, set) => {
   set(draftFilesAtom, null);
   set(draftTitlesAtom, null);
   set(draftTouchedAtom, null);
+  set(draftMarksAtom, null);
   set(draftVersionAtom, (v) => v + 1);
 });
 
