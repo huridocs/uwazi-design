@@ -18,7 +18,7 @@ import {
   countBySeverity,
   type ValidationIssue,
 } from "../utils/validation";
-import { discardChangesMessage, discardChangesPrompt, discardNewEntityMessage, discardNewEntityPrompt, fieldIssue, hasValue, requiredLabel, requiredNames } from "../utils/createRules";
+import { discardChangesMessage, discardChangesPrompt, discardNewEntityMessage, discardNewEntityPrompt, savedChildrenNote, fieldIssue, hasValue, requiredLabel, requiredNames } from "../utils/createRules";
 import { fillTargetAtom, fillRequestAtom } from "../atoms/fillTarget";
 import { ListeningChip } from "../components/metadata/ListeningChip";
 import { MultiLanguageField } from "../components/metadata/MultiLanguageField";
@@ -52,7 +52,7 @@ import type { Corpus } from "../data/entityChanges";
 import type { ThesaurusValue } from "../data/settings";
 import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
-import { draftMarksAtom, draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
+import { draftSavedChildrenAtom, draftMarksAtom, draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
 import { templateMirror } from "../data/templates/mirror";
 import { corpusTypes } from "../atoms/dataSource";
@@ -1028,13 +1028,20 @@ function EntityEditBody({
    *  holds and which files. An untouched draft closes without asking. */
   // An edit names the record as saved and how many values go (UX audit M1).
   const discardPrompt = draft ? discardNewEntityPrompt(template?.name) : discardChangesPrompt(initialTitles[language]);
+  // Entities already saved from this draft's relationship fields outlive it.
+  const savedChildren = useAtomValue(draftSavedChildrenAtom)[focusedId];
   const discardMessage = draft
-    ? discardNewEntityMessage({
-        templateName: template?.name,
-        title,
-        values: (title.trim() ? 1 : 0) + scalarEditable.filter((f) => hasValue(f)).length + (fields.some((f) => f.id === "description" && hasValue(f)) ? 1 : 0),
-        files: orderDraftFiles(draftFiles).map((f) => f.file.name),
-      })
+    ? [
+        discardNewEntityMessage({
+          templateName: template?.name,
+          title,
+          values: (title.trim() ? 1 : 0) + scalarEditable.filter((f) => hasValue(f)).length + (fields.some((f) => f.id === "description" && hasValue(f)) ? 1 : 0),
+          files: orderDraftFiles(draftFiles).map((f) => f.file.name),
+        }),
+        savedChildrenNote((savedChildren ?? []).map((c) => c.title)),
+      ]
+        .filter(Boolean)
+        .join(" ")
     : discardChangesMessage(changedValues);
   useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage, draft ? focusedId : undefined);
   const [confirmCancel, setConfirmCancel] = useState(false);

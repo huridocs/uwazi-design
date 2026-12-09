@@ -245,6 +245,9 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
         : prev,
     );
     set(draftUnlinkRequestAtom, { ids: op.ids, nonce: ++unlinkNonce });
+    set(draftSavedChildrenAtom, (prev) =>
+      Object.fromEntries(Object.entries(prev).map(([k, list]) => [k, list.filter((c) => !gone.has(c.id))])),
+    );
     if (op.ownRefIds?.length) {
       const own = new Set(op.ownRefIds);
       set(referencesAtom, (prev) => prev.filter((r) => !own.has(r.id)));
@@ -701,6 +704,11 @@ export interface DraftMarks {
  *  the values, connections, titles and files. */
 export const draftMarksAtom = atom<({ id: string } & DraftMarks) | null>(null);
 
+/** The entities saved from each open draft's relationship fields, by draft
+ *  id: discarding that draft leaves them in the collection unlinked, and
+ *  its discard question says so. An Undo of one takes it out. */
+export const draftSavedChildrenAtom = atom<Record<string, { id: string; title: string }[]>>({});
+
 /** The open draft's title as its form holds it now (the mirror's entity
  *  keeps the title the draft opened with): the Create entity modal names the
  *  layer by it. Written by the form, a beat after typing stops. */
@@ -821,6 +829,13 @@ export const closeChildDraftAtom = atom(null, (get, set, { linked = null }: { li
     set(draftTouchedAtom, null);
   }
   set(draftVersionAtom, (v) => v + 1);
+  if (parent?.kind === "draft" && linked)
+    set(draftSavedChildrenAtom, (prev) => ({
+      ...prev,
+      [parent.id]: [...(prev[parent.id] ?? []), { id: linked, title: getEntity(linked)?.title ?? "" }],
+    }));
+  // With no draft left, nothing can be discarded over what was saved.
+  if (parent?.kind !== "draft") set(draftSavedChildrenAtom, {});
   if (parent)
     set(draftLinkRequestAtom, {
       sessionId: parent.waiting.sessionId,
@@ -841,6 +856,7 @@ export const discardDraftStackAtom = atom(null, (_get, set) => {
   set(draftTitlesAtom, null);
   set(draftTouchedAtom, null);
   set(draftMarksAtom, null);
+  set(draftSavedChildrenAtom, {});
   set(draftVersionAtom, (v) => v + 1);
 });
 

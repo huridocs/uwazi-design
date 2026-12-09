@@ -194,3 +194,18 @@ export function discardNewEntityMessage({
   ].filter(Boolean);
   return lost.length ? `${who} has not been saved. Its ${lost.join(" and ")} will be\u00a0lost.` : `${who} has not been saved.`;
 }
+
+/** What a discarded draft leaves behind: the entities saved from its
+ *  relationship fields, which stay in the collection without the link the
+ *  draft would have given them. "Ana Ministerio was saved and stays in the
+ *  collection, not linked." Two are named and the rest counted. Empty when
+ *  there are none. */
+export function savedChildrenNote(titles: string[]): string {
+  if (!titles.length) return "";
+  const named = titles.slice(0, 2).map((t) => t.trim() || "An untitled entity");
+  const rest = titles.length - named.length;
+  const who = rest > 0 ? `${named.join(", ")} and ${rest} more` : named.join(" and ");
+  return titles.length === 1
+    ? `${who} was saved and stays in the collection, not\u00a0linked.`
+    : `${who} were saved and stay in the collection, not\u00a0linked.`;
+}
