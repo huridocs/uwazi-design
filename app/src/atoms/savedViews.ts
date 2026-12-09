@@ -13,6 +13,8 @@ import {
   libraryContentFiltersAtom,
   libraryContentModeAtom,
   libraryStatusFiltersAtom,
+  librarySetAsideAtom,
+  clearLibraryFiltersAtom,
   libraryPermissionFiltersAtom,
   libraryCountryFiltersAtom,
   libraryDescriptorFiltersAtom,
@@ -257,6 +259,25 @@ export const applyLibrarySnapshotAtom = atom(null, (get, set, s: LibrarySnapshot
     // A link opened before signing in waits behind the login screen.
     if (get(appViewAtom) !== "login") set(appViewAtom, "library");
   });
+});
+
+/** The readout's "Show" for records created this session that the search or
+ *  the filters leave out: the search and filters are set aside (kept in
+ *  `librarySetAsideAtom`, nothing is lost) and the Status facet's "Created
+ *  this session" is ticked, so the list is those records. */
+export const showSessionCreatedAtom = atom(null, (get, set) => {
+  const kept = get(librarySetAsideAtom) ?? captureLibrarySnapshot(get);
+  set(clearLibraryFiltersAtom);
+  set(libraryStatusFiltersAtom, { session: true });
+  set(librarySetAsideAtom, kept);
+});
+
+/** "Back": the search and filters as they were before "Show". */
+export const restoreSetAsideAtom = atom(null, (get, set) => {
+  const kept = get(librarySetAsideAtom);
+  if (!kept) return;
+  set(librarySetAsideAtom, null);
+  writeSnapshot(get, set, kept);
 });
 
 /** How many facet values a snapshot ticks (the search not counted), the same

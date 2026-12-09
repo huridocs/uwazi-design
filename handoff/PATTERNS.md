@@ -852,7 +852,8 @@ notifications. Files keep uploading while the rows are reviewed. Nothing typed
 is lost without a question.
 
 **After a run.** One notification ("13 entities created", what else was
-created, rows left) with Show them and Undo, and a line stating Undo's scope:
+created, rows left) with Show them and Undo (and Show incomplete, the batch ANDed
+with Incomplete, when the run made incomplete entities), and a line stating Undo's scope:
 until one is edited, linked or published. Undo returns the rows to the draft.
 
 **Status chips** use the semantic colours: Ready green, Incomplete vellum, "N to fix" amber,

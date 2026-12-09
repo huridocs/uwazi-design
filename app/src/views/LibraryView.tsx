@@ -92,6 +92,7 @@ import {
   librarySortInMenuAtom,
   libraryViewInMenuAtom,
   libraryStatusFiltersAtom,
+  librarySetAsideAtom,
   libraryThumbFrameAtom,
   libraryThumbSizeAtom,
   libraryCardColumnsAtom,
@@ -169,6 +170,9 @@ import { logSearchAtom } from "../atoms/savedViews";
 import { LibraryDisplayMenu } from "../components/library/LibraryDisplayMenu";
 import { SavedViewsMenu } from "../components/library/SavedViewsMenu";
 import { ActiveSearchChip } from "../components/library/ActiveSearchChip";
+import { compareDateAdded, createdThisSession } from "../utils/createdThisSession";
+import { ReadoutAction } from "../components/library/ReadoutAction";
+import { restoreSetAsideAtom, showSessionCreatedAtom } from "../atoms/savedViews";
 import { ActiveFiltersButton } from "../components/library/ActiveFiltersButton";
 import { DataTable, type Column } from "../components/shared/DataTable";
 import { HighlightedText, SearchMarkProvider } from "../components/shared/HighlightedText";
@@ -815,6 +819,7 @@ export function LibraryView() {
   const wantPublished = !!statusFilters.published;
   const wantRestricted = !!statusFilters.restricted;
   const wantIncomplete = !!statusFilters.incomplete;
+  const wantSession = !!statusFilters.session;
   // The Status facet's Batch values (`atoms/batchEntry.ts`), as one string
   // so the memos below can depend on it.
   const batchKey = Object.keys(statusFilters)
@@ -911,6 +916,7 @@ export function LibraryView() {
       wantRestricted,
       wantIncomplete,
       batchIds: batchKey ? batchKey.split(",") : [],
+      wantSession,
       countries: activeCountries,
       countryMode,
       countryCarriers: countryCarriersOf(entities, dataSource, language),
@@ -943,6 +949,7 @@ export function LibraryView() {
       wantPublished,
       wantRestricted,
       wantIncomplete,
+      wantSession,
       batchKey,
       entities,
       activeCountries.join(","),
@@ -977,6 +984,7 @@ export function LibraryView() {
     wantPublished,
     wantRestricted,
     wantIncomplete,
+    wantSession,
     batchKey,
     activeCountries.join(","),
     countryMode,
@@ -1089,7 +1097,7 @@ export function LibraryView() {
             break;
           }
           // recent / date
-          r = (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+          r = compareDateAdded(a, b);
       }
       return sortDir === "asc" ? r : -r;
     };
@@ -1109,7 +1117,7 @@ export function LibraryView() {
     return [...list].sort(cmp);
     // `cejilReady`: once the corpus loads, full-text blobs go empty→real, so the
     // filtered set must recompute to surface document-body-only matches.
-  }, [entities, matchTypeBase, categoriesOf, scoreOf, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, fromMs, toMs, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, sort, sortDir, countByEntity, searchIndex, cejilReady, matchTypes, searchScope, searchMatch]);
+  }, [entities, matchTypeBase, categoriesOf, scoreOf, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, wantSession, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, fromMs, toMs, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, sort, sortDir, countByEntity, searchIndex, cejilReady, matchTypes, searchScope, searchMatch]);
   // With no result, the switches that would bring some back (`ZeroResults`,
   // in Results, Cards and List). Counted only while the result is empty: with a
   // query, before the match-type chips narrow it; without one, the filters.
@@ -1136,6 +1144,23 @@ export function LibraryView() {
     () => (mapBounds ? unbounded.filter((e) => entityInMapBounds(e, mapBounds)) : unbounded),
     [unbounded, mapBounds],
   );
+  // Records created this session that the list leaves out: what the readout's
+  // "N new entities hidden · Show" counts. No pass at all until one exists.
+  const sessionCreated = useMemo(() => entities.filter(createdThisSession), [entities]);
+  const newHidden = useMemo(() => {
+    if (!sessionCreated.length || filtered.length === entities.length) return 0;
+    const listed = new Set(filtered.map((e) => e.id));
+    return sessionCreated.filter((e) => !listed.has(e.id)).length;
+  }, [sessionCreated, filtered, entities.length]);
+  const [setAside, setSetAside] = useAtom(librarySetAsideAtom);
+  const showSessionCreated = useSetAtom(showSessionCreatedAtom);
+  const restoreSetAside = useSetAtom(restoreSetAsideAtom);
+  // What "Show" set aside is kept only while its Status value stays ticked.
+  useEffect(() => {
+    if (setAside && !wantSession) setSetAside(null);
+  }, [setAside, wantSession, setSetAside]);
+  // New rows print their day where the collection's own rows print theirs.
+  const datesPrecise = useMemo(() => entities.some((e) => !e.intake && !!e.datePrecision), [entities]);
   // Split's Export CSV reads both panes' sets.
   const paneResults = splitFooter?.results;
   useEffect(() => {
@@ -1203,7 +1228,7 @@ export function LibraryView() {
             entities.filter((e) => matchesAll(e, boundedState, "date")),
           )
         : [],
-    [entities, mapBounds, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, showBrush, searchScope, searchMatch],
+    [entities, mapBounds, dataSource, activeTypeIds.join(","), hasDocOnly, wantPublished, wantRestricted, wantIncomplete, wantSession, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, showBrush, searchScope, searchMatch],
   );
   // …and the Lanes grid drops the template facet too, so drilling into one lane
   // doesn't shrink the grid to that single lane.
@@ -1214,7 +1239,7 @@ export function LibraryView() {
             entities.filter((e) => matchesAll(e, { ...filterState, typeIds: [] }, "date")),
           )
         : [],
-    [entities, dataSource, hasDocOnly, wantPublished, wantRestricted, wantIncomplete, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, viewMode, cejilLoading, searchScope, searchMatch],
+    [entities, dataSource, hasDocOnly, wantPublished, wantRestricted, wantIncomplete, wantSession, batchKey, statusActive, activeCountries.join(","), countryMode, activeDescriptors.join(","), descriptorMode, inheritedKey, rangesKey, groups, chainKey, contentKey, activeChains, language, q, searchIndex, viewMode, cejilLoading, searchScope, searchMatch],
   );
 
   /* Thumbnail Auto reads how many of these results can draw a preview. A layout
@@ -1617,6 +1642,7 @@ export function LibraryView() {
     [hasQuery, fieldColumns, dataSource],
   );
   const tableColumns = buildListColumns(listSpecs, listColumnOn, {
+    datesPrecise,
     query,
     language,
     connectionsOf: (e) => countByEntity.get(e.id) ?? 0,
@@ -1633,31 +1659,83 @@ export function LibraryView() {
 
   /** The masthead readout's sentence — in the row's fixed slot where the row
    *  can hold it, on its own line under the row where it can't. */
-  const readoutContent =
-    !cejilLoading &&
-    (hasQuery ? (
+  /** Records created this session that the search or the filters leave out
+   *  (or, once "Show" set those aside, the way back): the readout's one
+   *  action, at the end of its sentence. */
+  // Show and Back replace each other; the one that mounts next takes the
+  // focus the pressed one held, within a moment of the press.
+  const readoutFocusUntil = useRef(0);
+  const holdReadoutFocus = () => {
+    readoutFocusUntil.current = Date.now() + 2000;
+  };
+  const takeReadoutFocus = () => {
+    const take = Date.now() < readoutFocusUntil.current;
+    readoutFocusUntil.current = 0;
+    return take;
+  };
+  const readoutAction = (inline: boolean) =>
+    setAside && wantSession ? (
+      <ReadoutAction
+        part="set-aside-back"
+        action={setAside.query ? "Back to search" : "Back to filters"}
+        label="Back to the search and filters as they were"
+        onClick={() => {
+          holdReadoutFocus();
+          restoreSetAside();
+        }}
+        takeFocus={takeReadoutFocus}
+      />
+    ) : newHidden > 0 ? (
+      <ReadoutAction
+        part="new-hidden"
+        // The slot has no room for the noun beside the figures.
+        fact={`${newHidden.toLocaleString()} new ${inline ? "" : newHidden === 1 ? "entity " : "entities "}hidden`}
+        action="Show"
+        label={`${newHidden.toLocaleString()} ${newHidden === 1 ? "entity" : "entities"} created this session ${newHidden === 1 ? "is" : "are"} hidden by the search or the filters. Show ${newHidden === 1 ? "it" : "them"}`}
+        onClick={() => {
+          holdReadoutFocus();
+          showSessionCreated();
+        }}
+        takeFocus={takeReadoutFocus}
+      />
+    ) : null;
+  /** The 15rem slot holds the action beside the figures only: there the
+   *  sentence drops its noun and the query chip (the search box still shows
+   *  the query). On its own line the sentence stays whole. */
+  const readoutContent = (inline: boolean) => {
+    const action = readoutAction(inline);
+    const brief = inline && !!action;
+    return (
+      !cejilLoading &&
+      (hasQuery ? (
         <>
-          <span dir="ltr" className="shrink-0 whitespace-nowrap">
+          <span dir="ltr" className={brief ? "min-w-0 truncate" : "shrink-0 whitespace-nowrap"}>
             {filtered.length.toLocaleString()}
             {filtered.length !== matchTypeBase.length && (
               <> of {matchTypeBase.length.toLocaleString()}</>
             )}{" "}
             {matchTypeBase.length === 1 ? "result" : "results"}
-            {viewMode !== "results" && " for"}
+            {viewMode !== "results" && !brief && " for"}
           </span>
           {/* Adv. Search shows the query in the field and its bar's term
               chips; a third copy here would only repeat it. */}
-          {viewMode !== "results" && <ActiveSearchChip className="min-w-0" />}
+          {viewMode !== "results" && !brief && <ActiveSearchChip className="min-w-0" />}
+          {action}
         </>
       ) : (
-        <span dir="ltr" className="truncate">
-          {filtered.length.toLocaleString()}
-          {filtered.length !== entities.length && (
-            <> of {entities.length.toLocaleString()}</>
-          )}{" "}
-          {entities.length === 1 ? "entity" : "entities"}
-        </span>
-      ));
+        <>
+          <span dir="ltr" className="truncate">
+            {filtered.length.toLocaleString()}
+            {filtered.length !== entities.length && (
+              <> of {entities.length.toLocaleString()}</>
+            )}
+            {!(brief && filtered.length !== entities.length) && <> {entities.length === 1 ? "entity" : "entities"}</>}
+          </span>
+          {action}
+        </>
+      ))
+    );
+  };
 
   /** What a screen reader hears: the count once a search settles, not on each
    *  keystroke. Empty while results compute and when no search runs. */
@@ -1973,7 +2051,7 @@ export function LibraryView() {
                 searchPending ? "opacity-60" : "opacity-100"
               }`}
           >
-            {readoutContent}
+            {readoutContent(true)}
           </span>
         )}
         {/* Arrange: sort and view, one group. Sort can move to the Display
@@ -2062,7 +2140,7 @@ export function LibraryView() {
           className={`mt-2 h-6 flex items-center gap-1.5 min-w-0 text-meta tabular-nums text-ink-tertiary
             transition-opacity ${searchPending ? "opacity-60" : "opacity-100"}`}
         >
-          {readoutContent}
+          {readoutContent(false)}
         </p>
       )}
       {/* Past the results: the next stops after the masthead (UX audit H5).

@@ -38,6 +38,10 @@ export interface ListCellContext {
    *  the view's select handler and its per-row "what does this row already
    *  mark?" set, both of which live there. So the view hands the cell in. */
   renderMatch: (e: Entity) => ReactNode;
+  /** The collection's own records print their dates more precisely than the
+   *  year (`Entity.datePrecision`). A record created in this session carries
+   *  no precision of its own: it then prints its day, as the rows around it. */
+  datesPrecise?: boolean;
 }
 
 /** Track widths by what a column holds. Fixed tracks, so a column never
@@ -169,15 +173,18 @@ export const LIST_COLUMNS: ListColumnSpec[] = [
     sortKey: "recent",
     // The year, unless the corpus says how precisely the date is known; then
     // as precisely as that, in the collection's date format.
-    cell: (e) => (
-      <span data-part="date" className="text-ink-tertiary tabular-nums">
-        {e.createdAt
-          ? e.datePrecision
-            ? formatAtPrecision(new Date(e.createdAt), e.datePrecision)
-            : new Date(e.createdAt).getUTCFullYear()
-          : "—"}
-      </span>
-    ),
+    cell: (e, ctx) => {
+      const precision = e.datePrecision ?? (e.intake && ctx.datesPrecise ? "day" : undefined);
+      return (
+        <span data-part="date" className="text-ink-tertiary tabular-nums">
+          {e.createdAt
+            ? precision
+              ? formatAtPrecision(new Date(e.createdAt), precision)
+              : new Date(e.createdAt).getUTCFullYear()
+            : "—"}
+        </span>
+      );
+    },
   },
   {
     // The Vegas recordings' and moments' wall-clock time, to the second where

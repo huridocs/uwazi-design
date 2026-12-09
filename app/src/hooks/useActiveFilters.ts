@@ -169,7 +169,9 @@ export function useActiveFilters(): ActiveFilter[] {
               ? "Published"
               : id === "incomplete"
                 ? "Incomplete"
-                : "Restricted",
+                : id === "session"
+                  ? "Created this session"
+                  : "Restricted",
           remove: drop(setStatusFilters, id),
           facetKey: "status",
         });

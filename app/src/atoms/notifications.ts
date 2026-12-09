@@ -48,7 +48,7 @@ export interface NotificationAction {
    *  `open`: opens an entity (`ref` is its id). `batch-show`: the Library
    *  filtered to a Batch entry run (`ref` is its batch id). `batch-resume`,
    *  `batch-discard`: the kept batch draft (`atoms/batchEntry.ts`). */
-  kind: "undo" | "settings-undo" | "uploads" | "open" | "batch-show" | "batch-resume" | "batch-discard";
+  kind: "undo" | "settings-undo" | "uploads" | "open" | "batch-show" | "batch-show-incomplete" | "batch-resume" | "batch-discard";
   ref: string;
 }
 

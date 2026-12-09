@@ -15,6 +15,7 @@ import {
 } from "./dataSource";
 import { collectionSettings, type DefaultLibraryView } from "./settingsSingletons";
 import { languageAtom } from "./language";
+import type { LibrarySnapshot } from "./savedViews";
 import { breakpointAtom } from "./viewport";
 import { libraryLayoutAtom, librarySyncFiltersAtom } from "./session";
 import { propertyColumns } from "../utils/entityFields";
@@ -216,6 +217,10 @@ export const libraryContentModeAtom = atom<"AND" | "OR">("OR");
 
 /** Publishing-status facet: keys "published" / "restricted". */
 export const libraryStatusFiltersAtom = atom<Record<string, boolean>>({});
+/** The search and filters the readout's "Show" set aside to list the records
+ *  created this session (`atoms/savedViews.ts`, `showSessionCreatedAtom`),
+ *  kept so "Back" can restore them. Null when nothing is set aside. */
+export const librarySetAsideAtom = atom<LibrarySnapshot | null>(null);
 
 /** Permissions facet (Uwazi v1's "Permissions" filter): keys are
  *  `read:<member id>` ("Shared as viewer") and `write:<member id>` ("Shared as
@@ -1591,6 +1596,7 @@ export const libraryFilterSetAtoms = [
 
 export const libraryPaneScopedAtoms = [
   libraryPaneSideAtom,
+  librarySetAsideAtom,
   libraryPaneEntityOpenAtom,
   // Search
   libraryQueryAtom,

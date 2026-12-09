@@ -147,6 +147,7 @@ import { PlayMark } from "../components/shared/PlayMark";
 import { entityTypes as catalogEntityTypes } from "../data/entities";
 import { TemplateSelect } from "../components/shared/TemplateSelect";
 import { FormOutline } from "../components/metadata/FormOutline";
+import { ReadoutAction } from "../components/library/ReadoutAction";
 
 function CatalogTemplateSelect() {
   const [value, setValue] = useState(catalogEntityTypes[0].id);
@@ -925,6 +926,19 @@ sendFill(selection.text);                                    // commits, then di
                         { id: "date", label: "Date of judgment", required: true, filled: false },
                       ]}
                     />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="ev-readout-action" ref={reg("ev-readout-action")}>
+                <CatalogEntry
+                  name="ReadoutAction"
+                  description="A fact and the one thing to do about it, in the Library masthead's readout slot. It is a filter chip's height, so the slot keeps its height. The Library uses it for records created this session that the search or the filters leave out (Show), and for the way back (Back to search)."
+                  code={`<ReadoutAction part="new-hidden" fact="3 new entities hidden" action="Show" label="…" onClick={show} />`}
+                >
+                  <div className="flex items-center gap-3 text-meta text-ink-tertiary">
+                    <ReadoutAction part="new-hidden" fact="3 new entities hidden" action="Show" label="3 entities created this session are hidden by the search or the filters. Show them" onClick={() => {}} />
+                    <ReadoutAction part="set-aside-back" action="Back to search" label="Back to the search and filters as they were" onClick={() => {}} />
                   </div>
                 </CatalogEntry>
               </div>

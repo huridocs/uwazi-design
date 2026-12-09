@@ -310,11 +310,14 @@ export const importFinishAtom = atom(null, (get, set, { id, outcome }: { id: str
       {
         id: `n-${p.batchId}`,
         kind: failed || outcome !== "completed" ? ("warning" as const) : ("success" as const),
-        title: rows || !p.updated.length ? `${plural(rows, "entity", "entities")} created` : `${plural(p.updated.length, "entity", "entities")} updated`,
+        title: p.incomplete
+          ? `${rows.toLocaleString()} created, ${p.incomplete.toLocaleString()} incomplete`
+          : rows || !p.updated.length
+            ? `${plural(rows, "entity", "entities")} created`
+            : `${plural(p.updated.length, "entity", "entities")} updated`,
         detail: [
           `${rows ? `${rows.toLocaleString()} ${typeName}` : "None created"} from ${p.filename}${how}.`,
           p.updated.length ? `${plural(p.updated.length, "row")} updated an existing entity.` : "",
-          p.incomplete ? `${p.incomplete.toLocaleString()} ${p.incomplete === 1 ? "is" : "are"} Incomplete.` : "",
           p.related.length ? `Also created: ${plural(p.related.length, "related entity", "related entities")}.` : "",
           p.values.length ? `${plural(p.values.length, "thesaurus value")} added.` : "",
           failed ? `${plural(failed, "row")} failed: open the import to fix ${failed === 1 ? "it" : "them"}.` : "",
@@ -324,7 +327,7 @@ export const importFinishAtom = atom(null, (get, set, { id, outcome }: { id: str
         note: ref ? `Undo removes ${p.created.length === 1 ? "it" : "all of them"}. It works until one is edited, linked or published.${p.updated.length ? " Updated entities keep their new values." : ""}` : undefined,
         time: Date.now(),
         read: false,
-        actions: [{ label: "Show them", kind: "batch-show" as const, ref: p.batchId }, ...(ref ? [{ label: "Undo", kind: "undo" as const, ref }] : [])],
+        actions: [{ label: "Show them", kind: "batch-show" as const, ref: p.batchId }, ...(p.incomplete ? [{ label: "Show incomplete", kind: "batch-show-incomplete" as const, ref: p.batchId }] : []), ...(ref ? [{ label: "Undo", kind: "undo" as const, ref }] : [])],
       },
       ...prev.filter((x) => x.id !== `n-${p.batchId}`),
     ]);

@@ -778,7 +778,6 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   const detail = [
     `${byTemplateText(record.counts) || "None created"}, ${sourceText(record.source)}.`,
     record.updated ? `${plural(record.updated, "row")} updated an existing entity.` : "",
-    record.incomplete ? `${record.incomplete.toLocaleString()} ${record.incomplete === 1 ? "is" : "are"} Incomplete.` : "",
     relatedLine(record),
     valuesLine(record),
     left ? `${plural(left, "row")} ${left === 1 ? "is" : "are"} still in ${d.list ? "the upload" : "batch entry"}.` : "",
@@ -789,13 +788,20 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     {
       id: `n-${batchId}`,
       kind: "success",
-      title: n || !record.updated ? `${plural(n, "entity", "entities")} created` : `${plural(record.updated, "entity", "entities")} updated`,
+      // "13 created, 2 incomplete": the count to act on sits in the title,
+      // beside the action that lists them.
+      title: record.incomplete
+        ? `${n.toLocaleString()} created, ${record.incomplete.toLocaleString()} incomplete`
+        : n || !record.updated
+          ? `${plural(n, "entity", "entities")} created`
+          : `${plural(record.updated, "entity", "entities")} updated`,
       detail,
       note: `Undo removes ${n === 1 && !record.related.length ? "it" : n ? "all of them" : "nothing"}. It works until one is edited, linked or published.${record.updated ? " Updated entities keep their new values." : ""}`,
       time: Date.now(),
       read: false,
       actions: [
         { label: "Show them", kind: "batch-show", ref: batchId },
+        ...(record.incomplete ? [{ label: "Show incomplete", kind: "batch-show-incomplete" as const, ref: batchId }] : []),
         { label: "Undo", kind: "undo", ref },
       ],
     },
@@ -956,6 +962,13 @@ export const showBatchAtom = atom(null, (get, set, batchId: string) => {
   set(appViewAtom, "library");
   set(clearLibraryFiltersAtom);
   set(libraryStatusFiltersAtom, { [`batch:${batchId}`]: true });
+});
+
+/** Show incomplete: the batch's records that still miss a required value,
+ *  the Status facet's Incomplete ANDed with the Batch value. */
+export const showBatchIncompleteAtom = atom(null, (_get, set, batchId: string) => {
+  set(showBatchAtom, batchId);
+  set(libraryStatusFiltersAtom, { [`batch:${batchId}`]: true, incomplete: true });
 });
 
 /** The batches the Status facet lists for the collection shown: the session's

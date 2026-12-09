@@ -1,4 +1,4 @@
-import { batchDraftsAtom, batchRecordsAtom, batchUndoneAtom, discardBatchAtom, resumeBatchAtom, showBatchAtom } from "../../atoms/batchEntry";
+import { batchDraftsAtom, batchRecordsAtom, batchUndoneAtom, discardBatchAtom, resumeBatchAtom, showBatchAtom, showBatchIncompleteAtom } from "../../atoms/batchEntry";
 import { useEffect, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
@@ -480,8 +480,10 @@ function NotifCard({
 
           {/* Footer: actions + timestamp */}
           <div className="mt-1.5 flex items-center gap-2">
-            <time data-part="time" dateTime={new Date(n.time).toISOString()} className="text-meta text-ink-tertiary">{fmtTime(n.time, now)}</time>
-            <div className="ms-auto flex items-center gap-1">
+            <time data-part="time" dateTime={new Date(n.time).toISOString()} className="shrink-0 whitespace-nowrap text-meta text-ink-tertiary">{fmtTime(n.time, now)}</time>
+            {/* Three actions (Show them, Show incomplete, Undo) can pass the
+                card's width: the row wraps, a button's label never does. */}
+            <div className="ms-auto min-w-0 flex flex-wrap items-center justify-end gap-1">
               {(n.actions ?? (n.action ? [n.action] : [])).map((a) => (
                 <NotifAction key={`${a.kind}:${a.ref}`} action={a} />
               ))}
@@ -527,7 +529,7 @@ function NotifCard({
 function NotifAction({ action }: { action: NotificationAction }) {
   if (action.kind === "uploads") return <UploadsAction action={action} />;
   if (action.kind === "open") return <OpenAction action={action} />;
-  if (action.kind === "batch-show" || action.kind === "batch-resume" || action.kind === "batch-discard") return <BatchAction action={action} />;
+  if (action.kind === "batch-show" || action.kind === "batch-show-incomplete" || action.kind === "batch-resume" || action.kind === "batch-discard") return <BatchAction action={action} />;
   return <UndoAction action={action} />;
 }
 
@@ -546,7 +548,8 @@ function BatchAction({ action }: { action: NotificationAction }) {
   const show = useSetAtom(showBatchAtom);
   const resume = useSetAtom(resumeBatchAtom);
   const discard = useSetAtom(discardBatchAtom);
-  const isShow = action.kind === "batch-show";
+  const showIncomplete = useSetAtom(showBatchIncompleteAtom);
+  const isShow = action.kind === "batch-show" || action.kind === "batch-show-incomplete";
   const live = isShow ? records.some((r) => r.id === action.ref && !r.undone) : !!draft;
   const reason = isShow ? "This batch was undone" : "The draft is no longer there";
   return (
@@ -561,11 +564,12 @@ function BatchAction({ action }: { action: NotificationAction }) {
           onClick={(e) => {
             e.stopPropagation();
             if (!live) return;
-            if (isShow) show(action.ref);
+            if (action.kind === "batch-show-incomplete") showIncomplete(action.ref);
+            else if (isShow) show(action.ref);
             else if (action.kind === "batch-resume") void resume(corpus);
             else discard(corpus);
           }}
-          className={`touch-target flex items-center gap-1 px-2 h-6 text-meta font-medium text-ink-secondary bg-paper/70 border border-border-soft rounded-md transition-colors ${
+          className={`touch-target flex items-center gap-1 px-2 h-6 shrink-0 whitespace-nowrap text-meta font-medium text-ink-secondary bg-paper/70 border border-border-soft rounded-md transition-colors ${
             live ? "hover:bg-paper cursor-pointer" : "opacity-50 cursor-not-allowed"
           }`}
         >

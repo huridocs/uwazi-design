@@ -255,7 +255,8 @@ Part 5 (the Create menu, the modal and the grid).
     shared manifest on every save. Pruning keeps every collection's draft files. Reset demo data
     discards every staged item and file.
   - A run is one batch record (`batchRecordsAtom`): every entity's `intake.batch.id`, one
-    notification ("13 entities created", what else was created, rows left; Show them and Undo;
+    notification ("13 entities created", or "13 created, 2 incomplete" with Show incomplete when
+    the run made incomplete ones; what else was created, rows left; Show them and Undo;
     `Notification.note` states Undo's scope) and one Activity log entry whose detail lists
     Source, Entities, Also created, Files, Undo's state and a "Rows not created" table. A later
     run of the same draft joins the record while its Undo is the current one. Show them

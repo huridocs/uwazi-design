@@ -220,6 +220,31 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
 - Ending a search always goes through `clearLibrarySearchAtom`. The masthead readout beside the
   search box holds the result count and `ActiveSearchChip`. The only other place the total
   appears is the pagination range, which says which part of that same filtered total is shown.
+- Records created this session (`utils/createdThisSession.ts`: `intake.createdAt` at or after
+  the session's start, kept in sessionStorage). The Library's rule stays: the search and the
+  filters decide what is listed. No row is injected and no row carries a "new" mark.
+  - Readout: when the list leaves out records created this session, the readout ends with
+    `ReadoutAction` "1 new entity hidden · Show". In the 15rem slot it reads "1 new hidden ·
+    Show" and the sentence gives up its noun and the query chip ("10 results", "92 of 107");
+    on the readout's own line (phones, narrow panes) the sentence stays whole. The button is a
+    filter chip's height, so the slot does not change height.
+  - Show (`showSessionCreatedAtom`) sets the search and every filter aside
+    (`librarySetAsideAtom`, a `LibrarySnapshot`, per pane) and ticks Status › Created this
+    session, so the list is those records. The readout then offers "Back to search" (or "Back
+    to filters"), which restores the search, the filters and the view as they were
+    (`restoreSetAsideAtom`). Unticking the value by another route drops what was set aside.
+    Focus moves from Show to Back and back.
+  - Status › "Created this session" sits after Incomplete and before the Batch values, is
+    ANDed with the rest of the card as they are, and is listed only while the collection holds
+    such a record (or the value is ticked).
+  - "Date added" breaks ties within a day by `intake.createdAt` (`compareDateAdded`), so the
+    records of one day keep the order they were made in, newest first by default.
+  - The List's Date cell prints a new record's day where the collection's own records carry a
+    `datePrecision` (Nepal), and the year where they do not (the Sample), as its neighbours.
+  - A batch or import that made incomplete records titles its notification "13 created, 2
+    incomplete" and adds "Show incomplete" beside "Show them": the Library on the batch's
+    Status value ANDed with Incomplete, the search and other filters cleared
+    (`showBatchIncompleteAtom`). The card's action row wraps; a button's label does not.
 - Pagination (Cards, List, Adv. Search and the drawer/rail/sheet Results tab; Overview, Map,
   Timeline, Network, Sync and Evidence draw the whole set): `LibraryPagination` sits at the end of the Library footer, where
   `ActionBar` keeps the PDF's page stepper; both draw `Folio` ("‹ 3 / 147 ›", caption type,

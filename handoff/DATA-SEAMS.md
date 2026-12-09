@@ -503,6 +503,18 @@ changes below; the prototype mocks each one.
   required value), "N to fix", Updates, Not created. A run creates the Ready and
   Incomplete rows and leaves the rest in the grid.
 
+### Created this session
+
+The Library's Status facet has "Created this session", and the masthead readout
+counts the records of that set which the search or the filters leave out ("1
+new entity hidden · Show"). The prototype reads `Entity.intake.createdAt`
+against the browser session's start (`app/src/utils/createdThisSession.ts`).
+Uwazi has no session: there the value would be "Created in the last 24 hours",
+from the entity's `creationDate`, and it needs the search to filter on a
+`creationDate` range. "Date added" breaks same-day ties by the same timestamp;
+Uwazi's `creationDate` is already to the millisecond, so its default sort needs
+nothing. A "Created by me" value (the entity's `user`) is not designed.
+
 ### Divergences from Uwazi's CSV import (⚠ decide before porting)
 
 | Prototype | Uwazi | Why |

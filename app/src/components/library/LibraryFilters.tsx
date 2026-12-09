@@ -15,9 +15,10 @@ import {
 } from "../../utils/entityContent";
 import { templatesAtom } from "../../atoms/templates";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
-import { Play, Search, Lock, Globe, X, ChevronRight, Link2, Plus, CircleDashed, Rows3, type LucideIcon } from "lucide-react";
+import { Play, Search, Lock, Globe, X, ChevronRight, Link2, Plus, CircleDashed, Rows3, History, type LucideIcon } from "lucide-react";
 import { libraryBatchesAtom } from "../../atoms/batchEntry";
 import { isIncomplete } from "../../utils/createRules";
+import { createdThisSession } from "../../utils/createdThisSession";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom } from "../../atoms/dataSource";
 import { libraryTemplateFacetsAtom } from "../../atoms/settingsSingletons";
 import { getEntityType } from "../../data/entities";
@@ -269,6 +270,7 @@ export function LibraryFilters() {
       wantRestricted: !!statusFilters.restricted,
       wantIncomplete: !!statusFilters.incomplete,
       batchIds: Object.keys(statusFilters).filter((k) => k.startsWith("batch:") && statusFilters[k]).map((k) => k.slice(6)),
+      wantSession: !!statusFilters.session,
       countries: on(countryFilters),
       countryMode,
       countryCarriers: countryCarriersOf(entities, dataSource, language),
@@ -356,6 +358,10 @@ export function LibraryFilters() {
   const publishedCount = useMemo(() => statusBase.filter((e) => e.published).length, [statusBase]);
   const restrictedCount = statusBase.length - publishedCount;
   const incompleteCount = useMemo(() => statusBase.filter(isIncomplete).length, [statusBase]);
+  // Created this session: listed while the collection holds one (or the value
+  // is ticked), so the row does not come and go with the other facets.
+  const sessionAny = useMemo(() => entities.some(createdThisSession), [entities]);
+  const sessionCount = useMemo(() => (sessionAny ? statusBase.filter(createdThisSession).length : 0), [statusBase, sessionAny]);
   // Batch entry's runs of this session: one Status value each.
   const batches = useAtomValue(libraryBatchesAtom);
   const batchCounts = useMemo(() => {
@@ -676,6 +682,17 @@ export function LibraryFilters() {
             count={incompleteCount}
             bold
           />
+          {/* Every record made in this session, one at a time or in a batch. */}
+          {(sessionAny || !!statusFilters.session) && (
+            <FacetRow
+              checked={!!statusFilters.session}
+              onToggle={() => toggleStatus("session")}
+              label="Created this session"
+              icon={History}
+              count={sessionCount}
+              bold
+            />
+          )}
           {/* A Batch entry run of this session: what "Show them" ticks. */}
           {batches.map((b) => (
             <FacetRow

@@ -4,6 +4,7 @@ import { EMPTY_CONTENT, entityContent, hasContentSelection, matchesContent, regi
 import type { Language } from "../atoms/language";
 import { typeHasDocument } from "../data/entityProfiles";
 import { isIncomplete } from "./createRules";
+import { createdThisSession } from "./createdThisSession";
 import { chains, valueAt, type ChainGraph, type ChainSegment } from "./chainTraversal";
 import {
   entityFullTextBlob,
@@ -256,6 +257,9 @@ export interface LibraryFilterState {
    *  (`Entity.intake.batch.id`). Several ticked are one OR; ANDed with the
    *  rest of the card. */
   batchIds?: string[];
+  /** The Status facet's "Created this session" (`utils/createdThisSession.ts`).
+   *  ANDed with the rest of the card. */
+  wantSession?: boolean;
   countries: string[];
   countryMode: LibraryMatch;
   /** Types that carry a country; read by `none` and `missing`. */
@@ -446,6 +450,7 @@ function withDefaults(s: LibraryFilterState | null | undefined): LibraryFilterSt
     wantRestricted: s.wantRestricted ?? false,
     wantIncomplete: s.wantIncomplete ?? false,
     batchIds: s.batchIds ?? [],
+    wantSession: s.wantSession ?? false,
     countries: s.countries ?? [],
     countryMode: s.countryMode ?? "any",
     countryCarriers: s.countryCarriers,
@@ -520,6 +525,7 @@ function compile(s: LibraryFilterState): FilterNode[] {
     const ids = new Set(s.batchIds);
     leaf("status", (e) => !!e.intake?.batch && ids.has(e.intake.batch.id));
   }
+  if (s.wantSession) leaf("status", createdThisSession);
   if (facetActive(s.countryMode, s.countries.length)) {
     const sel = new Set(s.countries);
     const carriers = s.countryCarriers;
