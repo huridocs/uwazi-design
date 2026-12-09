@@ -2,13 +2,17 @@ import { useId, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { X, Plus, Search, PenLine, Link2, Info } from "lucide-react";
 import { languageAtom } from "../../atoms/language";
-import { entitiesAtom } from "../../atoms/entities";
-import { getEntityType } from "../../data/entities";
+import { corpusEntitiesAtom } from "../../atoms/dataSource";
+import { entityCorpusOf, getEntity, getEntityType } from "../../data/entities";
 import { entityMetadataAtom, makeEntityPropReader } from "../../atoms/entityMetadata";
 import { EntityPill } from "../shared/EntityPill";
 import { InheritedValueTag, MissingValue } from "./InheritedValue";
 import { resolveInheritedValue, type ConnectionColumn } from "../../utils/inheritance";
 import { previewEntityIdAtom } from "../../atoms/entityPreview";
+import { createEntityAtom } from "../../atoms/entityChanges";
+import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
+import { notificationsAtom } from "../../atoms/notifications";
+
 
 /**
  * Edits ONE connection. The connection (`entityIds`) is the editable part;
@@ -38,9 +42,15 @@ export function RelationshipFieldEditor({
   describedBy?: string;
 }) {
   const lang = useAtomValue(languageAtom);
-  const allEntities = useAtomValue(entitiesAtom);
+  const focusedId = useAtomValue(focusedEntityIdAtom);
+  const corpus = entityCorpusOf(focusedId);
+  // The record's own collection with the session's changes, so an entity made
+  // with "New …" is found again (it was the Sample's seed alone).
+  const allEntities = useAtomValue(corpusEntitiesAtom(corpus));
   const getEntityProp = makeEntityPropReader(useAtomValue(entityMetadataAtom));
   const setOverlay = useSetAtom(previewEntityIdAtom);
+  const createEntity = useSetAtom(createEntityAtom);
+  const setNotifications = useSetAtom(notificationsAtom);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const titleId = useId();
@@ -49,6 +59,35 @@ export function RelationshipFieldEditor({
   const candidates = allEntities.filter(
     (e) => e.typeId === targetTypeId && !entityIds.includes(e.id) && e.title.toLowerCase().includes(query.toLowerCase()),
   );
+
+  // A title that names no entity of the template can be created here, as the
+  // Relationships tab's dialog does (UX audit M8): one entity through
+  // `createEntityAtom`, with its Undo in the Beacon, then added to the field.
+  const typed = query.trim();
+  const exact = typed
+    ? allEntities.some((e) => e.typeId === targetTypeId && e.title.trim().toLowerCase() === typed.toLowerCase())
+    : true;
+  const createAndAdd = () => {
+    const { id, ref } = createEntity({
+      corpus,
+      typeId: targetTypeId,
+      title: typed,
+      source: { kind: "reference", fromEntityId: focusedId },
+    });
+    setNotifications((prev) => [
+      {
+        id: `n-create-${Date.now()}`,
+        kind: "success",
+        title: `Created “${typed}” as ${entityHeader}.`,
+        detail: "Undo removes it until it is edited, linked or published.",
+        time: Date.now(),
+        read: false,
+        action: { label: "Undo", kind: "undo" as const, ref },
+      },
+      ...prev,
+    ]);
+    add(id);
+  };
 
   const add = (id: string) => {
     onChange([...entityIds, id]);
@@ -106,7 +145,7 @@ export function RelationshipFieldEditor({
                 </tr>
               ) : (
                 entityIds.map((id) => {
-                  const entity = allEntities.find((e) => e.id === id);
+                  const entity = allEntities.find((e) => e.id === id) ?? getEntity(id);
                   return (
                     <tr key={id} data-part="row" className="border-t border-border/40 hover:bg-warm/30 transition-colors">
                       <td className="py-1.5 px-3 align-middle">
@@ -186,7 +225,7 @@ export function RelationshipFieldEditor({
             <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none" />
           </div>
           <div className="max-h-[11.25rem] overflow-auto">
-            {candidates.length === 0 ? (
+            {candidates.length === 0 && exact ? (
               <div className="px-3 py-2 text-xs text-ink-tertiary">No matching entities.</div>
             ) : (
               candidates.map((e) => (
@@ -200,6 +239,19 @@ export function RelationshipFieldEditor({
                   <EntityPill typeId={e.typeId} label={e.title} />
                 </button>
               ))
+            )}
+            {!exact && (
+              <button
+                type="button"
+                data-part="create"
+                onClick={createAndAdd}
+                className="flex items-center gap-2 w-full px-3 py-2 text-start text-xs text-ink-secondary hover:bg-warm hover:text-ink transition-colors border-t border-border/40 first:border-t-0"
+              >
+                <Plus size={13} className="shrink-0 text-ink-tertiary" aria-hidden />
+                <span className="min-w-0 truncate">
+                  New {entityHeader} <span className="font-medium text-ink">“{typed}”</span>
+                </span>
+              </button>
             )}
           </div>
         </div>

@@ -190,5 +190,9 @@ real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PAT
     screen. Your draft is kept." with Close and Discard draft. A list draft that a desktop
     Upload or import joins becomes a grid draft.
 - Every path creates through the entity store: the relationship picker's New entity uses
-  `createEntityAtom` (template record, intake, recents, Undo). An `uncreate` Undo is refused once
+  `createEntityAtom` (template record, intake, recents, Undo). There are two such pickers: the
+  Relationships tab's dialog and the edit form's relationship field (`RelationshipFieldEditor`),
+  whose list ends with "New Person “typed title”" when no entity of the field's template has that
+  title; it creates the entity, puts its Undo in the Beacon and adds it to the field. That picker
+  lists the record's own collection with the session's changes (`corpusEntitiesAtom`). An `uncreate` Undo is refused once
   an entity it created is edited, published (a patch) or linked (a reference at either end).
