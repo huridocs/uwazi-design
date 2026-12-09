@@ -82,7 +82,7 @@ import { DRAWER_MIN_WIDTH } from "../hooks/useDrawerWidth";
 import { BAR_DANGER, BAR_GHOST, BAR_LEAD } from "../components/shared/warmButton";
 import { ConfirmDialog } from "../components/shared/ConfirmDialog";
 import { Hint } from "../components/shared/Hint";
-import { TemplateSelect } from "../components/shared/TemplateSelect";
+import { TemplateReadOnly, TemplateSelect } from "../components/shared/TemplateSelect";
 import { flashElement } from "../utils/flash";
 import { MediaFieldEditor } from "../components/metadata/MediaFieldEditor";
 import { TypedFieldEditor } from "../components/metadata/TypedFieldEditors";
@@ -591,9 +591,9 @@ function EntityEditBody({
   };
   const templateSection = (
     <EditSection label="Template*">
-      <TemplatePicker value={templateId} onChange={requestTemplate} only={draft?.locked?.typeId} />
+      <TemplatePicker value={templateId} onChange={requestTemplate} only={draft?.locked?.typeId} describedBy={`${idPrefix}template-note`} />
       {draft && (
-        <p data-part="template-note" className="text-meta text-ink-tertiary">
+        <p id={`${idPrefix}template-note`} data-part="template-note" className="text-meta text-ink-tertiary">
           {draft.locked
             ? `Set by ${draft.locked.field}, which takes ${getEntityType(draft.locked.typeId)?.name ?? "this template"} entities.`
             : "Changing it keeps the values both templates share."}
@@ -1899,18 +1899,21 @@ function TemplatePicker({
   value,
   onChange,
   only,
+  describedBy,
 }: {
   value: string;
   onChange: (id: string) => void;
-  /** The one template this form may have: listed alone, and not changeable. */
+  /** The one template this form may have: shown as a read-only value. */
   only?: string;
+  /** With `only`: the id of the line that says who set it. */
+  describedBy?: string;
 }) {
   // The edited entity's corpus: a CEJIL record's template is a CEJIL template.
   const focusedId = useAtomValue(focusedEntityIdAtom);
   const corpus = entityCorpusOf(focusedId);
   const types = corpusTypes(corpus, useAtomValue(entityTypesAtom));
   const recent = useAtomValue(recentTemplatesAtom)[corpus] ?? [];
-  if (only) return <TemplateSelect value={value} onChange={onChange} types={types.filter((t) => t.id === only)} disabled />;
+  if (only) return <TemplateReadOnly type={types.find((t) => t.id === only)} describedBy={describedBy} />;
   return <TemplateSelect value={value} onChange={onChange} types={types} recent={recent} />;
 }
 

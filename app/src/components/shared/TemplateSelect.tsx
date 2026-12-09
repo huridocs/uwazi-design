@@ -32,7 +32,6 @@ export function TemplateSelect({
   recent = [],
   placeholder = "Select template…",
   id,
-  disabled = false,
 }: {
   value: string;
   onChange: (id: string) => void;
@@ -42,8 +41,6 @@ export function TemplateSelect({
   placeholder?: string;
   /** The trigger's id, for a `<label htmlFor>`. */
   id?: string;
-  /** The value is fixed by the host: the trigger shows it and does not open. */
-  disabled?: boolean;
 }) {
   const uid = useId();
   const listId = `${uid}-list`;
@@ -193,11 +190,8 @@ export function TemplateSelect({
         data-part="template-trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-disabled={disabled || undefined}
-        data-disabled={disabled || undefined}
-        onClick={() => (disabled ? undefined : open ? close(false) : openWith())}
+        onClick={() => (open ? close(false) : openWith())}
         onKeyDown={(e) => {
-          if (disabled) return;
           if (open) {
             // The search takes focus a frame after the list opens (it is
             // placed first). Keys typed in that frame land here: a character
@@ -217,10 +211,9 @@ export function TemplateSelect({
             openWith(e.key);
           }
         }}
-        className={`w-full flex items-center gap-2 px-3 py-2 border border-border rounded-md
-          text-left transition-colors focus:outline-none focus:ring-2 focus:ring-carbon/20 ${
-            disabled ? "bg-warm cursor-default!" : "bg-paper hover:bg-warm cursor-pointer"
-          }`}
+        className="w-full flex items-center gap-2 px-3 py-2 bg-paper border border-border rounded-md
+          text-left hover:bg-warm transition-colors cursor-pointer
+          focus:outline-none focus:ring-2 focus:ring-carbon/20"
       >
         {current ? (
           <>
@@ -236,7 +229,7 @@ export function TemplateSelect({
         ) : (
           <span className="text-sm text-ink-muted">{placeholder}</span>
         )}
-        {!disabled && <ChevronDown size={14} aria-hidden className={`ms-auto text-ink-muted transition-transform ${open ? "rotate-180" : ""}`} />}
+        <ChevronDown size={14} aria-hidden className={`ms-auto text-ink-muted transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open &&
         pos &&
@@ -287,5 +280,44 @@ export function TemplateSelect({
           document.body,
         )}
     </>
+  );
+}
+
+/** A template that is set and cannot be changed here (a child draft's, fixed
+ *  by the relationship field it was opened from): the value in the select's
+ *  box, without the chevron, the hover or the input's focus ring, so it does
+ *  not read as a control. It stays in the tab order as a read-only text box:
+ *  a screen reader reaches the value and the line that says who set it
+ *  (`describedBy`). */
+export function TemplateReadOnly({
+  type,
+  label = "Template",
+  describedBy,
+}: {
+  type: EntityType | undefined;
+  label?: string;
+  describedBy?: string;
+}) {
+  return (
+    <div
+      role="textbox"
+      aria-readonly="true"
+      aria-label={label}
+      aria-describedby={describedBy}
+      tabIndex={0}
+      data-part="template-readonly"
+      className="w-full flex items-center gap-2 px-3 py-2 bg-warm rounded-md cursor-default
+        focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
+      style={{ border: "1px solid var(--border-soft)" }}
+    >
+      {type && (
+        <span
+          aria-hidden
+          className="rounded-[2px] shrink-0 ring-1 ring-inset ring-ink/20 w-[0.4375rem] h-[0.4375rem]"
+          style={{ backgroundColor: type.color }}
+        />
+      )}
+      <span className="text-sm font-medium text-ink">{type?.name ?? "Unknown template"}</span>
+    </div>
   );
 }
