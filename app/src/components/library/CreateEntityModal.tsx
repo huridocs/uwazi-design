@@ -252,6 +252,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
      this dialog, so the parent's bar says it: "Created Ana Ministerio · Undo",
      until the next save, a close or the Undo. The notification is recorded as
      always and is in the Beacon once the dialog closes. */
+  const [templateSlot, setTemplateSlot] = useState<HTMLSpanElement | null>(null);
   const [lastSaved, setLastSaved] = useState<{ parentId: string; id: string; title: string; ref: string } | null>(null);
   const undoOp = useAtomValue(undoOpAtom);
   const undoConflicts = useAtomValue(undoConflictsAtom);
@@ -387,7 +388,20 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
 
   const crumbs = [
     ...parents.map((_p, i) => ({ label: names[i], ...(i === parents.length - 1 ? { onClick: cancelTop } : {}) })),
-    { label: topName },
+    // The open layer's crumb is the template switch ("New" and the select,
+    // which the form draws into `templateSlot`). A child's template is the
+    // field's: a plain name.
+    parent
+      ? { label: topName }
+      : {
+          label: topName,
+          content: (
+            <>
+              <span className="shrink-0">New</span>
+              <span ref={setTemplateSlot} data-part="template-slot" className="min-w-0 flex items-center" />
+            </>
+          ),
+        },
   ];
 
   return (
@@ -479,6 +493,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
                     measure: true,
                     dropHost,
                     status: savedStatus,
+                    templateSlot: parent ? null : templateSlot,
                   }}
                 />
               )}

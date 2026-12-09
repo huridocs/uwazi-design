@@ -13,6 +13,9 @@ export interface LayerCrumb {
   label: string;
   /** A layer the reader can return to. The open layer has none. */
   onClick?: () => void;
+  /** The open layer's crumb drawn as something other than its label (a
+   *  control that changes what the layer is). `label` still names it. */
+  content?: ReactNode;
 }
 
 /** The path of open layers, for the modal's header (`header`, with
@@ -38,8 +41,8 @@ export function LayerBreadcrumb({ crumbs, label = "Layers" }: { crumbs: LayerCru
                   <span className="sr-only">{c.gap}</span>
                 </span>
               ) : last ? (
-                <span data-part="current" aria-current="page" className="truncate font-semibold text-ink">
-                  {c.label}
+                <span data-part="current" aria-current="page" className={c.content ? "min-w-0 flex items-center gap-2 font-semibold text-ink" : "truncate font-semibold text-ink"}>
+                  {c.content ?? c.label}
                 </span>
               ) : c.onClick ? (
                 <button

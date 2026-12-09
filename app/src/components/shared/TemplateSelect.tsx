@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search } from "lucide-react";
+import { TOOL_BUTTON, TOOL_BUTTON_ON, TOOL_SHAPE } from "./toolButton";
 import type { EntityType } from "../../data/entities";
 
 /** Case- and accent-insensitive: "resolucion" finds "Resolución". */
@@ -32,6 +33,9 @@ export function TemplateSelect({
   recent = [],
   placeholder = "Select template…",
   id,
+  quiet = false,
+  note,
+  label,
 }: {
   value: string;
   onChange: (id: string) => void;
@@ -41,6 +45,14 @@ export function TemplateSelect({
   placeholder?: string;
   /** The trigger's id, for a `<label htmlFor>`. */
   id?: string;
+  /** A toolbar control (`toolButton.ts`) sized to its value, for a title
+   *  row, in place of the form field's full-width box. */
+  quiet?: boolean;
+  /** One line under the list: what choosing another template does. */
+  note?: string;
+  /** The trigger's accessible name where no `<label>` points at it. The
+   *  current template's name follows it. */
+  label?: string;
 }) {
   const uid = useId();
   const listId = `${uid}-list`;
@@ -211,9 +223,15 @@ export function TemplateSelect({
             openWith(e.key);
           }
         }}
-        className="w-full flex items-center gap-2 px-3 py-2 bg-paper border border-border rounded-md
-          text-left hover:bg-warm transition-colors cursor-pointer
-          focus:outline-none focus:ring-2 focus:ring-carbon/20"
+        aria-label={label ? `${label}: ${current?.name ?? placeholder}` : undefined}
+        className={
+          quiet
+            ? `${TOOL_SHAPE} ${open ? TOOL_BUTTON_ON : TOOL_BUTTON} h-8 max-w-full gap-2 px-2.5 text-left
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`
+            : `w-full flex items-center gap-2 px-3 py-2 bg-paper border border-border rounded-md
+                text-left hover:bg-warm transition-colors cursor-pointer
+                focus:outline-none focus:ring-2 focus:ring-carbon/20`
+        }
       >
         {current ? (
           <>
@@ -222,7 +240,7 @@ export function TemplateSelect({
               className="rounded-[2px] shrink-0 ring-1 ring-inset ring-ink/20 w-[0.4375rem] h-[0.4375rem]"
               style={{ backgroundColor: current.color }}
             />
-            <span className="text-sm font-medium text-ink">
+            <span className={`text-sm text-ink ${quiet ? "min-w-0 truncate font-semibold" : "font-medium"}`}>
               {current.name}
             </span>
           </>
@@ -238,7 +256,8 @@ export function TemplateSelect({
             ref={panelRef}
             data-component="TemplateSelect"
             className="fixed z-[70] flex flex-col bg-paper border border-border rounded-md shadow-lg overflow-hidden"
-            style={{ left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
+            // A quiet trigger is as narrow as its value; the list is not.
+            style={{ left: pos.left, width: quiet ? Math.max(pos.width, 272) : pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
           >
             <div className="shrink-0 flex items-center gap-1.5 h-9 px-2.5 border-b border-border">
               <Search size={13} aria-hidden className="text-ink-muted shrink-0" />
@@ -276,48 +295,14 @@ export function TemplateSelect({
                 </li>
               )}
             </ul>
+            {note && (
+              <p data-part="note" className="shrink-0 px-3 py-2 border-t border-border text-xs text-ink-tertiary">
+                {note}
+              </p>
+            )}
           </div>,
           document.body,
         )}
     </>
-  );
-}
-
-/** A template that is set and cannot be changed here (a child draft's, fixed
- *  by the relationship field it was opened from): the value in the select's
- *  box, without the chevron, the hover or the input's focus ring, so it does
- *  not read as a control. It stays in the tab order as a read-only text box:
- *  a screen reader reaches the value and the line that says who set it
- *  (`describedBy`). */
-export function TemplateReadOnly({
-  type,
-  label = "Template",
-  describedBy,
-}: {
-  type: EntityType | undefined;
-  label?: string;
-  describedBy?: string;
-}) {
-  return (
-    <div
-      role="textbox"
-      aria-readonly="true"
-      aria-label={label}
-      aria-describedby={describedBy}
-      tabIndex={0}
-      data-part="template-readonly"
-      className="w-full flex items-center gap-2 px-3 py-2 bg-warm rounded-md cursor-default
-        focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
-      style={{ border: "1px solid var(--border-soft)" }}
-    >
-      {type && (
-        <span
-          aria-hidden
-          className="rounded-[2px] shrink-0 ring-1 ring-inset ring-ink/20 w-[0.4375rem] h-[0.4375rem]"
-          style={{ backgroundColor: type.color }}
-        />
-      )}
-      <span className="text-sm font-medium text-ink">{type?.name ?? "Unknown template"}</span>
-    </div>
   );
 }

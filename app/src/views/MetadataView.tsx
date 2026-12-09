@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { Search, ClipboardCopy, ChevronDown, Pin } from "lucide-react";
 import { AdaptiveSplitView } from "../components/layout/AdaptiveSplitView";
@@ -82,7 +83,7 @@ import { DRAWER_MIN_WIDTH } from "../hooks/useDrawerWidth";
 import { BAR_DANGER, BAR_GHOST, BAR_LEAD } from "../components/shared/warmButton";
 import { ConfirmDialog } from "../components/shared/ConfirmDialog";
 import { Hint } from "../components/shared/Hint";
-import { TemplateReadOnly, TemplateSelect } from "../components/shared/TemplateSelect";
+import { TemplateSelect } from "../components/shared/TemplateSelect";
 import { flashElement } from "../utils/flash";
 import { MediaFieldEditor } from "../components/metadata/MediaFieldEditor";
 import { TypedFieldEditor } from "../components/metadata/TypedFieldEditors";
@@ -243,6 +244,9 @@ export interface MetadataEditBodyProps {
     /** A child draft, opened from a relationship field: the template is the
      *  one that field takes and cannot be changed. `field` is its label. */
     locked?: { typeId: string; field: string };
+    /** The element in the host's header that holds the template switch
+     *  (null until it is mounted). Left out: Template is a field of the form. */
+    templateSlot?: HTMLElement | null;
     /** Where a dropped file is caught for this draft's Files: the whole
      *  Create entity modal, not only the form. */
     dropHost?: RefObject<HTMLElement | null>;
@@ -607,34 +611,52 @@ function EntityEditBody({
       else onSave({ titles, fieldsByLang, connections: connectionsByField(), ...(draft ? { files: draftFiles } : {}) });
     }, 800);
   };
-  const templateSection = (
-    <EditSection label="Template*">
-      <TemplatePicker value={templateId} onChange={requestTemplate} only={draft?.locked?.typeId} describedBy={`${idPrefix}template-note`} />
-      {draft && (
-        <p id={`${idPrefix}template-note`} data-part="template-note" className="text-meta text-ink-tertiary">
-          {draft.locked
-            ? `Set by ${draft.locked.field}, which takes ${getEntityType(draft.locked.typeId)?.name ?? "this template"} entities.`
-            : "Changing it keeps the values both templates share."}
-        </p>
-      )}
+  const templateConfirm = (
       <ConfirmDialog
-        open={!!pendingTemplate}
-        title={`Change to ${getEntityType(pendingTemplate?.typeId ?? "")?.name ?? "this template"}?`}
-        message={`${getEntityType(pendingTemplate?.typeId ?? "")?.name ?? "It"} has no ${
-          pendingTemplate && pendingTemplate.labels.length === 1 ? "property" : "properties"
-        } for ${pendingTemplate?.labels.join(", ")}, so ${
-          pendingTemplate && pendingTemplate.labels.length === 1 ? "that value is" : "those values are"
-        } dropped. The values both templates share are kept.`}
-        confirmLabel="Change template"
-        cancelLabel="Keep this template"
-        onConfirm={() => {
-          const t = pendingTemplate!.typeId;
-          setPendingTemplate(null);
-          changeTemplate(t);
-        }}
-        onCancel={() => setPendingTemplate(null)}
-      />
+      open={!!pendingTemplate}
+      title={`Change to ${getEntityType(pendingTemplate?.typeId ?? "")?.name ?? "this template"}?`}
+      message={`${getEntityType(pendingTemplate?.typeId ?? "")?.name ?? "It"} has no ${
+        pendingTemplate && pendingTemplate.labels.length === 1 ? "property" : "properties"
+      } for ${pendingTemplate?.labels.join(", ")}, so ${
+        pendingTemplate && pendingTemplate.labels.length === 1 ? "that value is" : "those values are"
+      } dropped. The values both templates share are kept.`}
+      confirmLabel="Change template"
+      cancelLabel="Keep this template"
+      onConfirm={() => {
+        const t = pendingTemplate!.typeId;
+        setPendingTemplate(null);
+        changeTemplate(t);
+      }}
+      onCancel={() => setPendingTemplate(null)}
+    />
+  );
+  /* An existing entity's form shows Template as a field. A draft's form does
+     not: in the Create entity modal the header's title is the switch
+     (`draft.templateSlot`), and a child locked by its relationship field has
+     a plain title and one line here saying what set it. */
+  const templateNote = "Changing it keeps the values both templates share.";
+  const templateSection = !draft ? (
+    <EditSection label="Template*">
+      <TemplatePicker value={templateId} onChange={requestTemplate} />
+      {templateConfirm}
     </EditSection>
+  ) : (
+    <>
+      {draft.locked ? (
+        <p data-part="template-note" className="text-xs text-ink-tertiary">
+          {`Set by ${draft.locked.field}, which takes ${getEntityType(draft.locked.typeId)?.name ?? "this template"}\u00a0entities.`}
+        </p>
+      ) : draft.templateSlot ? (
+        createPortal(<TemplatePicker value={templateId} onChange={requestTemplate} quiet note={templateNote} />, draft.templateSlot)
+      ) : draft.templateSlot === undefined ? (
+        // No header to hold it (a host other than the modal): the field.
+        <EditSection label="Template*">
+          <TemplatePicker value={templateId} onChange={requestTemplate} />
+          <p className="text-meta text-ink-tertiary">{templateNote}</p>
+        </EditSection>
+      ) : null}
+      {templateConfirm}
+    </>
   );
   const saveBlocked = saveAttempted && errorCount > 0;
   /* ── Required left ── Title and the properties the template requires that
@@ -1936,23 +1958,21 @@ const countries = [
 function TemplatePicker({
   value,
   onChange,
-  only,
-  describedBy,
+  quiet,
+  note,
 }: {
   value: string;
   onChange: (id: string) => void;
-  /** The one template this form may have: shown as a read-only value. */
-  only?: string;
-  /** With `only`: the id of the line that says who set it. */
-  describedBy?: string;
+  /** The header's switch: a toolbar control, with a line under its list. */
+  quiet?: boolean;
+  note?: string;
 }) {
   // The edited entity's corpus: a CEJIL record's template is a CEJIL template.
   const focusedId = useAtomValue(focusedEntityIdAtom);
   const corpus = entityCorpusOf(focusedId);
   const types = corpusTypes(corpus, useAtomValue(entityTypesAtom));
   const recent = useAtomValue(recentTemplatesAtom)[corpus] ?? [];
-  if (only) return <TemplateReadOnly type={types.find((t) => t.id === only)} describedBy={describedBy} />;
-  return <TemplateSelect value={value} onChange={onChange} types={types} recent={recent} />;
+  return <TemplateSelect value={value} onChange={onChange} types={types} recent={recent} quiet={quiet} note={note} label={quiet ? "Template" : undefined} />;
 }
 
 function CountryPicker() {
@@ -1974,7 +1994,7 @@ function CountryPicker() {
         />
         <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none" />
       </div>
-      <div className="border border-border rounded-md max-h-60 overflow-auto">
+      <div tabIndex={0} role="group" aria-label="Countries" className="border border-border rounded-md max-h-60 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30">
         {/* Selected */}
         <div className="flex items-center gap-2 px-3 py-2 bg-carbon-tint">
           <span className="text-lg leading-none">🇦🇷</span>
