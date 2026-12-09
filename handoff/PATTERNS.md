@@ -862,6 +862,39 @@ tint; colour is never the only signal (the chip and the line say it in words).
 
 ---
 
+## Part 6 — Passwords
+
+### 6.1 Password strength is shown, never enforced
+
+For huridocs/Internal-Issues#591. Where a password is set (Account › Change
+Password, Users › the user form, the set-password page from the welcome and
+recovery emails), `PasswordStrength` sits under the field: three segments and
+one line. Before anything is typed the line is guidance: "At least 15
+characters. A short phrase works well." Then "Weak.", "Fair." or "Strong." and
+the reason.
+
+- It blocks nothing: no minimum, no error, Save stays enabled. The 72-byte
+  bcrypt truncation is unchanged and not mentioned.
+- The estimate (`app/src/utils/passwordStrength.ts`) is length first, counted
+  in Unicode code points: 15 or more is Strong, 8 to 14 Fair, fewer Weak. A
+  password on a short local list of the most common ones, or one character
+  repeated, is Weak at any length.
+- It is not an entropy measure, not a breach check (nothing leaves the
+  browser) and not a composition rule: it never asks for a digit, a capital or
+  a symbol, and does not reward them.
+- Weak and Fair are amber, Strong is green; the word and the number of filled
+  segments carry the level, never colour alone. Seal is not used: nothing here
+  is an error.
+- The line is always mounted at one height, so typing moves nothing. The input
+  points at it with `aria-describedby`; a polite live region announces the
+  level when it changes, after typing pauses, not each character.
+- Every field that sets a password has Show / Hide and takes paste and
+  password managers (`autocomplete="new-password"`).
+- Log in and the current-password confirmation check an existing password and
+  show nothing.
+
+---
+
 ## Review checklist
 
 Before merging a component onto the 2026 language:

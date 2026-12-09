@@ -117,6 +117,7 @@ export function SetPasswordView({ linkKey, createAccount }: { linkKey: string; c
           <AuthPasswordField
             label="Password"
             name="password"
+            strength
             inputRef={firstRef}
             autoComplete="new-password"
             value={password}

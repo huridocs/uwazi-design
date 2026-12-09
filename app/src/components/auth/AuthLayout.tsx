@@ -3,6 +3,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { loginArtFallback, loginArtSrcSet, pickLoginArt } from "../../data/loginArt";
 import { settingsDocumentation } from "../../atoms/settings";
 import { FieldMessage } from "../shared/FieldMessage";
+import { PasswordStrength } from "../shared/PasswordStrength";
 import { FORM_INPUT_LG, MODAL_LABEL } from "../shared/ModalParts";
 import { COMMIT_FILL } from "../shared/warmButton";
 import { UwaziLoader } from "../shared/UwaziLoader";
@@ -174,7 +175,10 @@ export function AuthPasswordField({
   disabled,
   inputRef,
   name,
+  strength,
 }: {
+  /** A field that sets a password: `PasswordStrength` under it. */
+  strength?: boolean;
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -186,6 +190,7 @@ export function AuthPasswordField({
   name?: string;
 }) {
   const id = useId();
+  const strengthId = useId();
   const [show, setShow] = useState(false);
   return (
     <div>
@@ -203,7 +208,7 @@ export function AuthPasswordField({
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
           aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? describedBy : undefined}
+          aria-describedby={[invalid ? describedBy : "", strength ? strengthId : ""].filter(Boolean).join(" ") || undefined}
           className={`${AUTH_INPUT} pe-10`}
         />
         <button
@@ -217,6 +222,7 @@ export function AuthPasswordField({
           {show ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
         </button>
       </div>
+      {strength && <PasswordStrength id={strengthId} value={value} className="mt-2" />}
     </div>
   );
 }

@@ -153,6 +153,7 @@ function CatalogTemplateSelect() {
   const [value, setValue] = useState(catalogEntityTypes[0].id);
   return <TemplateSelect quiet label="Template" value={value} onChange={setValue} types={catalogEntityTypes} recent={[]} note="Changing it keeps the values both templates share." />;
 }
+import { PasswordStrength } from "../components/shared/PasswordStrength";
 
 /** Demo data for the Copy From entry — a plan with matches AND refusals, so the
  *  half that explains itself is visible in the catalog too. */
@@ -2281,6 +2282,20 @@ const textColor = typeLabelColor(type.color);`}
                   code={`<PasswordConfirmModal open={open} onAccept={(pw) => save()} onCancel={…} />`}
                 >
                   <PasswordConfirmDemo />
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-password-strength" ref={reg("sh-password-strength")}>
+                <CatalogEntry
+                  name="PasswordStrength"
+                  description="How strong a new password reads, under its field: three segments and one line. It advises and never blocks. Length first (15 or more characters reads Strong, 8 to 14 Fair), with the most common passwords and one repeated character marked Weak. Weak and Fair share amber and differ by word and by segments. Not for fields that check an existing password."
+                  code={`<SettingsField label="New password" description={<PasswordStrength value={password} />}>\n  <PasswordInput value={password} onChange={…} />\n</SettingsField>`}
+                >
+                  <div className="flex flex-col gap-5 max-w-[22rem]">
+                    {["", "password", "river stone 42", "correct horse battery staple"].map((v) => (
+                      <PasswordStrength key={v} value={v} />
+                    ))}
+                  </div>
                 </CatalogEntry>
               </div>
 

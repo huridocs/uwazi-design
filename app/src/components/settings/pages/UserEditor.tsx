@@ -5,7 +5,8 @@ import { AlertBanner } from "../../shared/AlertBanner";
 import { SettingsButton } from "../SettingsButton";
 import { SettingsEditor } from "../SettingsEditor";
 import { SettingsCheckList, SettingsCheckRow, SettingsFieldRow, SettingsSection } from "../SettingsSection";
-import { SettingsField, TextInput } from "../SettingsField";
+import { PasswordInput, SettingsField, TextInput } from "../SettingsField";
+import { PasswordStrength } from "../../shared/PasswordStrength";
 import { RadioGroup } from "../../shared/RadioGroup";
 import { Checkbox } from "../../shared/Checkbox";
 import type { SettingsUser, UserRole } from "../../../data/settings";
@@ -209,9 +210,8 @@ export function UserEditor({
             : "Leave empty to keep the current password."
         }
       >
-        <SettingsField label="Password" issue={passwordIssue}>
-          <TextInput
-            type="password"
+        <SettingsField label="Password" issue={passwordIssue} description={<PasswordStrength value={password} />}>
+          <PasswordInput
             autoComplete="new-password"
             value={password}
             onChange={(e) => update({ password: e.target.value })}

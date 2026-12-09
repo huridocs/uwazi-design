@@ -31,3 +31,12 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
 - Emails do not leave the prototype: `SentEmailsModal` lists them (Welcome, Password recovery,
   Account locked, Uwazi's subjects and bodies) and their link opens the page. It opens from the
   auth screens' `DemoAccounts` note, Users & Groups and the Dev panel.
+- Password strength (huridocs/Internal-Issues#591): where a password is set (Account, the user
+  form, `SetPasswordView`), `PasswordStrength` (`components/shared/`) sits under the field: three
+  segments and one line, with guidance when empty ("At least 15 characters. A short phrase works
+  well."). It advises and blocks nothing; Save stays enabled. The estimate
+  (`utils/passwordStrength.ts`) is length in code points (15+ Strong, 8–14 Fair), with a short list
+  of common passwords and one repeated character marked Weak; no composition rules. Weak and Fair
+  are amber, Strong green, never seal. Those fields have Show / Hide (`PasswordInput` in Settings,
+  `AuthPasswordField` on the auth screens). Log in and `PasswordConfirmModal` show nothing.
+  Detail: `handoff/PATTERNS.md` Part 6.
