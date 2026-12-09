@@ -52,7 +52,7 @@ import type { Corpus } from "../data/entityChanges";
 import type { ThesaurusValue } from "../data/settings";
 import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
-import { draftBesideAtom, draftEntityIdAtom, draftFilesAtom, draftPinsAtom, draftPlaceRequestAtom, draftTitlesAtom, draftTouchedAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
+import { draftCancelRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
 import { templateMirror } from "../data/templates/mirror";
 import { corpusTypes } from "../atoms/dataSource";
@@ -230,9 +230,17 @@ export interface MetadataEditBodyProps {
   compact?: boolean;
   /** The focused entity (default), or a bulk set edited by `BulkEditBody`. */
   subject?: { kind: "entity" } | { kind: "bulk"; ids: string[] };
-  /** Creating an entity: Template leads the form, properties take pins, and
-   *  the bar offers "Save and create another". */
-  draft?: { onSaveAndNew: (result: EditResult, pinned: ReadonlySet<string>) => void };
+  /** Creating an entity: Template leads the form and properties take pins.
+   *  `onSaveAndNew` adds "Save and create another" to the commit (a child
+   *  draft has none: it returns to its parent). `beside`: the draft's
+   *  document is shown beside the form, so click-to-fill has a source and
+   *  arms; without one no field listens. `measure`: the fields keep the
+   *  40rem measure, centred in a pane wider than that. */
+  draft?: {
+    onSaveAndNew?: (result: EditResult, pinned: ReadonlySet<string>) => void;
+    beside?: boolean;
+    measure?: boolean;
+  };
 }
 
 /** The metadata edit form. Exported so the Library's entity drawer renders this
@@ -525,8 +533,11 @@ function EntityEditBody({
     setIssues((prev) => (prev[id] ? { ...prev, [id]: issueFor(id, value) } : prev));
   const { errors: errorCount, warnings: warningCount } = countBySeverity(Object.values(issues));
   // EditSection's htmlFor uses the same `field-${id}` scheme; keep them aligned.
-  const inputId = (id: string) => `field-${id}`;
-  const msgId = (id: string) => `field-${id}-msg`;
+  // A new entity's form can be open over another edit form (the Create entity
+  // modal over the entity it was asked from), so its ids take their own prefix.
+  const idPrefix = draft ? "new-field-" : "field-";
+  const inputId = (id: string) => `${idPrefix}${id}`;
+  const msgId = (id: string) => `${idPrefix}${id}-msg`;
   const fieldAria = (id: string) => ({
     "aria-invalid": issues[id]?.severity === "error" || undefined,
     "aria-describedby": issues[id] ? msgId(id) : undefined,
@@ -566,7 +577,7 @@ function EntityEditBody({
       if (title.includes("[fail]")) setSaveState("failed");
       // The connections go with the values: a Required one is what completes
       // the entity.
-      else if (then === "another" && draft) draft.onSaveAndNew({ titles, fieldsByLang, files: draftFiles, connections: connectionsByField() }, pinned);
+      else if (then === "another" && draft?.onSaveAndNew) draft.onSaveAndNew({ titles, fieldsByLang, files: draftFiles, connections: connectionsByField() }, pinned);
       else onSave({ titles, fieldsByLang, connections: connectionsByField(), ...(draft ? { files: draftFiles } : {}) });
     }, 800);
   };
@@ -609,7 +620,7 @@ function EntityEditBody({
   const nextMissing = useRef(0);
   const focusNextMissing = () => {
     if (!missingIds.length) return;
-    const at = missingIds.indexOf((document.activeElement as HTMLElement | null)?.id.replace(/^field-/, "") ?? "");
+    const at = missingIds.indexOf((document.activeElement as HTMLElement | null)?.id.slice(idPrefix.length) ?? "");
     const id = missingIds[(at >= 0 ? at + 1 : nextMissing.current) % missingIds.length];
     nextMissing.current = (missingIds.indexOf(id) + 1) % missingIds.length;
     const el = document.getElementById(inputId(id));
@@ -755,10 +766,17 @@ function EntityEditBody({
    *  still has focus, and a click is the way to re-arm it. */
   const arm = (fieldId: string, label: string) => () =>
     setFillTarget({ sessionId, fieldId, label });
-  const armProps = (fieldId: string, label: string) => ({
-    onFocus: arm(fieldId, label),
-    onClick: arm(fieldId, label),
-  });
+  /* A new entity's form listens only while its document is beside it: with
+     nothing to select from, a field that says it is listening is wrong (UX
+     audit M17). */
+  const canArm = !draft || !!draft.beside;
+  const armProps = (fieldId: string, label: string) =>
+    canArm
+      ? {
+          onFocus: arm(fieldId, label),
+          onClick: arm(fieldId, label),
+        }
+      : {};
 
   /* ── Typed editors (step M4) ── A property type with its own value shape
      (numeric, date lists and ranges, link, place, generated id, image) gets
@@ -949,10 +967,8 @@ function EntityEditBody({
 
   const phone = useAtomValue(breakpointAtom) === "mobile";
   const touch = phone ? "touch-target" : "";
-  const beside = useAtomValue(draftBesideAtom) === focusedId && !!draft;
-  const setBeside = useSetAtom(draftBesideAtom);
+  const beside = !!draft?.beside;
   const [touchedId, setTouched] = useAtom(draftTouchedAtom);
-  const [placeRequest, setPlaceRequest] = useAtom(draftPlaceRequestAtom);
   /* ── Dirty guard ── registered while mounted, so navigation asks to confirm
      while anything differs from the opening values. Save and Cancel unmount
      the session, which unregisters it. */
@@ -974,8 +990,8 @@ function EntityEditBody({
     changedValues > 0 ||
     copyActive ||
     draftFiles.length > 0 ||
-    // A draft that moved (beside its document, onto another template) with
-    // changes: this form was seeded from them, so it cannot tell on its own.
+    // A draft that mounted again (another template, a child draft's return)
+    // with changes: this form was seeded from them, so it cannot tell on its own.
     (!!draft && touchedId === focusedId);
   /** A draft's guard names what goes: the new entity, how many values it
    *  holds and which files. An untouched draft closes without asking. */
@@ -999,25 +1015,67 @@ function EntityEditBody({
     else onCancel();
   };
 
-  /* ── Beside the document ── "Open beside the document" moves this draft
-     to `DraftBesideView` (the attached PDF in the main pane, this form in
-     the drawer pane) and its breadcrumb moves it back. The form that mounts
-     in the other place reads the draft, so what this one holds is written
-     there first (`retypeDraftAtom`, same template). Not on phones (no side
-     by side) and not in a Split pane. */
-  const canBeside = !!draft && !beside && !phone && !splitPane && draftId === focusedId;
-  const place = (toBeside: boolean) => {
-    if (draftId !== focusedId) return;
-    retypeDraft({ id: focusedId, typeId: profile.typeId, fieldsByLang, title: titles[language] ?? "", titles });
-    if (dirty) setTouched(focusedId);
-    setBeside(toBeside ? focusedId : null);
-  };
+  /* ── Layers ── The Create entity modal sends Escape, its breadcrumb and
+     its rail here, so they ask what this form's Cancel asks. */
+  const [cancelRequest, setCancelRequest] = useAtom(draftCancelRequestAtom);
+  const handledCancel = useRef(0);
   useEffect(() => {
-    if (!placeRequest || !draft) return;
-    setPlaceRequest(null);
-    place(placeRequest.beside);
+    if (!cancelRequest || !draft || cancelRequest.id !== focusedId || handledCancel.current === cancelRequest.nonce) return;
+    handledCancel.current = cancelRequest.nonce;
+    setCancelRequest(null);
+    cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
-  }, [placeRequest]);
+  }, [cancelRequest]);
+
+  /* A relationship field's "New <template> “title”" opens a child draft in
+     the Create entity modal. A draft is put aside with what this form holds
+     (`openChildDraftAtom`) and mounts again when the child ends; an existing
+     entity's form stays mounted under the modal. Either way the child comes
+     back as a value (`draftLinkRequestAtom`): the field takes the focus and,
+     when the child was saved, the new entity. */
+  const openChildDraft = useSetAtom(openChildDraftAtom);
+  const createInField = (d: (typeof connectionDefs)[number], typedTitle: string) => {
+    const total = 1 + checked.filter((f) => required.has(f.id)).length + requiredConnections.length;
+    openChildDraft({
+      parent: {
+        kind: draft ? "draft" : "entity",
+        id: focusedId,
+        typeId: profile.typeId,
+        title: title.trim(),
+        waiting: { key: d.key, label: d.title, sessionId },
+        required: { total, filled: total - missingIds.length },
+        ...(draft ? { discardMessage } : {}),
+      },
+      held: draft ? { fieldsByLang, titles, connections: connectionsByField(), dirty } : undefined,
+      child: { typeId: d.targetTypeId, title: typedTitle, corpus },
+    });
+  };
+  const [linkRequest, setLinkRequest] = useAtom(draftLinkRequestAtom);
+  const handledLink = useRef(0);
+  useEffect(() => {
+    if (!linkRequest || linkRequest.sessionId !== sessionId || linkRequest.parentId !== focusedId) return;
+    if (handledLink.current === linkRequest.nonce) return;
+    handledLink.current = linkRequest.nonce;
+    const { key, entityId } = linkRequest;
+    setLinkRequest(null);
+    const def = connectionDefs.find((x) => x.key === key);
+    if (entityId && def) {
+      setConnections((prev) => {
+        const ids = prev[key] ?? def.entityIds;
+        return ids.includes(entityId) ? prev : { ...prev, [key]: [...ids, entityId] };
+      });
+      setIssues((prev) => (prev[key] ? { ...prev, [key]: null } : prev));
+    }
+    // After the modal's focus trap has given the focus back.
+    // No cleanup: the request is handled once, and StrictMode's second run
+    // of this effect would cancel the only timer.
+    window.setTimeout(() => {
+      const el = document.getElementById(inputId(key));
+      el?.focus({ preventScroll: true });
+      el?.scrollIntoView({ block: "center" });
+    }, 60);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
+  }, [linkRequest]);
 
   /* Beside the document, click-to-fill is armed on arrival: the first empty
      required field that takes a passage (dates and thesaurus values do not).
@@ -1072,15 +1130,16 @@ function EntityEditBody({
       <div
         ref={bodyRef}
         /* A `bleed` scroll lane; the fields sit on the host's gutter. */
-        className={`bleed flex-1 overflow-auto body-top pb-8 space-y-3`}
+        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "" : "space-y-3"}`}
       >
+       <FormMeasure on={!!draft?.measure}>
         {/* A draft asks for its template first: it decides the fields. */}
         {draft && templateSection}
 
         {/* Title */}
         <EditSection
           label={`${titleLabel}*`}
-          htmlFor="field-title"
+          htmlFor={inputId("title")}
           listening={fillTarget?.fieldId === "title"}
           onStopListening={() => setFillTarget(null)}
           chip={
@@ -1168,7 +1227,6 @@ function EntityEditBody({
               files={draftFiles}
               onChange={setDraftFiles}
               onChanged={proposeTitle}
-              onBeside={canBeside ? () => place(true) : undefined}
               dropHost={bodyRef}
               touch={phone}
             />
@@ -1182,7 +1240,7 @@ function EntityEditBody({
         {/* Description */}
         <EditSection
           label="Description"
-          htmlFor="field-description"
+          htmlFor={inputId("description")}
           listening={fillTarget?.fieldId === "description"}
           onStopListening={() => setFillTarget(null)}
         >
@@ -1254,6 +1312,7 @@ function EntityEditBody({
                   entityIds={connections[d.key] ?? d.entityIds}
                   inputId={inputId(d.key)}
                   describedBy={issues[d.key] ? msgId(d.key) : undefined}
+                  onCreate={(typed) => createInField(d, typed)}
                   onChange={(ids) => {
                     setConnections((prev) => ({ ...prev, [d.key]: ids }));
                     setIssues((prev) => (prev[d.key] ? { ...prev, [d.key]: connectionIssue(d, ids) } : prev));
@@ -1313,6 +1372,7 @@ function EntityEditBody({
                 }}
                 onFresh={(labels) => setFreshLabels((prev) => new Set([...prev, ...labels]))}
                 required={required.has(field.id)}
+                domId={inputId(field.id)}
                 messageSlot={<FieldMessage id={msgId(field.id)} issue={issues[field.id]} reserve />}
                 copySlot={<CopyFieldSlot active={copyActive} sourceId={copiedFrom[field.id]} />}
                 pinSlot={pinFor(field.id, field.label)}
@@ -1323,7 +1383,7 @@ function EntityEditBody({
             <EditSection
               key={field.id}
               label={requiredLabel(field.label, required.has(field.id))}
-              htmlFor={`field-${field.id}`}
+              htmlFor={inputId(field.id)}
               listening={fillTarget?.fieldId === field.id}
               onStopListening={() => setFillTarget(null)}
               action={pinFor(field.id, field.label)}
@@ -1407,6 +1467,7 @@ function EntityEditBody({
             </EditSection>
           );
         })}
+       </FormMeasure>
 
       </div>
 
@@ -1500,7 +1561,7 @@ function EntityEditBody({
           blocked={saveBlocked}
           touch={phone}
           items={
-            draft
+            draft?.onSaveAndNew
               ? [
                   { label: "Save", keys: `${MOD_SIGN} Enter`, onSelect: () => handleSave() },
                   {
@@ -1536,6 +1597,18 @@ function EntityEditBody({
 }
 
 /* ── Edit helpers ── */
+
+/** The fields at the 40rem measure, centred: the Create entity modal's pane
+ *  is wider than a form should be. Off, the children sit in the lane as they
+ *  are. */
+function FormMeasure({ on, children }: { on: boolean; children: ReactNode }) {
+  if (!on) return <>{children}</>;
+  return (
+    <div data-measure className="mx-auto w-full max-w-[40rem] space-y-3 md:pt-2">
+      {children}
+    </div>
+  );
+}
 
 const NO_FILES: DraftFile[] = [];
 /** The modifier as the menu prints it: ⌘ on Apple's, Ctrl elsewhere. */
@@ -1627,6 +1700,7 @@ function ThesaurusFieldEditor({
   pinSlot,
   required = false,
   messageSlot,
+  domId,
 }: {
   field: MetadataField;
   corpus: Corpus;
@@ -1643,6 +1717,8 @@ function ThesaurusFieldEditor({
   required?: boolean;
   /** The field's validation line, under the list. */
   messageSlot?: ReactNode;
+  /** The id the form focuses it by. */
+  domId: string;
 }) {
   const thesauri = useAtomValue(thesauriAtom(corpus));
   const bindings = useAtomValue(thesaurusBindingsAtom(corpus));
@@ -1689,7 +1765,7 @@ function ThesaurusFieldEditor({
       }
     >
       {/* The save's first-error focus lands here (`field-<id>`), as on an input. */}
-      <div id={`field-${field.id}`} tabIndex={-1} className="focus:outline-none">
+      <div id={domId} tabIndex={-1} className="focus:outline-none">
       <ThesaurusPicker
         label={field.label}
         values={shown}

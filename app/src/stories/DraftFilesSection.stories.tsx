@@ -24,19 +24,18 @@ const seed: DraftFile[] = [
   { key: "c", file: file("audio-15.m4a", "audio/mp4", 4_400_000), role: "supporting" },
 ];
 
-function Demo({ initial, beside = false }: { initial: DraftFile[]; beside?: boolean }) {
+function Demo({ initial }: { initial: DraftFile[] }) {
   const [files, setFiles] = useState(initial);
   return (
     <div className="max-w-[21rem]">
-      <DraftFilesSection files={files} onChange={setFiles} onBeside={beside ? () => {} : undefined} />
+      <DraftFilesSection files={files} onChange={setFiles} />
     </div>
   );
 }
 
-export const Default: Story = { render: () => <Demo initial={seed.slice(0, 1)} beside /> };
+export const Default: Story = { render: () => <Demo initial={seed.slice(0, 1)} /> };
 
 export const Empty: Story = { render: () => <Demo initial={[]} /> };
 
-/** Two documents (the second offers "Make primary"), a supporting file and
- *  "Open beside the document". */
-export const AllStates: Story = { render: () => <Demo initial={seed} beside /> };
+/** Two documents (the second offers "Make primary") and a supporting file. */
+export const AllStates: Story = { render: () => <Demo initial={seed} /> };

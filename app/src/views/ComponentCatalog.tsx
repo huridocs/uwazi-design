@@ -81,7 +81,7 @@ import { StatusPill } from "../components/settings/StatusPill";
 import { ArrowLeft, FileText, Pencil, Download, Trash2, Share2, Plus, Tag, Link2, FolderOpen } from "lucide-react";
 import { BAR_DANGER, BAR_GHOST, BAR_LEAD } from "../components/shared/warmButton";
 import { BarDivider } from "../components/shared/BarDivider";
-import { ModalDemo, ModalPartsDemo } from "../components/catalog/ModalDemo";
+import { ModalDemo, ModalLayersDemo, ModalPartsDemo } from "../components/catalog/ModalDemo";
 
 // Data
 import { references } from "../data/references";
@@ -1329,13 +1329,30 @@ sendFill(selection.text);                                    // commits, then di
               <div id="fl-modal" ref={reg("fl-modal")}>
                 <CatalogEntry
                   name="Modal"
-                  description="The one modal shell: bg-overlay scrim, bordered paper panel (sm 28 / md 32 / lg 40 / xl 48rem; full screen below md except sm), 3rem header with inline subtitle and close, body on the main gutter, 3rem footer with one commit and ghosts. Focus trap, Escape and aria built in."
+                  description="The one modal shell: bg-overlay scrim, bordered paper panel (sm 28 / md 32 / lg 40 / xl 48rem; grid up to 80rem; full, the viewport less a 1rem inset; full screen below md except sm), 3rem header with inline subtitle and close, body on the main gutter, 3rem footer with one commit and ghosts. Focus trap, Escape and aria built in."
                   code={`<Modal size="md" title="Upload 2 documents" onClose={close}
   footer={<><button className={ghost}>Cancel</button><button className={MODAL_COMMIT}>Upload</button></>}>
   …body…
 </Modal>`}
                 >
                   <ModalDemo />
+                </CatalogEntry>
+              </div>
+
+              <div id="fl-modal-layers" ref={reg("fl-modal-layers")}>
+                <CatalogEntry
+                  name="ModalLayers"
+                  description="Layers inside one full modal, for a task opened from inside another without a second dialog. LayerBreadcrumb is the header's path (past three it keeps the first and the last two). LayerRail is the layer under the open one, at the start edge: what it is, its title, a progress line and the field that waits for the open layer's result; the card is one button back to it. LayerBack is the phone's way back, where there is no rail. Escape closes the top layer (Modal's onEscape), × the whole dialog."
+                  code={`<Modal size="full" flush onClose={closeAll} onEscape={closeTop} hideTitle title="New Person"
+  header={<LayerBreadcrumb crumbs={[{ label: "New Court Case", onClick: closeTop }, { label: "New Person" }]} />}>
+  <div className="bleed-flush flex-1 min-h-0 flex">
+    <LayerRail label="Opened from" kicker="New Court Case" title="Velásquez Rodríguez v. Honduras"
+      progress="3 of 5 required filled" waiting="People involved" onBack={closeTop} />
+    …the open layer…
+  </div>
+</Modal>`}
+                >
+                  <ModalLayersDemo />
                 </CatalogEntry>
               </div>
 
@@ -1946,9 +1963,9 @@ sendFill(selection.text);                                    // commits, then di
               <div id="sh-draft-files" ref={reg("sh-draft-files")}>
                 <CatalogEntry
                   name="DraftFilesSection"
-                  description="A new entity's files, on its draft form under Title. One list and one drop row (a button; a drop anywhere on the form lands in it). A PDF is a document: the first is the primary document and proposes the title, its second line gives the page count and language read from the local file, and another PDF offers 'Make primary'. Any other file is a supporting file. 'Open beside the document' shows while a PDF is listed. Nothing uploads until the entity is saved. The status line is always mounted at two lines."
+                  description="A new entity's files, on its draft form under Title. One list and one drop row (a button; a drop anywhere on the form lands in it). A PDF is a document: the first is the primary document and proposes the title, its second line gives the page count and language read from the local file, and another PDF offers 'Make primary'. Any other file is a supporting file. In the Create entity modal a listed PDF opens beside the form. Nothing uploads until the entity is saved. The status line is always mounted at two lines."
                   code={`<DraftFilesSection files={files} onChange={setFiles}
-  onChanged={proposeTitle} onBeside={openBeside} dropHost={formRef} />`}
+  onChanged={proposeTitle} dropHost={formRef} />`}
                 >
                   <div className="w-full max-w-[21rem]">
                     <DraftFilesSection files={[]} onChange={() => {}} />

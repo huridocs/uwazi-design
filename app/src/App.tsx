@@ -10,8 +10,7 @@ import { Navbar } from "./components/layout/Navbar";
 import { EntityView } from "./views/EntityView";
 import { PublishedViewToggle } from "./components/entity/PublishedEntityView";
 import { LibraryView } from "./views/LibraryView";
-import { DraftBesideView } from "./views/DraftBesideView";
-import { draftBesideAtom } from "./atoms/entityChanges";
+import { CreateEntityModal } from "./components/library/CreateEntityModal";
 import { LibrarySplitView } from "./views/LibrarySplitView";
 import { ComponentCatalog } from "./views/ComponentCatalog";
 import { useCsvImportRunner } from "./atoms/csvImports";
@@ -44,7 +43,6 @@ export function App() {
   // A shared Library view (`#view=…`) opens on load.
   useViewLink();
   const [appView, setAppView] = useAtom(appViewAtom);
-  const draftBeside = useAtomValue(draftBesideAtom) !== null;
   const guard = useDirtyGuard();
   const signedOut = useAtomValue(sessionStateAtom) === "signed-out";
   const setLastWorkView = useSetAtom(lastWorkViewAtom);
@@ -155,7 +153,9 @@ export function App() {
       <>
         <ComponentCatalog onReturn={() => setAppView("library")} />
         <ToastContainer />
-        <AgentModal />
+        {/* Creating an entity: one modal over whichever view asked. */}
+      <CreateEntityModal />
+      <AgentModal />
         <UnsavedChangesGuard />
       </>
     );
@@ -183,14 +183,15 @@ export function App() {
         ) : appView === "settings" ? (
           <SettingsView onNavigate={handleNavigate} />
         ) : appView === "library" ? (
-          // A new entity opened beside its document takes the Library's place.
-          draftBeside ? <DraftBesideView /> : split ? <LibrarySplitView /> : <LibraryView />
+          split ? <LibrarySplitView /> : <LibraryView />
         ) : (
           <EntityView />
         )}
       </main>
       {/* Phones: the connection overlay's sheets, once for every view. */}
       <MobileOverlayStack />
+      {/* Creating an entity: one modal over whichever view asked. */}
+      <CreateEntityModal />
       <AgentModal />
       <UnsavedChangesGuard />
     </div>

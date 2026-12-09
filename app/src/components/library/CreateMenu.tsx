@@ -13,7 +13,7 @@ const ITEM =
  *  one split button.
  *
  *  The main half names the template and creates at once: "New Diligencia"
- *  opens the draft in the drawer on the template `templateChoiceAtom` settles
+ *  opens the draft in the Create entity modal on the template `templateChoiceAtom` settles
  *  on (the one the Library is filtered to, else the last used in this
  *  collection). With none it reads "New entity…" and opens the template list
  *  (`onAll`). The template can still be changed in the form.

@@ -57,6 +57,10 @@ export const unregisterDirtyFormAtom = atom(null, (get, set, id: string) => {
   );
 });
 
+/** Every mounted edit session, read-only: a surface that closes several
+ *  forms at once (the Create entity modal's layers) names each dirty one. */
+export const dirtyFormsListAtom = atom((get): readonly DirtyForm[] => get(dirtyFormsAtom));
+
 /** The first dirty form, if any — what the guard would be protecting. Also
  *  drives the beforeunload listener in `UnsavedChangesGuard`. */
 export const dirtyFormAtom = atom((get) => get(dirtyFormsAtom).find((f) => f.isDirty) ?? null);

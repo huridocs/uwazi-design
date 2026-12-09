@@ -760,7 +760,11 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
           ref={containerRef}
           data-part="pages"
           data-state={renditionMode ? "hidden" : undefined}
-          className={`absolute inset-0 overflow-auto flex flex-col body-top pb-4 gap-4 ${renditionMode ? "hidden" : ""}`}
+          // A scroller the keyboard can reach: the arrows and Page keys move it.
+          tabIndex={0}
+          role="region"
+          aria-label="Document pages"
+          className={`absolute inset-0 overflow-auto flex flex-col body-top pb-4 gap-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent-blue)] ${renditionMode ? "hidden" : ""}`}
           style={{
             paddingLeft: 16,
             paddingRight: isMobile ? 16 : showMinimap ? 80 : 16,

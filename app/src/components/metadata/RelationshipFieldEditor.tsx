@@ -29,6 +29,7 @@ export function RelationshipFieldEditor({
   onChange,
   inputId,
   describedBy,
+  onCreate,
 }: {
   title: string;
   relationLabel: string;
@@ -40,6 +41,11 @@ export function RelationshipFieldEditor({
   inputId?: string;
   /** The id of a message about it (a Required connection left empty). */
   describedBy?: string;
+  /** "New <template> “typed title”": open a new entity's form with that
+   *  title (the Create entity modal, as a layer over this form). The form
+   *  adds the saved entity to the field. Absent: the entity is created at
+   *  once from the title alone. */
+  onCreate?: (title: string) => void;
 }) {
   const lang = useAtomValue(languageAtom);
   const focusedId = useAtomValue(focusedEntityIdAtom);
@@ -61,13 +67,20 @@ export function RelationshipFieldEditor({
   );
 
   // A title that names no entity of the template can be created here, as the
-  // Relationships tab's dialog does (UX audit M8): one entity through
-  // `createEntityAtom`, with its Undo in the Beacon, then added to the field.
+  // Relationships tab's dialog does (UX audit M8). With `onCreate` its form
+  // opens over this one; without, it is one entity through `createEntityAtom`,
+  // with its Undo in the Beacon, added to the field at once.
   const typed = query.trim();
   const exact = typed
     ? allEntities.some((e) => e.typeId === targetTypeId && e.title.trim().toLowerCase() === typed.toLowerCase())
     : true;
   const createAndAdd = () => {
+    if (onCreate) {
+      setQuery("");
+      setAdding(false);
+      onCreate(typed);
+      return;
+    }
     const { id, ref } = createEntity({
       corpus,
       typeId: targetTypeId,

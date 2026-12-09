@@ -25,7 +25,7 @@ export function FloatingMenu({ x, y, yBelow, text }: FloatingMenuProps) {
   const setToasts = useSetAtom(toastsAtom);
   const fillTarget = useAtomValue(fillTargetAtom);
   const sendFill = useSetAtom(fillRequestAtom);
-  /* Over a new entity's document (the draft beside its PDF) nothing exists
+  /* Over a new entity's document (the Create entity modal's pane) nothing exists
      to link or annotate yet: the menu offers Fill and Copy only. */
   const draft = useAtomValue(draftEntityIdAtom) === focusedEntityId;
 

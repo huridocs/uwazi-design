@@ -4,9 +4,10 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
 
 Phases 1 to 4 of the entity creation proposal (2026-11-30, six decisions approved by Juan), with
 the fixes from Review's Phase 3 review. Every route in ends in the single form or in Batch
-entry's grid; only a background import writes without the grid, after the same checks. For the
-real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PATTERNS.md` Part 5
-(the Create menu and the grid).
+entry's grid; only a background import writes without the grid, after the same checks. The
+single form is in the Create entity modal (2026-12-09, below), not in the Library drawer. For
+the real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PATTERNS.md`
+Part 5 (the Create menu, the modal and the grid).
 - One rule set, `utils/createRules.ts`, for the single form (`MetadataView`), Batch entry's grid,
   Upload and the relationship picker's New entity. Required = the template's Required flag plus
   Title; Description is not required. Values are checked by property type (numeric, date, link),
@@ -36,8 +37,8 @@ real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PAT
   "Discard the new Diligencia?" and says "“Declaración testigo 15” has not been saved. Its 3
   filled values and 2 files (a.pdf, b.m4a) will be lost." (two files named, the rest counted;
   `discardNewEntityPrompt`, `discardNewEntityMessage`). Its Cancel asks in a `ConfirmDialog` with
-  `scope="pane"`, so the drawer is covered and the Library is not. An untouched draft closes
-  without asking. Batch entry does not ask: it closes at once and keeps its draft (below).
+  `scope="pane"`, which covers the form's pane and leaves the document beside it. An untouched
+  draft closes without asking. Batch entry does not ask: it closes at once and keeps its draft (below).
 - The Create menu (`components/library/CreateMenu.tsx`) is the Library footer's one way in. Its
   main half names the template `templateChoiceAtom` gives ("New Diligencia") and opens the draft;
   with none it reads "New entity…" and opens the template list. The chevron, "More ways to
@@ -50,6 +51,56 @@ real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PAT
   list-sheet draft) and one line saying Batch entry
   and spreadsheet import need a wider screen; the sheet is a layer on the sheet stack, so the
   template list opens on it with Back.
+- The Create entity modal (`components/library/CreateEntityModal.tsx`) holds the single form.
+  `App` mounts it while there is a draft (`draftEntityIdAtom`), so every route only starts one
+  (`startDraftAtom`): the Create menu and its template list, Upload of one file (button or drop),
+  the phone's Actions sheet, Duplicate, and a relationship field's "New <template> “title”". The
+  drawer never hosts a draft, and what it holds stays under the modal. Editing an existing entity
+  is unchanged.
+  - Shell: `Modal` size `full` (the viewport less a 1rem inset; full screen on phones), `flush`,
+    not dismissed by the scrim. The form's own bar is the footer.
+  - The modal keeps its own focus, viewer page, text selection, click-to-fill and preview stack
+    (a `jotai-scope` scope over `ENTITY_VIEW_ATOMS` and the overlay atoms), so the view under it
+    is not refocused. The form's field ids are `new-field-<id>`: an existing entity's edit form
+    (`field-<id>`) can be mounted under it.
+  - The form keeps the 40rem measure, centred (`draft.measure`). While a PDF is listed the
+    document is in a pane beside it: `DocumentViewer` with `fileOverride`, read from the local
+    file, nothing uploaded before Save. Without a PDF there is no pane. Not on phones.
+  - Click-to-fill arms only while a document is beside the form (`draft.beside`); with nothing
+    to select from no field listens. A layer that opens takes the focus on Title, which arms it.
+    After a fill the next empty required field that takes a passage arms (not dates or thesaurus
+    values). Over a draft the floating menu offers Fill and Copy only. Escape first ends
+    listening, then closes the top layer.
+  - After Save the modal closes, the Beacon gets "Created <title>" with Open and Undo, and the
+    Library's drawer opens on the saved entity unless another form there holds changes.
+- Entities created on the way are layers in the same modal (`draftParentsAtom`,
+  `components/shared/ModalLayers.tsx`). A relationship field's picker ends with "New Person
+  “typed title”" when no entity of the field's template has that title (`RelationshipFieldEditor`'s
+  `onCreate`); it opens a child draft with that title.
+  - There is one draft in the mirror: the top one. A draft that waits for a child is written into
+    `draftParentsAtom` as it stood (record with the form's values and connections, titles, files,
+    whether it held changes) by `openChildDraftAtom` and put back by `closeChildDraftAtom`, where
+    its form mounts again from it. An existing entity's edit form that asked for the child is the
+    parent as it is: it stays mounted under the modal.
+  - The parent folds to `LayerRail` at the start edge: template, title or "Untitled", "3 of 5
+    required filled", and the field that waits, marked. The header is `LayerBreadcrumb`, "New
+    Diligencia › New Person"; past three crumbs it keeps the first and the last two. The rail
+    shows the nearest parent and counts the ones under it. On a tablet with a document beside
+    the form the rail is left out and the parent's crumb is the way back.
+  - A child with no PDF of its own keeps the nearest parent's document beside it, captioned
+    "Document of New Diligencia", so its fields fill from that document.
+  - Cancel, Escape, the rail and the parent's crumb close the top layer only, through the form's
+    own Cancel (`draftCancelRequestAtom`): an untouched child goes without a question, one that
+    holds something asks with the guard that names it. Only the nearest parent's crumb is a link.
+  - Saving a child commits it as any draft (`commitDraftAtom`, intake source `reference` naming
+    the parent; files attached; its own "Created <title>" with Undo and "Added to <field>."),
+    then returns to the parent: `draftLinkRequestAtom` adds the entity to the field that waited
+    and moves the focus to that field's add control. A child has no "Save and create another".
+  - × closes every layer. With one draft it is that form's Cancel. With more it asks once,
+    "Discard 2 new entities?", with each draft that holds something named in the message; drafts
+    that hold nothing go without being named.
+  - Phones: each layer is full screen; the child replaces the parent, with a Back chevron before
+    the title ("Back to New Diligencia", 44px). No rail, no document pane.
 - The single form (`MetadataView`'s `EntityEditBody` with `draft`): Template, Title, Files, then
   the properties.
   - Files (`DraftFilesSection`): one list and one drop row; a drop anywhere on the form lands in
@@ -71,16 +122,6 @@ real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PAT
     action kind `open`). The Undo is `recordCreatedUndoAtom`, taken after the files are attached so
     the `preview` patch attaching writes is its baseline; undoing cancels the entity's uploads
     (`cancelUploadsOfAtom`) and closes a surface showing it.
-- "Open beside the document" (under the file rows while a PDF is listed; not on phones, not in a
-  Split pane) moves the draft to `views/DraftBesideView.tsx`, which `App` draws in place of the
-  Library while `draftBesideAtom` names the draft: the PDF from the local file in the main pane
-  (`DocumentViewer` with `fileOverride`), the same form in the drawer pane, breadcrumb "Library /
-  New Diligencia" with a "Not saved" chip. The form writes what it holds into the draft before it
-  moves (`retypeDraftAtom`, same template; `draftPlaceRequestAtom` asks it to from outside), and
-  `draftTouchedAtom` keeps a moved draft dirty. On arrival click-to-fill arms the first empty
-  required field that takes a passage (not dates or thesaurus values), and after a fill the next
-  one. Over a draft the floating menu offers Fill and Copy only. After Save the entity view opens
-  on the saved entity.
 - Batch entry (`components/library/BatchEntryModal.tsx`, rules in `utils/batchGrid.ts`, state in
   `atoms/batchEntry.ts`): `Modal` size `grid` at a fixed height. From the top: template tabs, the
   grid (with the optional row preview), the focused cell's line (`h-10`), the counts strip
@@ -190,9 +231,9 @@ real repo: `handoff/DATA-SEAMS.md` §10 (what the server needs) and `handoff/PAT
     screen. Your draft is kept." with Close and Discard draft. A list draft that a desktop
     Upload or import joins becomes a grid draft.
 - Every path creates through the entity store: the relationship picker's New entity uses
-  `createEntityAtom` (template record, intake, recents, Undo). There are two such pickers: the
-  Relationships tab's dialog and the edit form's relationship field (`RelationshipFieldEditor`),
-  whose list ends with "New Person “typed title”" when no entity of the field's template has that
-  title; it creates the entity, puts its Undo in the Beacon and adds it to the field. That picker
+  `createEntityAtom` (template record, intake, recents, Undo) in the Relationships tab's dialog,
+  which creates from a title alone. The edit form's relationship field (`RelationshipFieldEditor`)
+  opens the new entity's form as a layer of the Create entity modal instead (above) and creates
+  on its Save; without `onCreate` (the catalog) it creates at once as the dialog does. That picker
   lists the record's own collection with the session's changes (`corpusEntitiesAtom`). An `uncreate` Undo is refused once
   an entity it created is edited, published (a patch) or linked (a reference at either end).

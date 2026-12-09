@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Columns2, File as FileIcon, FileText, Image, Link2, Music, Upload, Video, X } from "lucide-react";
+import { File as FileIcon, FileText, Image, Link2, Music, Upload, Video, X } from "lucide-react";
 import type { FileKind } from "../../data/files";
 import { fileKindOf, type DraftFile } from "../../utils/createEntity";
 import { FILE_LIMIT, FILE_LIMIT_LABEL } from "../../atoms/fileUploads";
 import { droppedFiles, dragHasFiles } from "../../utils/pickFiles";
 import { pdfFacts, type PdfFacts } from "../../utils/pdfFacts";
-import { WARM_BUTTON } from "../shared/warmButton";
 
 const KIND_ICON: Record<FileKind, typeof FileText> = {
   pdf: FileText,
@@ -78,21 +77,18 @@ function metaOf(f: DraftFile, primary: boolean, facts: Facts): { text: string; b
  *  file, one over the limit or one already listed is left out. Each change
  *  is said in the status line, which is always mounted at two lines.
  *
- *  `onBeside` draws "Open beside the document" under the rows while a PDF is
- *  listed. `onChanged` tells the form what the list holds now and returns a
+ *  `onChanged` tells the form what the list holds now and returns a
  *  sentence to add to the status line (a title it proposed). */
 export function DraftFilesSection({
   files,
   onChange,
   onChanged,
-  onBeside,
   dropHost,
   touch = false,
 }: {
   files: DraftFile[];
   onChange: (next: DraftFile[]) => void;
   onChanged?: (next: DraftFile[]) => string | void;
-  onBeside?: () => void;
   dropHost?: RefObject<HTMLElement | null>;
   /** Phones: 44px hit boxes on the row controls. */
   touch?: boolean;
@@ -107,7 +103,7 @@ export function DraftFilesSection({
 
   /* Page count and language, per PDF, read from the local file. Keyed by the
      row; `pdfFacts` caches per file object, so a form that mounts again (a
-     template change, a move beside the document) does not read twice. */
+     template change, a child draft's return) does not read twice. */
   const [facts, setFacts] = useState<Record<string, Facts>>({});
   useEffect(() => {
     let live = true;
@@ -286,18 +282,6 @@ export function DraftFilesSection({
             );
           })}
         </ul>
-      )}
-      {onBeside && documents.length > 0 && (
-        <button
-          type="button"
-          data-part="open-beside"
-          onClick={onBeside}
-          className={`w-full h-8 inline-flex items-center justify-center gap-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer
-            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${WARM_BUTTON}`}
-        >
-          <Columns2 size={13} className="text-ink-tertiary" aria-hidden />
-          Open beside the document
-        </button>
       )}
       {/* The drop row is a button: Enter or Space opens the chooser, and a
           drop anywhere on the form adds what was dropped, folders walked. */}

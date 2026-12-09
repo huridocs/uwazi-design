@@ -93,7 +93,7 @@ type ScopeStore = ReturnType<typeof createScope>;
  *  entity edits, drafts) stay global; the dirty guard keys forms by pane
  *  (`atoms/dirtyGuard.ts`). A new atom the
  *  entity view keeps per record goes here. */
-const ENTITY_VIEW_ATOMS = [
+export const ENTITY_VIEW_ATOMS = [
   focusedEntityIdAtom,
   focalHistoryAtom,
   filesAtom,

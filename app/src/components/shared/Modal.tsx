@@ -22,8 +22,11 @@ import { SettingsBarContext } from "../settings/SettingsButton";
 
 /** Width tiers. A modal picks the narrowest that holds its content. `grid` is
  *  for a spreadsheet-like body (batch entry) and nothing else: it takes most of
- *  a desktop window, up to 80rem. */
-export type ModalSize = "sm" | "md" | "lg" | "xl" | "grid";
+ *  a desktop window, up to 80rem. `full` is the viewport less the scrim's 1rem
+ *  inset, in width and height, for a task that needs panes side by side
+ *  (creating an entity beside its document, with the entities made on the
+ *  way as layers: `ModalLayers.tsx`). */
+export type ModalSize = "sm" | "md" | "lg" | "xl" | "grid" | "full";
 
 const WIDTH: Record<ModalSize, string> = {
   sm: "md:max-w-[28rem]",
@@ -31,6 +34,7 @@ const WIDTH: Record<ModalSize, string> = {
   lg: "md:max-w-[40rem]",
   xl: "md:max-w-[48rem]",
   grid: "md:max-w-[48rem] lg:max-w-[min(80rem,calc(100vw-4rem))]",
+  full: "md:max-w-none",
 };
 
 /** The element a `scope="pane"` modal covers, when it is called from deeper
@@ -80,6 +84,7 @@ export function ModalHostProvider({ host, children }: { host: HTMLElement | null
  *  its own); `scope="pane"` fills the nearest positioned ancestor instead. */
 export function Modal({
   onClose,
+  onEscape,
   title,
   titleId: titleIdProp,
   subtitle,
@@ -107,6 +112,9 @@ export function Modal({
   z = "z-50",
 }: {
   onClose: () => void;
+  /** Escape, when it is not Close: a modal with layers closes its top layer
+   *  on Escape and the whole dialog on ×. Default: `onClose`. */
+  onEscape?: () => void;
   title: ReactNode;
   /** When the title id is referenced elsewhere (a fieldset's `aria-labelledby`). */
   titleId?: string;
@@ -167,8 +175,9 @@ export function Modal({
   // On the app's layer stack too, so an overlay under the dialog ignores
   // presses and Escape while it is open (see atoms/layerStack).
   const overlay = useOverlayLayer(true);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const escape = onEscape ?? onClose;
+  const onCloseRef = useRef(escape);
+  onCloseRef.current = escape;
   const layerTopRef = useRef(layer.isTop);
   layerTopRef.current = layer.isTop;
   /* Escape is the panel's (below), so a control inside can claim it first.
@@ -199,7 +208,7 @@ export function Modal({
     e.stopPropagation();
     // Claimed, so a sheet listening on the document doesn't close too.
     e.preventDefault();
-    onClose();
+    escape();
   };
 
   // A dialog opened from inside a settings footer is not part of that bar:
@@ -256,7 +265,9 @@ export function Modal({
                   fullOnPhone
                     ? "h-full md:rounded-lg md:border md:border-border"
                     : "max-h-full rounded-t-xl border-t border-border pb-[env(safe-area-inset-bottom,0px)] md:pb-0 md:rounded-lg md:border"
-                } ${height ?? "md:h-auto"} ${maxHeight ?? "md:max-h-[min(90vh,100%)]"}`
+                } ${height ?? (size === "full" ? "md:h-full" : "md:h-auto")} ${
+                  maxHeight ?? (size === "full" ? "md:max-h-full" : "md:max-h-[min(90vh,100%)]")
+                }`
           }
           style={
             sheet

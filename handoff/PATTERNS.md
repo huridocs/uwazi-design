@@ -686,7 +686,7 @@ cards. See `components/library/MatchOrigin.tsx` and `hiddenMatchOrigin`.
 Uwazi's creation paths (the side panel, Upload PDF(s) to create, Import CSV)
 share nothing: each chooses a template its own way and each applies its own
 required rule. The prototype sends every path through two surfaces, the
-single form and the batch grid, behind one menu. The rules below are what
+single form (in one full-viewport modal) and the batch grid, behind one menu. The rules below are what
 those surfaces need to stay one system. Data and server side:
 [`DATA-SEAMS.md`](./DATA-SEAMS.md) §10.
 
@@ -695,7 +695,8 @@ those surfaces need to stay one system. Data and server side:
 The Library footer has one split button (`components/library/CreateMenu.tsx`),
 not separate Create, Upload and Import buttons.
 
-- **The main half names what it will make**: "New Diligencia". The template is
+- **The main half names what it will make**: "New Diligencia", and opens the
+  Create entity modal (5.2) on it. The template is
   the one the Library is filtered to, else the last used in this collection,
   else the collection's only template. With none of those it reads "New
   entity…" and opens the template list. The template flagged default is never
@@ -714,7 +715,46 @@ not separate Create, Upload and Import buttons.
   line that Batch entry and spreadsheet import need a wider screen, rather than
   hiding them.
 
-### 5.2 The batch grid
+### 5.2 One modal for the single form, with layers
+
+Creating one entity happens in one dialog the size of the viewport
+(`components/library/CreateEntityModal.tsx` on `Modal` size `full`), from
+every route: the Create menu, the template list, Upload of one file, a
+relationship field's "New Person “typed title”". Uwazi's side panel is too
+narrow for a form beside its document, and a second entity made on the way
+replaced the first.
+
+- **The form keeps a 40rem measure** in a pane of any width. With a PDF listed
+  the document takes a pane beside the form, read from the local file; nothing
+  is uploaded before Save. Without a PDF the form is centred and there is no
+  empty pane.
+- **Click-to-fill needs a source.** A field listens only while a document is
+  beside the form. Escape first ends listening, then closes.
+- **An entity made on the way is a layer, not a second dialog**
+  (`components/shared/ModalLayers.tsx`). The form that asked folds to a rail at
+  the start edge (template, title, required filled, and the field that waits,
+  marked); the new entity's form takes the rest, its title prefilled from what
+  was typed. The header shows the path, "New Diligencia › New Person", and
+  folds the middle past three. Layers nest.
+- **Only the top layer is live.** Cancel, Escape, the rail and the parent's
+  crumb close it alone: at once when it holds nothing, after the discard
+  question that names it when it does. × closes every layer after one
+  question naming each draft that holds something.
+- **Saving a layer returns to its parent**: the new entity is added to the
+  field that waited and the focus lands on that field. The parent is kept as
+  it stood (values, connections, files), so nothing typed is lost while a
+  child is open.
+- **The parent's document stays** beside a child that has none of its own, so
+  a person named in a judgment is filled in from the judgment.
+- **Focus and ids.** A layer that opens puts the focus on its Title. The rail
+  is a `nav` with a name; its card is one button, "Back to New Diligencia:
+  <title>". The modal's form uses its own id prefix, since an edit form with
+  the same field names can be mounted under it. The view under the modal keeps
+  its own focused entity, page and selection.
+- **Phones**: each layer is full screen; a child replaces its parent, with a
+  Back chevron (44px) before the title. No rail, no document pane.
+
+### 5.3 The batch grid
 
 One grid behind Batch entry, Upload of several files, paste and Import up to
 1,000 rows (`components/library/BatchEntryModal.tsx`, rules in

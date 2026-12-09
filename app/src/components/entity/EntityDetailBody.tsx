@@ -1,24 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { X, ArrowRight, ChevronLeft, PenLine } from "lucide-react";
 import { referencesAtom, referencesFor } from "../../atoms/references";
 import { activeFilterCountFor } from "../../atoms/filters";
-import { focusMetadataFieldAtom, libraryEditRequestAtom, libraryOpenEntityIdAtom } from "../../atoms/library";
-import { entityCorpusOf, getEntity, getEntityType } from "../../data/entities";
+import { focusMetadataFieldAtom, libraryEditRequestAtom } from "../../atoms/library";
+import { entityCorpusOf, getEntity } from "../../data/entities";
 import { languageAtom } from "../../atoms/language";
-import { commitDraftAtom, discardDraftAtom, draftBesideAtom, draftEntityIdAtom, draftVersionAtom, recordCreatedUndoAtom, saveEntityEditAtom, startDraftAtom } from "../../atoms/entityChanges";
-import { toastsAtom } from "../../atoms/notifications";
-import { appViewAtom } from "../../atoms/navigation";
-import { attachUploadsAtom } from "../../atoms/fileUploads";
-import type { EditResult } from "../../utils/createEntity";
+import { saveEntityEditAtom, startDraftAtom } from "../../atoms/entityChanges";
 import type { MetadataField } from "../../data/metadata";
 import type { Language } from "../../atoms/language";
-import { focalHistoryAtom, focusedEntityIdAtom } from "../../atoms/focusedEntity";
+import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
 import { getEntityProfile } from "../../data/entityProfiles";
 import { uiLanguageAtom } from "../../atoms/uiLanguage";
 import { tabsForType } from "../../utils/entityTabs";
 import { EntityScopeProvider } from "../../hooks/useEntityScope";
-import { closeEntityInEveryPane } from "../../atoms/librarySplit";
 import { EntityIdentity } from "../shared/EntityIdentity";
 import { MainTabs } from "../layout/MainTabs";
 import { CloseAllButton } from "../layout/CloseAllButton";
@@ -34,7 +29,7 @@ import { EntityBarActions } from "./EntityBarActions";
 import { BAR_GHOST } from "../shared/warmButton";
 import { Hint } from "../shared/Hint";
 import { breakpointAtom } from "../../atoms/viewport";
-import { editSessionOpenAtom, guardPaneNavigationAtom } from "../../atoms/dirtyGuard";
+import { editSessionOpenAtom } from "../../atoms/dirtyGuard";
 
 export interface EntityDetailBodyProps {
   entityId: string;
@@ -72,9 +67,6 @@ export interface EntityDetailBodyProps {
   editSessionId?: string;
   editDirtyLabel?: string;
 }
-
-/** Draft discards waiting a tick — see the draft cleanup in the body. */
-const pendingDraftDiscard = new Map<string, number>();
 
 /** The side-panel entity detail: identity header, the entity view's own main
  *  tabs (Document / Metadata / Relationships / Files) with drawer-flavoured
@@ -118,52 +110,11 @@ export function EntityDetailBody({
 }: EntityDetailBodyProps) {
   const references = useAtomValue(referencesAtom);
   const language = useAtomValue(languageAtom);
-  /* An entity being CREATED (Create entity): it opens straight into its form,
-     offers no other tab — it has no connections or files yet — and its
-     Cancel discards it and its Save is what adds it to the library. */
-  const isDraft = useAtomValue(draftEntityIdAtom) === entityId;
-  // Re-read when the draft is rewritten in place (its template changed).
-  useAtomValue(draftVersionAtom);
-  const commitDraft = useSetAtom(commitDraftAtom);
-  const attachUploads = useSetAtom(attachUploadsAtom);
   const startDraft = useSetAtom(startDraftAtom);
-  const store = useStore();
   const saveEdit = useSetAtom(saveEntityEditAtom);
-  /* The edit form edits the FOCUSED entity, and a host focuses this one in an
-     effect — after the first render. A draft opens straight into its form, so
-     on that first render the form would seed itself from whatever was focused
-     before. It waits for the focus to arrive. */
+  // The edit form edits the focused entity: Edit waits until that is this one.
   const focusArrived = useAtomValue(focusedEntityIdAtom) === entityId;
-  const discardDraft = useSetAtom(discardDraftAtom);
-  // Leaving a draft any other way — the drawer's X, another entity selected —
-  // discards it too; a draft nothing is showing is a record nobody can reach.
-  const isDraftRef = useRef(isDraft);
-  isDraftRef.current = isDraft;
-  // Deferred a tick, and cancelled by a remount of the same entity: StrictMode
-  // mounts, cleans up and mounts again, and an immediate discard there dropped
-  // every new draft the moment it opened.
-  useEffect(() => {
-    window.clearTimeout(pendingDraftDiscard.get(entityId));
-    return () => {
-      if (!isDraftRef.current) return;
-      pendingDraftDiscard.set(
-        entityId,
-        window.setTimeout(() => {
-          pendingDraftDiscard.delete(entityId);
-          discardDraft(entityId);
-          // A guarded navigation unmounted it with the drawer still naming it:
-          // back in the Library the drawer would open "Unknown entity".
-          closeEntityInEveryPane([entityId]);
-        }, 0),
-      );
-    };
-  }, [entityId, discardDraft]);
-  const stored = getEntity(entityId);
-  // Its title is the form's to fill; until then the header names the template.
-  const entity =
-    stored && isDraft && !stored.title
-      ? { ...stored, title: `New ${getEntityType(stored.typeId)?.name ?? "entity"}` }
-      : stored;
+  const entity = getEntity(entityId);
   const profile = getEntityProfile(entityId);
 
   // Connection count for the tab strip: the same slice the scoped
@@ -183,7 +134,6 @@ export function EntityDetailBody({
     // Files reads the globally seeded file atoms, which hold the focused
     // entity's files only.
     .filter((tab) => (tab.id === "files" ? focused : true))
-    .filter((tab) => (isDraft ? tab.id === "metadata" : true))
     .map((tab) => {
       if (tab.id === "relationships")
         return { ...tab, count: connectionCount, dot: relFilterCount > 0 };
@@ -210,7 +160,7 @@ export function EntityDetailBody({
      The SAME MetadataEditBody the full view renders, in its compact flavour.
      It edits the FOCUSED entity, so it is offered only where this panel and the
      focus agree on which entity that is. */
-  const [editing, setEditing] = useState(isDraft);
+  const [editing, setEditing] = useState(false);
   // Any edit session anywhere, this panel's own included — see the footer.
   const editSessionOpen = useAtomValue(editSessionOpenAtom);
   const phone = useAtomValue(breakpointAtom) === "mobile";
@@ -219,8 +169,7 @@ export function EntityDetailBody({
   // one entity's unsaved edits into another's form. The registration tears down
   // with the body, so nothing is left registered.
   useEffect(() => {
-    setEditing(isDraft);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new entity, not a new draft flag
+    setEditing(false);
   }, [entityId]);
 
   // Only the Metadata tab has an editor; leaving that tab ends the session.
@@ -254,52 +203,9 @@ export function EntityDetailBody({
   const [headerRef, headerH] = useHeight<HTMLDivElement>();
   const covered = !!coveredBy?.on;
 
-  /** "Save and create another": save this draft, then open the next one of
-   *  the same template in this drawer, its pinned properties filled from the
-   *  record just saved. The preview selection moves to the new draft. */
-  /** Save the draft: it joins the library, its files join the upload queue
-   *  as its own, and the Beacon gets "Created <title>" with Open and Undo.
-   *  Undo takes the entity back out until it is edited, linked or published
-   *  (`undoConflictsAtom`); the files' own patch is its baseline. */
-  const createFromDraft = (result: EditResult, after = "") => {
-    const corpus = entityCorpusOf(entityId);
-    const title = result.titles[language]?.trim() || Object.values(result.titles).find((t) => t.trim())?.trim() || "Untitled";
-    const typeName = getEntityType(entity?.typeId ?? "")?.name ?? "Entity";
-    const files = result.files ?? [];
-    commitDraft({ id: entityId, result, language });
-    attachUploads({ corpus, entityId, files });
-    const ref = store.set(recordCreatedUndoAtom, { corpus, ids: [entityId] });
-    store.set(toastsAtom, (prev) => [
-      ...prev,
-      {
-        id: `created-${entityId}`,
-        type: "success" as const,
-        message: `Created ${title}`,
-        detail: `${typeName}${files.length ? `, with ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}.${after ? ` ${after}` : ""}`,
-        actions: [
-          { label: "Open", kind: "open" as const, ref: entityId },
-          { label: "Undo", kind: "undo" as const, ref },
-        ],
-      },
-    ]);
-  };
-  const saveAndNew = (result: EditResult, pinned: ReadonlySet<string>) => {
-    const typeId = entity?.typeId;
-    if (!typeId) return;
-    const corpus = entityCorpusOf(entityId);
-    createFromDraft(
-      result,
-      pinned.size
-        ? `The next one is open, with ${pinned.size} pinned ${pinned.size === 1 ? "value" : "values"}.`
-        : "The next one is open.",
-    );
-    // The next draft has no document yet: it opens in the Library's drawer,
-    // also when this one was saved beside its document.
-    const next = startDraft({ typeId, corpus, carry: result.fieldsByLang, only: pinned });
-    store.set(libraryOpenEntityIdAtom, next);
-  };
   /** Duplicate: a draft of the same template holding this entity's property
-   *  values (not its title, files or connections), open for editing. */
+   *  values (not its title, files or connections), open in the Create entity
+   *  modal. */
   const duplicate = () => {
     const typeId = entity?.typeId;
     if (!typeId) return;
@@ -310,9 +216,8 @@ export function EntityDetailBody({
         profile.metadata[l].filter((f): f is MetadataField => f.type !== "relationship"),
       ]),
     ) as Partial<Record<Language, MetadataField[]>>;
-    store.set(guardPaneNavigationAtom, () =>
-      store.set(libraryOpenEntityIdAtom, startDraft({ typeId, corpus: entityCorpusOf(entityId), carry })),
-    );
+    // It opens in the Create entity modal, over this panel.
+    startDraft({ typeId, corpus: entityCorpusOf(entityId), carry });
   };
 
   return (
@@ -399,44 +304,18 @@ export function EntityDetailBody({
             <RelationshipsDrawerSection hideActionBar />
           ) : activeTab === "files" ? (
             <DrawerFilesBody hideActionBar />
-          ) : editing && (!isDraft || focusArrived) ? (
-            <>
-              <MetadataEditBody
-                // A draft whose template changed is a new form over the new
-                // template's record (see `retypeDraftAtom`).
-                key={isDraft ? `${entityId}:${entity?.typeId}` : entityId}
-                compact
-                sessionId={isDraft ? "create-entity" : editSessionId}
-                dirtyLabel={isDraft ? "New entity" : editDirtyLabel}
-                onCancel={() => {
-                  setEditing(false);
-                  if (!isDraft) return;
-                  // Close first — on the next tick, once the form has unmounted
-                  // and left the dirty registry, so Cancel doesn't ask whether to
-                  // discard what it is discarding — then drop the draft.
-                  window.setTimeout(() => {
-                    onClose();
-                    discardDraft(entityId);
-                  }, 0);
-                }}
-                onSave={(result) => {
-                  if (isDraft) {
-                    // Saved beside its document: the view stays on the saved
-                    // entity (already the focused one), in the entity view.
-                    const wasBeside = store.get(draftBesideAtom) === entityId;
-                    createFromDraft(result);
-                    if (wasBeside) {
-                      // Not `openEntityAtom`: it asks the dirty guard, and this
-                      // form is still registered while it saves.
-                      store.set(focalHistoryAtom, []);
-                      store.set(appViewAtom, "entity");
-                    }
-                  } else saveEdit({ id: entityId, result, language });
-                  setEditing(false);
-                }}
-                draft={isDraft ? { onSaveAndNew: saveAndNew } : undefined}
-              />
-            </>
+          ) : editing ? (
+            <MetadataEditBody
+              key={entityId}
+              compact
+              sessionId={editSessionId}
+              dirtyLabel={editDirtyLabel}
+              onCancel={() => setEditing(false)}
+              onSave={(result) => {
+                saveEdit({ id: entityId, result, language });
+                setEditing(false);
+              }}
+            />
           ) : (
             <EntityMetadataSummary entityId={entityId} />
           )}
@@ -485,7 +364,7 @@ export function EntityDetailBody({
             )}
             {/* Share, Permissions | Delete for this entity — icons here, the
                 footer also carries Close and the open-entity commit. */}
-            {focused && !isDraft && activeTab === "metadata" && (
+            {focused && activeTab === "metadata" && (
               <EntityBarActions entityId={entityId} onDeleted={onClose} onDuplicate={duplicate} compact overflow={phone} />
             )}
             <div className="flex-1" />

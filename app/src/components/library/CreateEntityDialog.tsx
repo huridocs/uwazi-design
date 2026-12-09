@@ -4,7 +4,7 @@ import { Modal } from "../shared/Modal";
 import { ModalList, ModalListRow, ModalSearchRow, ModalSectionLabel, ModalStatus, ModalTypeDot } from "../shared/ModalParts";
 
 /** Create entity, step one: which template. The new entity then opens in the
- *  Library drawer on its edit form (`startDraftAtom`), because a template is
+ *  Create entity modal on its form (`startDraftAtom`), because a template is
  *  the one thing the form can't ask for — it decides which fields there are.
  *
  *  Also the question every creation path asks when `templateChoiceAtom` has

@@ -11,6 +11,7 @@ import {
   setDraftMirror,
   setOverlayMirror,
   overlayCreated,
+  type DraftEntry,
   overlayRecord,
   type Corpus,
   type CorpusOverlay,
@@ -616,7 +617,8 @@ export function newEntityId(): string {
 }
 
 /** The entity being created — resolvable while its form is open, in the
- *  library only once saved. The entity panel opens this id on its edit form. */
+ *  library only once saved. `App` mounts the Create entity modal while this
+ *  is set, on this id's form. */
 export const draftEntityIdAtom = atom<string | null>(null);
 /** Bumped when the open draft is rewritten in place (its template changed),
  *  so the panel re-reads it: the draft lives in the mirror, not in an atom. */
@@ -634,21 +636,168 @@ export const draftFilesAtom = atom<{
    *  title is still that proposal. */
   titleFrom?: string;
 } | null>(null);
-/** The draft shown beside its document ("Open beside the document"): the
- *  Library gives its place to `DraftBesideView`, the attached PDF in the main
- *  pane and the same form in the drawer pane. Null: the draft is in the
- *  Library's drawer. */
-export const draftBesideAtom = atom<string | null>(null);
-/** A draft whose form held changes when it last unmounted to move (beside
- *  its document, back, or onto another template). The form that mounts next
+/** A draft whose form held changes when it last unmounted (onto another
+ *  template, or put aside for a child draft). The form that mounts next
  *  seeds itself from those values, so it could not tell them from an empty
  *  draft; this keeps it dirty. */
 export const draftTouchedAtom = atom<string | null>(null);
-/** Ask the open draft's form to move: beside its document, or back to the
- *  Library's drawer. A value, not a callback (as `fillRequestAtom`): the
- *  form writes what it holds into the draft first, so the form that mounts
- *  in the other place starts from it. */
-export const draftPlaceRequestAtom = atom<{ beside: boolean; nonce: number } | null>(null);
+/* ── Stacked drafts ─────────────────────────────────────────────────────────
+   A relationship field's "New <template> “title”" opens a child draft over
+   the form it was asked from, in the same Create entity modal. There is
+   still one draft in the mirror: the top one. A draft that waits for a child
+   is written into `draftParentsAtom` as it stood (its record with the form's
+   values and connections, its titles, its files) and put back when the child
+   is saved or cancelled. A child asked from an existing entity's edit form
+   has that form as its parent: it stays mounted under the modal and holds
+   its own state. */
+
+/** A form waiting for the child draft opened from one of its relationship
+ *  fields. */
+export interface DraftParent {
+  /** `draft`: a new entity, kept here while the child is open. `entity`: an
+   *  existing entity's edit form, still mounted under the modal. */
+  kind: "draft" | "entity";
+  id: string;
+  typeId: string;
+  /** Its title as typed; empty when none. */
+  title: string;
+  /** The relationship field the child will be linked into, and the edit
+   *  session that owns it. */
+  waiting: { key: string; label: string; sessionId: string };
+  /** Required values: how many the template asks for, how many are filled. */
+  required: { total: number; filled: number };
+  /** A draft as it stood. */
+  entry?: DraftEntry;
+  titles?: Record<Language, string>;
+  files?: { id: string; files: DraftFile[]; titleFrom?: string } | null;
+  /** It held changes: it stays dirty when its form mounts again. */
+  touched?: boolean;
+  /** What discarding it loses, for the guard that closes every layer. */
+  discardMessage?: string;
+}
+
+/** The forms under the open draft, outermost first. */
+export const draftParentsAtom = atom<DraftParent[]>([]);
+
+/** A child draft ended: the parent's field takes the focus and, when the
+ *  child was saved, the new entity. A value the parent's form reads once
+ *  (as `fillRequestAtom`), never a callback. */
+export const draftLinkRequestAtom = atom<{
+  sessionId: string;
+  parentId: string;
+  key: string;
+  /** The saved child; null when it was cancelled. */
+  entityId: string | null;
+  nonce: number;
+} | null>(null);
+
+/** Ask the open draft's form to cancel, as its own Cancel does: it asks
+ *  first when it holds anything. The modal's Escape, its breadcrumb and its
+ *  rail send this. */
+export const draftCancelRequestAtom = atom<{ id: string; nonce: number } | null>(null);
+
+let stackNonce = 0;
+
+/** Open a child draft of `child.typeId`, titled `child.title`, from a
+ *  relationship field of `parent`. A parent that is itself a draft passes
+ *  `held`, what its form holds, and is put aside. Returns the child's id. */
+export const openChildDraftAtom = atom(
+  null,
+  (
+    get,
+    set,
+    {
+      parent,
+      held,
+      child,
+    }: {
+      parent: Omit<DraftParent, "entry" | "titles" | "files" | "touched">;
+      held?: {
+        fieldsByLang: Record<Language, MetadataField[]>;
+        titles: Record<Language, string>;
+        connections: Record<string, string[]>;
+        dirty: boolean;
+      };
+      child: { typeId: string; title: string; corpus: Corpus };
+    },
+  ): string | null => {
+    let entry: DraftParent = parent;
+    if (parent.kind === "draft") {
+      const hit = overlayCreated(parent.id);
+      if (!hit || !held || get(draftEntityIdAtom) !== parent.id) return null;
+      // Read while the parent is still the mirror's: its connection fields.
+      const metadata = withConnections(held.fieldsByLang, getEntityProfile(parent.id).metadata, held.connections);
+      entry = {
+        ...parent,
+        entry: {
+          entity: { ...hit.entity, title: parent.title },
+          corpus: hit.corpus,
+          record: { ...buildRecord({ id: parent.id, typeId: parent.typeId, fieldsByLang: held.fieldsByLang }), metadata },
+        },
+        titles: held.titles,
+        files: get(draftFilesAtom)?.id === parent.id ? get(draftFilesAtom) : null,
+        touched: held.dirty || get(draftTouchedAtom) === parent.id,
+      };
+    } else if (get(draftEntityIdAtom)) return null;
+    const id = newEntityId();
+    const title = child.title.trim();
+    const entity: Entity = { id, title, typeId: child.typeId, createdAt: today(), published: false };
+    setDraftMirror({
+      entity,
+      corpus: child.corpus,
+      record: buildRecord({ id, typeId: child.typeId, fieldsByLang: templateFields(child.typeId, child.corpus, { newEntity: true }) }),
+    });
+    set(draftParentsAtom, (prev) => [...prev, entry]);
+    set(draftFilesAtom, null);
+    set(draftTitlesAtom, { id, titles: { EN: title, ES: title, FR: title, AR: title } });
+    set(draftTouchedAtom, null);
+    set(draftEntityIdAtom, id);
+    set(draftVersionAtom, (v) => v + 1);
+    return id;
+  },
+);
+
+/** The top draft is gone (saved, or cancelled): its parent is the open form
+ *  again. A draft parent returns to the mirror as it stood. `linked` is the
+ *  entity the child became. Without a parent this only clears the draft. */
+export const closeChildDraftAtom = atom(null, (get, set, { linked = null }: { linked?: string | null } = {}) => {
+  const parents = get(draftParentsAtom);
+  const parent = parents[parents.length - 1];
+  set(draftParentsAtom, parents.slice(0, -1));
+  if (parent?.kind === "draft" && parent.entry) {
+    setDraftMirror(parent.entry);
+    set(draftEntityIdAtom, parent.id);
+    set(draftFilesAtom, parent.files ?? null);
+    set(draftTitlesAtom, parent.titles ? { id: parent.id, titles: parent.titles } : null);
+    set(draftTouchedAtom, parent.touched ? parent.id : null);
+  } else {
+    setDraftMirror(null);
+    set(draftEntityIdAtom, null);
+    set(draftFilesAtom, null);
+    set(draftTouchedAtom, null);
+  }
+  set(draftVersionAtom, (v) => v + 1);
+  if (parent)
+    set(draftLinkRequestAtom, {
+      sessionId: parent.waiting.sessionId,
+      parentId: parent.id,
+      key: parent.waiting.key,
+      entityId: linked,
+      nonce: ++stackNonce,
+    });
+});
+
+/** Close the modal with every layer: the open draft and the drafts waiting
+ *  under it are dropped. An existing entity's edit form under them stays. */
+export const discardDraftStackAtom = atom(null, (_get, set) => {
+  setDraftMirror(null);
+  set(draftParentsAtom, []);
+  set(draftEntityIdAtom, null);
+  set(draftFilesAtom, null);
+  set(draftTitlesAtom, null);
+  set(draftTouchedAtom, null);
+  set(draftVersionAtom, (v) => v + 1);
+});
 
 /** The open draft's template changed on its form: it becomes an entity of
  *  `typeId`, holding `fieldsByLang` — the new template's properties with the
@@ -787,7 +936,16 @@ export function leadRecents(set: Setter, corpus: Corpus, typeId: string) {
  *  title and the card fields are read from it. */
 export const commitDraftAtom = atom(
   null,
-  (get, set, { id, result, language }: { id: string; result: EditResult; language: Language }) => {
+  (
+    get,
+    set,
+    {
+      id,
+      result,
+      language,
+      source = { kind: "form" },
+    }: { id: string; result: EditResult; language: Language; /** A child draft: the entity whose field asked for it. */ source?: IntakeSource },
+  ) => {
     const hit = overlayCreated(id);
     const record = overlayRecord(id);
     if (!hit || !record || get(draftEntityIdAtom) !== id) return;
@@ -795,7 +953,7 @@ export const commitDraftAtom = atom(
       result.titles[language]?.trim() ||
       Object.values(result.titles).find((t) => t.trim())?.trim() ||
       "Untitled";
-    const entity: Entity = { ...hit.entity, title, intake: intakeNow(get, { kind: "form" }) };
+    const entity: Entity = { ...hit.entity, title, intake: intakeNow(get, source) };
     // Adapter corpora carry their card and search text on the entity; the
     // Sample corpus reads its record.
     if (hit.corpus !== "mock") {
@@ -809,7 +967,6 @@ export const commitDraftAtom = atom(
     setDraftMirror(null);
     set(draftEntityIdAtom, null);
     set(draftFilesAtom, null);
-    set(draftBesideAtom, null);
     set(draftTouchedAtom, null);
     set(createEntitiesAtom, {
       corpus: hit.corpus,
@@ -928,7 +1085,6 @@ export const discardDraftAtom = atom(null, (get, set, id: string) => {
   setDraftMirror(null);
   set(draftEntityIdAtom, null);
   set(draftFilesAtom, null);
-  set(draftBesideAtom, null);
   set(draftTouchedAtom, null);
 });
 

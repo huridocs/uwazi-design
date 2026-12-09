@@ -8,11 +8,9 @@ import { CheckSquare, ChevronDown, Clock, FileDown, Filter, MessageSquare, MoreH
 import { settingsAccessAtom } from "../atoms/settings";
 import { appViewAtom } from "../atoms/navigation";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom, cejilReadyAtom, nepalReadyAtom, travesiaReadyAtom, vegasReadyAtom } from "../atoms/dataSource";
-import { discardDraftAtom, draftEntityIdAtom, draftFilesAtom, draftTitlesAtom, recentTemplatesAtom, startDraftAtom } from "../atoms/entityChanges";
+import { draftFilesAtom, draftTitlesAtom, recentTemplatesAtom, startDraftAtom } from "../atoms/entityChanges";
 import { ImportFlow } from "../components/import-csv/ImportFlow";
 import { useRegisterCsvImport } from "../hooks/useRegisterCsvImport";
-import { editSessionOpenAtom, guardDraftReplaceAtom } from "../atoms/dirtyGuard";
-import { closeEntityInEveryPane } from "../atoms/librarySplit";
 import { CreateEntityDialog } from "../components/library/CreateEntityDialog";
 import { CreateMenu } from "../components/library/CreateMenu";
 import { BatchEntryModal } from "../components/library/BatchEntryModal";
@@ -471,13 +469,11 @@ export function LibraryView() {
   const [selectedId, setSelectedId] = useAtom(libraryOpenEntityIdAtom);
   const [selectedCluster, setSelectedCluster] = useAtom(librarySelectedClusterAtom);
   const openEntity = useSetAtom(openEntityAtom);
-  const draftId = useAtomValue(draftEntityIdAtom);
   const selectMode = useAtomValue(librarySelectModeAtom);
   /** The Select menu's page and every-result items: the set, in select mode,
    *  so the next click on a record refines it rather than replacing it. */
   const enterSelectMode = useSetAtom(enterSelectModeAtom);
   const startSelection = useCallback((ids: readonly string[]) => enterSelectMode(ids), [enterSelectMode]);
-  const discardDraft = useSetAtom(discardDraftAtom);
   const [previewEntityId, setOverlayEntity] = useAtom(previewEntityIdAtom);
   const focusForPreview = useSetAtom(focusEntityForPreviewAtom);
   const setScrollToPage = useSetAtom(scrollToPageAtom);
@@ -520,27 +516,16 @@ export function LibraryView() {
   const withTemplate = (title: string, run: (typeId: string) => void) =>
     templateChoice ? run(templateChoice) : setAskTemplate({ title, run });
   const [phoneActionsOpen, setPhoneActionsOpen] = useState(false);
-  /** Create entity: the chosen template opens as a draft in the drawer, on its
-   *  edit form. Guarded — the drawer may be holding another entity's edit, and
-   *  the one draft there is may be open in Split's other pane, which this
-   *  closes first. */
+  /** Create entity: the chosen template opens as a draft in the Create entity
+   *  modal (`CreateEntityModal`, mounted by `App` while there is a draft).
+   *  The modal is over the Library, so whatever the drawer holds stays. */
   const recentTemplates = useAtomValue(recentTemplatesAtom);
-  const guardDraftReplace = useSetAtom(guardDraftReplaceAtom);
   const handleCreate = (typeId: string) => {
     setCreateOpen(false);
     // From the phone's Actions sheet the template list is a layer on it: the
     // choice closes both.
     setPhoneActionsOpen(false);
-    guardDraftReplace({
-      draftId,
-      run: () => {
-        if (draftId) {
-          closeEntityInEveryPane([draftId]);
-          discardDraft(draftId);
-        }
-        setSelectedId(startDraft({ typeId, corpus: dataSource }));
-      },
-    });
+    startDraft({ typeId, corpus: dataSource });
   };
   /** Upload (the menu's picker, a drop on the pane, a dropped folder): no
    *  entity is created here. One file opens the new entity's form with the
@@ -563,17 +548,14 @@ export function LibraryView() {
       const one = picked[0];
       withTemplate("Upload 1 file", (typeId) => {
         setPhoneActionsOpen(false);
-        guard(() => {
-          const id = startDraft({ typeId, corpus: dataSource });
-          const key = `draft-file-${id}`;
-          const title = proposedTitle(one.file.name);
-          setDraftTitles({ id, titles: { EN: title, ES: title, FR: title, AR: title } });
-          setDraftFiles({
-            id,
-            files: [{ key, file: one.file, ...(one.handle ? { handle: one.handle } : {}), role: fileKindOf(one.file.name, one.file.type) === "pdf" ? "document" : "supporting" }],
-            titleFrom: key,
-          });
-          setSelectedId(id);
+        const id = startDraft({ typeId, corpus: dataSource });
+        const key = `draft-file-${id}`;
+        const title = proposedTitle(one.file.name);
+        setDraftTitles({ id, titles: { EN: title, ES: title, FR: title, AR: title } });
+        setDraftFiles({
+          id,
+          files: [{ key, file: one.file, ...(one.handle ? { handle: one.handle } : {}), role: fileKindOf(one.file.name, one.file.type) === "pdf" ? "document" : "supporting" }],
+          titleFrom: key,
         });
       });
       return;
@@ -2577,7 +2559,6 @@ export function LibraryView() {
   ];
   const closePreview = (next?: () => void) =>
     guard(() => {
-      if (selectedId === draftId) discardDraft(selectedId!);
       setSelectedId(null);
       next?.();
     });
@@ -2696,7 +2677,6 @@ export function LibraryView() {
         ariaLabel="Entity"
         onClose={() =>
           guard(() => {
-            if (selectedId && selectedId === draftId) discardDraft(selectedId);
             setSelectedId(null);
           })
         }
