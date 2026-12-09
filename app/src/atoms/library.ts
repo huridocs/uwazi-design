@@ -1,7 +1,6 @@
 import { startTransition } from "react";
 import { atom, type Getter, type Setter } from "jotai";
 import { bulkEditDirtyAtom, editSessionOpenAtom, guardNavigationAtom, guardPaneNavigationAtom } from "./dirtyGuard";
-import { discardDraftAtom } from "./entityChanges";
 import { sessionStateAtom, signedInUserAtom } from "./users";
 import { libraryPaneSideAtom } from "./paneSide";
 import { atomFamily } from "jotai/utils";
@@ -380,12 +379,10 @@ export const libraryBulkEditOpenAtom = atom(false);
  *  dirty one routes selection changes through the guard (`selectionWrite`). */
 export const libraryBulkEditIdsAtom = atom<string[]>([]);
 
-/** Close the open record. A draft closed this way is discarded, so no empty
- *  entity is left behind. Callers put this behind the dirty guard: a draft or
- *  an edit with input asks first. */
-function closeOpenRecord(get: Getter, set: Setter) {
-  const id = get(libraryOpenEntityIdAtom);
-  if (id) set(discardDraftAtom, id);
+/** Close the open record. Callers put this behind the dirty guard: an edit
+ *  with input asks first. (A draft is never the open record: it lives in the
+ *  Create entity modal.) */
+function closeOpenRecord(_get: Getter, set: Setter) {
   set(libraryOpenEntityIdAtom, null);
 }
 

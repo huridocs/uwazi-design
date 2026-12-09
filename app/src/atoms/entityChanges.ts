@@ -3,6 +3,7 @@ import { entityCorpusOf, getEntity, type Entity, type EntityIntake, type IntakeS
 import { seedGroups, seedUsers } from "../data/settings";
 import { registerSettingsReset } from "./settingsReset";
 import { signedInUserAtom } from "./users";
+import { libraryPaneSideAtom } from "./paneSide";
 import { referencesAtom } from "./references";
 import { getEntityProfile } from "../data/entityProfiles";
 import { adapterPatch, changedConnectionIds, changedFieldIds, mergeScalarsByLang, withConnections } from "../utils/entityEdit";
@@ -124,6 +125,7 @@ export type UndoOp =
       }[];
     };
 export const undoOpAtom = atom<UndoOp | null>(null);
+let unlinkNonce = 0;
 
 let undoSeq = 0;
 
@@ -235,6 +237,14 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
     });
   } else if (op.kind === "uncreate") {
     const gone = new Set(op.ids);
+    // A form that links one of them without having saved it: a draft put
+    // aside for a child drops it here, a mounted form on the request.
+    set(draftParentsAtom, (prev) =>
+      prev.some((p) => p.entry && connectionsOf(p.entry.record).some((to) => gone.has(to)))
+        ? prev.map((p) => (p.entry ? { ...p, entry: { ...p.entry, record: withoutConnections(p.entry.record, gone) } } : p))
+        : prev,
+    );
+    set(draftUnlinkRequestAtom, { ids: op.ids, nonce: ++unlinkNonce });
     if (op.ownRefIds?.length) {
       const own = new Set(op.ownRefIds);
       set(referencesAtom, (prev) => prev.filter((r) => !own.has(r.id)));
@@ -663,7 +673,7 @@ export interface DraftParent {
   title: string;
   /** The relationship field the child will be linked into, and the edit
    *  session that owns it. */
-  waiting: { key: string; label: string; sessionId: string };
+  waiting: { key: string; label: string; sessionId: string; /** The template the field takes. */ typeId: string };
   /** Required values: how many the template asks for, how many are filled. */
   required: { total: number; filled: number };
   /** A draft as it stood. */
@@ -678,6 +688,15 @@ export interface DraftParent {
 
 /** The forms under the open draft, outermost first. */
 export const draftParentsAtom = atom<DraftParent[]>([]);
+
+/** The Split pane the open draft was started from: its form registers as
+ *  that pane's, and its Save opens the entity there. */
+export const draftOriginPaneAtom = atom<"left" | "right">("left");
+
+/** Entities that stopped existing (an Undo of their creation): an open form
+ *  that holds one in a relationship field, saved or not, takes it out. A
+ *  value read once per form, as `draftLinkRequestAtom`. */
+export const draftUnlinkRequestAtom = atom<{ ids: string[]; nonce: number } | null>(null);
 
 /** A child draft ended: the parent's field takes the focus and, when the
  *  child was saved, the new entity. A value the parent's form reads once
@@ -739,6 +758,8 @@ export const openChildDraftAtom = atom(
         touched: held.dirty || get(draftTouchedAtom) === parent.id,
       };
     } else if (get(draftEntityIdAtom)) return null;
+    // Asked from an existing entity's form: that form's pane is the origin.
+    else set(draftOriginPaneAtom, get(libraryPaneSideAtom));
     const id = newEntityId();
     const title = child.title.trim();
     const entity: Entity = { id, title, typeId: child.typeId, createdAt: today(), published: false };
@@ -871,7 +892,7 @@ export function carryValues(
 export const startDraftAtom = atom(
   null,
   (
-    _get,
+    get,
     set,
     {
       typeId,
@@ -893,6 +914,7 @@ export const startDraftAtom = atom(
     const empty = templateFields(typeId, corpus, { newEntity: true });
     const fieldsByLang = carry ? carryValues(empty, carry, only) : empty;
     setDraftMirror({ entity, corpus, record: buildRecord({ id, typeId, fieldsByLang }) });
+    set(draftOriginPaneAtom, get(libraryPaneSideAtom));
     set(draftEntityIdAtom, id);
     return id;
   },
@@ -1078,15 +1100,6 @@ export const createEntityAtom = atom(
     return { id, ref };
   },
 );
-
-/** Cancel the draft: nothing of it survives. */
-export const discardDraftAtom = atom(null, (get, set, id: string) => {
-  if (get(draftEntityIdAtom) !== id) return;
-  setDraftMirror(null);
-  set(draftEntityIdAtom, null);
-  set(draftFilesAtom, null);
-  set(draftTouchedAtom, null);
-});
 
 /** Make the entities just created undoable, as one operation: the Undo of a
  *  saved draft's "Created …" notification. Called after the draft's files

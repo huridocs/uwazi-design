@@ -736,6 +736,19 @@ replaced the first.
   marked); the new entity's form takes the rest, its title prefilled from what
   was typed. The header shows the path, "New Diligencia › New Person", and
   folds the middle past three. Layers nest.
+- **A child's template is fixed** to the one the field takes; the select shows
+  it disabled, with one line saying which field set it.
+- **Escape goes to the topmost thing**: a picker or menu, an entity preview
+  opened from a pill, a listening field, then the layer. A dialog must ignore
+  an Escape that something inside it already handled.
+- **Every draft in the stack guards the page.** A draft put aside for a child
+  still triggers the unsaved-changes prompt on reload, tab close and
+  navigation, and the question names each one.
+- **A dropped file belongs to the open layer**, wherever on the dialog it
+  lands. Nothing dropped on the dialog may navigate the browser.
+- **Notifications stay reachable**: the indicator moves into the dialog's
+  header while the dialog covers the app bar, so "Created …" and Undo are
+  visible. Undo of a child removes it from the parent's field.
 - **Only the top layer is live.** Cancel, Escape, the rail and the parent's
   crumb close it alone: at once when it holds nothing, after the discard
   question that names it when it does. × closes every layer after one

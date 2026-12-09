@@ -72,11 +72,25 @@ Part 5 (the Create menu, the modal and the grid).
     values). Over a draft the floating menu offers Fill and Copy only. Escape first ends
     listening, then closes the top layer.
   - After Save the modal closes, the Beacon gets "Created <title>" with Open and Undo, and the
-    Library's drawer opens on the saved entity unless another form there holds changes.
+    Library's drawer opens on the saved entity unless another form there holds changes. In
+    Split that is the pane the draft was started from (`draftOriginPaneAtom`; the modal's scope
+    takes that pane's side, so its forms register as that pane's).
+  - While the modal is open the Beacon draws in its header (`beaconSlotAtom`), before ×: the
+    navbar is covered, and a child's "Created …" and its Undo have to be seen and reached.
+  - A file dropped anywhere on the modal (the document, the rail, the header, the scrim) lands
+    in the open draft's Files (`draft.dropHost`). A drop nothing takes is stopped, so the
+    browser never opens the file.
+  - Escape goes to the topmost thing: a field's picker or menu, the entity preview opened from
+    a pill or Source, a listening field, then the layer. `Modal` leaves Escape alone while an
+    overlay layer is open above it, and the preview claims the key. On phones the preview is a
+    sheet over the modal (`MobileOverlayStack` mounted in the modal's scope).
 - Entities created on the way are layers in the same modal (`draftParentsAtom`,
   `components/shared/ModalLayers.tsx`). A relationship field's picker ends with "New Person
   “typed title”" when no entity of the field's template has that title (`RelationshipFieldEditor`'s
   `onCreate`); it opens a child draft with that title.
+  - A child's template is the one the field takes and cannot be changed: Template shows it,
+    disabled, with "Set by People involved, which takes Person entities." The parent's link
+    handler refuses an entity of another template as a guard. A child has no pins.
   - There is one draft in the mirror: the top one. A draft that waits for a child is written into
     `draftParentsAtom` as it stood (record with the form's values and connections, titles, files,
     whether it held changes) by `openChildDraftAtom` and put back by `closeChildDraftAtom`, where
@@ -96,6 +110,14 @@ Part 5 (the Create menu, the modal and the grid).
     the parent; files attached; its own "Created <title>" with Undo and "Added to <field>."),
     then returns to the parent: `draftLinkRequestAtom` adds the entity to the field that waited
     and moves the focus to that field's add control. A child has no "Save and create another".
+  - A draft that waits for a child stays in the dirty registry (`WaitingDraft` in the modal),
+    so a reload, a closed tab and a guarded navigation ask about it while its form is
+    unmounted. The guard uses the close-all wording for several drafts, and its Discard drops
+    the whole stack (`draftsDiscardedAtom`).
+  - Undo of a saved child takes its id out of every form that links it without having saved
+    the link: drafts waiting in `draftParentsAtom` and mounted forms (`draftUnlinkRequestAtom`).
+  - A child saved before its parent is discarded stays in the library, unlinked. The close-all
+    question does not mention it.
   - × closes every layer. With one draft it is that form's Cancel. With more it asks once,
     "Discard 2 new entities?", with each draft that holds something named in the message; drafts
     that hold nothing go without being named.

@@ -59,7 +59,7 @@ export const unregisterDirtyFormAtom = atom(null, (get, set, id: string) => {
 
 /** Every mounted edit session, read-only: a surface that closes several
  *  forms at once (the Create entity modal's layers) names each dirty one. */
-export const dirtyFormsListAtom = atom((get): readonly DirtyForm[] => get(dirtyFormsAtom));
+export const dirtyFormsListAtom = atom((get): readonly (DirtyForm & { pane: Side })[] => get(dirtyFormsAtom));
 
 /** The first dirty form, if any — what the guard would be protecting. Also
  *  drives the beforeunload listener in `UnsavedChangesGuard`. */
@@ -81,7 +81,18 @@ export const bulkEditDirtyAtom = atom((get) =>
 
 /** A navigation held back by the guard, waiting on the user's verdict.
  *  Non-null = the confirm dialog is open. */
-export const pendingNavigationAtom = atom<{ label: string; prompt?: string; message?: string; run: () => void } | null>(null);
+export const pendingNavigationAtom = atom<{
+  label: string;
+  prompt?: string;
+  message?: string;
+  /** New entities are among what Discard loses. */
+  drafts?: boolean;
+  run: () => void;
+} | null>(null);
+
+/** Bumped when the guard's Discard covered new entities: the Create entity
+ *  modal, which no navigation unmounts, drops its drafts on it. */
+export const draftsDiscardedAtom = atom(0);
 
 /** True only while a discarded navigation is replaying. Guarded setters
  *  compose (Navbar's openSettings runs through App's guarded handleNavigate),
@@ -107,24 +118,25 @@ export const guardPaneNavigationAtom = atom(null, (get, set, run: () => void) =>
   guard(get, set, paneForms(get), run);
 });
 
-/** {@link guardPaneNavigationAtom} for starting a new draft: there is one
- *  draft at a time, so the write replaces `draftId` in whichever Split pane
- *  shows it. It asks about this pane's forms and that draft's form. */
-export const guardDraftReplaceAtom = atom(null, (get, set, { draftId, run }: { draftId: string | null; run: () => void }) => {
-  const side = get(libraryPaneSideAtom);
-  const forms = get(dirtyFormsAtom).filter((f) => f.pane === side || (draftId !== null && f.draftId === draftId));
-  guard(get, set, forms, run);
-});
-
 function guard(get: Getter, set: Setter, forms: PaneForm[], run: () => void) {
   const dirty = forms.filter((f) => f.isDirty);
-  if (!dirty.length || get(guardBypassAtom)) run();
-  else
-    set(pendingNavigationAtom, {
-      label: joinLabels(dirty.map((f) => f.label)),
-      ...(dirty.length === 1 && dirty[0].prompt ? { prompt: dirty[0].prompt, message: dirty[0].message } : {}),
-      run,
-    });
+  if (!dirty.length || get(guardBypassAtom)) return run();
+  // Several new entities (the Create entity modal's layers): one question
+  // that counts them, each named in the message.
+  const drafts = dirty.filter((f) => f.draftId && f.prompt);
+  const allDrafts = dirty.length > 1 && drafts.length === dirty.length;
+  set(pendingNavigationAtom, {
+    label: joinLabels(dirty.map((f) => f.label)),
+    ...(dirty.length === 1 && dirty[0].prompt ? { prompt: dirty[0].prompt, message: dirty[0].message } : {}),
+    ...(allDrafts
+      ? {
+          prompt: `Discard ${drafts.length} new entities?`,
+          message: drafts.map((f) => f.message).filter(Boolean).join(" ") || undefined,
+        }
+      : {}),
+    ...(drafts.length ? { drafts: true } : {}),
+    run,
+  });
 }
 
 /** Every dirty form, named: a page with two drafts (Account's profile and
@@ -144,6 +156,7 @@ export const confirmPendingNavigationAtom = atom(null, (get, set) => {
   if (!pending) return;
   set(guardBypassAtom, true);
   try {
+    if (pending.drafts) set(draftsDiscardedAtom, (n) => n + 1);
     pending.run();
   } finally {
     set(guardBypassAtom, false);

@@ -203,8 +203,10 @@ export function Modal({
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
-    // A dialog under another one leaves Escape to the top layer.
-    if (!layer.isTop) return;
+    // A dialog under another one leaves Escape to the top layer. So does
+    // one with an overlay open inside it (an entity preview's slide-over is
+    // in this panel's DOM and listens on the document, after this handler).
+    if (!layer.isTop || !overlay.isTopNow()) return;
     e.stopPropagation();
     // Claimed, so a sheet listening on the document doesn't close too.
     e.preventDefault();

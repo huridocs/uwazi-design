@@ -9,19 +9,22 @@ import {
   draftCancelRequestAtom,
   draftEntityIdAtom,
   draftFilesAtom,
+  draftOriginPaneAtom,
   draftParentsAtom,
   draftVersionAtom,
   recordCreatedUndoAtom,
   startDraftAtom,
   type DraftParent,
 } from "../../atoms/entityChanges";
-import { ENTITY_VIEW_ATOMS } from "../../atoms/librarySplit";
+import { ENTITY_VIEW_ATOMS, rightPaneStore } from "../../atoms/librarySplit";
+import { libraryPaneSideAtom } from "../../atoms/paneSide";
 import { filtersDrawerBase, overlayEntityBase, overlayStackBase } from "../../atoms/rightPane";
 import { focusedEntityIdAtom, focusEntityForPreviewAtom } from "../../atoms/focusedEntity";
 import { fillTargetAtom } from "../../atoms/fillTarget";
-import { dirtyFormsListAtom } from "../../atoms/dirtyGuard";
+import { dirtyFormsListAtom, draftsDiscardedAtom } from "../../atoms/dirtyGuard";
+import { useRegisterDirtyForm } from "../../hooks/useDirtyGuard";
 import { attachUploadsAtom } from "../../atoms/fileUploads";
-import { toastsAtom } from "../../atoms/notifications";
+import { beaconSlotAtom, toastsAtom } from "../../atoms/notifications";
 import { libraryOpenEntityIdAtom } from "../../atoms/library";
 import { appViewAtom } from "../../atoms/navigation";
 import { languageAtom } from "../../atoms/language";
@@ -36,12 +39,16 @@ import { ConfirmDialog } from "../shared/ConfirmDialog";
 import { MetadataEditBody } from "../../views/MetadataView";
 import { DocumentViewer } from "../viewer/DocumentViewer";
 import { EntityPreviewSlideOver } from "../relationships/EntityPreviewSlideOver";
+import { MobileOverlayStack } from "../relationships/MobileOverlayStack";
+import { dragHasFiles } from "../../utils/pickFiles";
 
 /** What the modal keeps to itself: the focus (the draft), the viewer's page,
  *  selection and click-to-fill, and the preview's slide-over stack. The view
  *  under the modal keeps its own, so an entity being edited there is not
- *  replaced by the draft opened from one of its fields. */
-const SCOPED = [...ENTITY_VIEW_ATOMS, overlayEntityBase, overlayStackBase, filtersDrawerBase];
+ *  replaced by the draft opened from one of its fields. It is also the Split
+ *  pane the draft was started from (`draftOriginPaneAtom`), so its forms
+ *  register as that pane's. */
+const SCOPED = [...ENTITY_VIEW_ATOMS, overlayEntityBase, overlayStackBase, filtersDrawerBase, libraryPaneSideAtom];
 
 let nonce = 0;
 
@@ -71,19 +78,19 @@ export function CreateEntityModal() {
 
 function Scoped() {
   const parent = useStore();
-  const scope = useMemo(
-    () =>
-      createScope({
-        atoms: SCOPED,
-        // The store `useStore` returns is jotai's internal store under its public type.
-        parentStore: parent as unknown as Parameters<typeof createScope>[0]["parentStore"],
-        name: "create-entity",
-      }),
-    [parent],
-  );
+  const scope = useMemo(() => {
+    const s = createScope({
+      atoms: SCOPED,
+      // The store `useStore` returns is jotai's internal store under its public type.
+      parentStore: parent as unknown as Parameters<typeof createScope>[0]["parentStore"],
+      name: "create-entity",
+    });
+    s.set(libraryPaneSideAtom, parent.get(draftOriginPaneAtom));
+    return s;
+  }, [parent]);
   return (
     <ScopeProvider scope={scope}>
-      <Layers />
+      <Layers root={parent} />
     </ScopeProvider>
   );
 }
@@ -93,7 +100,22 @@ const typeNameOf = (typeId: string | undefined) => getEntityType(typeId ?? "")?.
 const layerName = (p: Pick<DraftParent, "kind" | "typeId" | "title">) =>
   p.kind === "draft" ? `New ${typeNameOf(p.typeId)}` : p.title || typeNameOf(p.typeId);
 
-function Layers() {
+/** A draft put aside for a child stays in the dirty registry while its form
+ *  is unmounted, so a reload, a closed tab and every guarded navigation still
+ *  ask about it. */
+function WaitingDraft({ parent }: { parent: DraftParent }) {
+  useRegisterDirtyForm(
+    `create-entity-waiting:${parent.id}`,
+    `New ${typeNameOf(parent.typeId)}`,
+    !!parent.touched,
+    discardNewEntityPrompt(typeNameOf(parent.typeId)),
+    parent.discardMessage,
+    parent.id,
+  );
+  return null;
+}
+
+function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   const draftId = useAtomValue(draftEntityIdAtom);
   // Re-read when the draft is rewritten in place (its template changed).
   useAtomValue(draftVersionAtom);
@@ -170,6 +192,49 @@ function Layers() {
   const forms = useAtomValue(dirtyFormsListAtom);
   const [confirmAll, setConfirmAll] = useState(false);
   const [paneEl, setPaneEl] = useState<HTMLDivElement | null>(null);
+  /* The guard's Discard (a navigation from under the modal, as a
+     notification's Open) covered these drafts: they go with it. */
+  const discarded = useAtomValue(draftsDiscardedAtom);
+  const seenDiscard = useRef(discarded);
+  useEffect(() => {
+    if (seenDiscard.current === discarded) return;
+    seenDiscard.current = discarded;
+    discardStack();
+  }, [discarded, discardStack]);
+
+  /* ── Dropped files ── A file dropped anywhere on the modal (the document,
+     the rail, the header, the scrim) is the open draft's: its Files section
+     listens on the whole dialog (`dropHost`). What that does not take (a
+     phone has no drop row; a confirm is open) is still stopped here, or the
+     browser would open the file and leave the app. */
+  const dropHost = useMemo(
+    () => ({
+      get current() {
+        return panelRef.current?.closest<HTMLElement>("[data-component=CreateEntityModal]") ?? null;
+      },
+    }),
+    [],
+  );
+  useEffect(() => {
+    const stop = (e: DragEvent) => {
+      if (dragHasFiles(e.dataTransfer)) e.preventDefault();
+    };
+    window.addEventListener("dragover", stop);
+    window.addEventListener("drop", stop);
+    return () => {
+      window.removeEventListener("dragover", stop);
+      window.removeEventListener("drop", stop);
+    };
+  }, []);
+
+  /* The Beacon draws in this dialog's header while it covers the navbar, so
+     "Created …" and its Undo are seen and reached. */
+  const setBeaconSlot = useSetAtom(beaconSlotAtom);
+  const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    setBeaconSlot(slotEl);
+    return () => setBeaconSlot(null);
+  }, [slotEl, setBeaconSlot]);
 
   if (!draftId) return null;
   const entity = getEntity(draftId);
@@ -225,14 +290,23 @@ function Layers() {
   };
   const save = (result: EditResult) => {
     if (parent) {
-      createFromDraft(result, `Added to ${parent.waiting.label}.`);
+      // An existing entity's form holds the link until that form is saved.
+      createFromDraft(
+        result,
+        parent.kind === "draft"
+          ? `Added to ${parent.waiting.label}.`
+          : `Added to ${parent.waiting.label} in the open form; saving it keeps the\u00a0link.`,
+      );
       closeChild({ linked: draftId });
       return;
     }
     createFromDraft(result);
     // The Library shows what was made, unless another form there holds changes.
-    if (store.get(appViewAtom) === "library" && !forms.some((f) => f.isDirty && f.draftId !== draftId))
-      store.set(libraryOpenEntityIdAtom, draftId);
+    // In Split, in the pane the draft was started from.
+    const side = store.get(libraryPaneSideAtom);
+    const pane = side === "right" ? rightPaneStore(root) : root;
+    if (store.get(appViewAtom) === "library" && !forms.some((f) => f.isDirty && f.pane === side && f.draftId !== draftId))
+      pane.set(libraryOpenEntityIdAtom, draftId);
   };
   /** "Save and create another": the next draft of the same template takes
    *  this modal, its pinned properties filled from the record just saved. */
@@ -272,9 +346,17 @@ function Layers() {
         title={`New ${typeName}`}
         hideTitle
         leading={phone && parent ? <LayerBack to={layerName(parent)} onClick={cancelTop} /> : undefined}
-        header={<LayerBreadcrumb crumbs={crumbs} label="Entities being created" />}
+        header={
+          <div className="flex-1 min-w-0 flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <LayerBreadcrumb crumbs={crumbs} label="Entities being created" />
+            </div>
+            <div ref={setSlotEl} data-part="beacon-slot" className="shrink-0 flex items-center" />
+          </div>
+        }
         panelProps={{ "data-layers": String(parents.length + 1) }}
       >
+        {parents.map((p) => p.kind === "draft" && <WaitingDraft key={p.id} parent={p} />)}
         <div className="bleed-flush flex-1 min-h-0 flex">
           {parent && (
             <LayerRail
@@ -336,7 +418,12 @@ function Layers() {
                     window.setTimeout(() => (parent ? closeChild() : discardStack()), 0);
                   }}
                   onSave={save}
-                  draft={{ ...(parent ? {} : { onSaveAndNew: saveAndNew }), beside, measure: true }}
+                  draft={{
+                    ...(parent ? { locked: { typeId: parent.waiting.typeId, field: parent.waiting.label } } : { onSaveAndNew: saveAndNew }),
+                    beside,
+                    measure: true,
+                    dropHost,
+                  }}
                 />
               )}
               {/* A relationship field's pill or "Source": the connected
@@ -344,6 +431,10 @@ function Layers() {
               <div data-part="overlay-layer" className="absolute inset-0 pointer-events-none [&>[role=dialog]]:pointer-events-auto" style={{ zIndex: 20 }}>
                 <EntityPreviewSlideOver />
               </div>
+              {/* On a phone the preview is a sheet on the shared stack. The
+                  app's own `MobileOverlayStack` reads the stack under this
+                  modal's scope; this one reads the modal's. */}
+              {phone && <MobileOverlayStack />}
             </ModalHostProvider>
           </div>
         </div>

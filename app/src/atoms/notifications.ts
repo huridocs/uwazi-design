@@ -100,4 +100,8 @@ export interface Toast {
   action?: NotificationAction;
   actions?: NotificationAction[];
 }
+/** Where the Beacon draws while a full-viewport dialog covers the navbar: an
+ *  element in that dialog's header. Null: in the navbar. */
+export const beaconSlotAtom = atom<HTMLElement | null>(null);
+
 export const toastsAtom = atom<Toast[]>([]);

@@ -32,6 +32,7 @@ export function TemplateSelect({
   recent = [],
   placeholder = "Select template…",
   id,
+  disabled = false,
 }: {
   value: string;
   onChange: (id: string) => void;
@@ -41,6 +42,8 @@ export function TemplateSelect({
   placeholder?: string;
   /** The trigger's id, for a `<label htmlFor>`. */
   id?: string;
+  /** The value is fixed by the host: the trigger shows it and does not open. */
+  disabled?: boolean;
 }) {
   const uid = useId();
   const listId = `${uid}-list`;
@@ -190,8 +193,11 @@ export function TemplateSelect({
         data-part="template-trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => (open ? close(false) : openWith())}
+        aria-disabled={disabled || undefined}
+        data-disabled={disabled || undefined}
+        onClick={() => (disabled ? undefined : open ? close(false) : openWith())}
         onKeyDown={(e) => {
+          if (disabled) return;
           if (open) {
             // The search takes focus a frame after the list opens (it is
             // placed first). Keys typed in that frame land here: a character
@@ -211,9 +217,10 @@ export function TemplateSelect({
             openWith(e.key);
           }
         }}
-        className="w-full flex items-center gap-2 px-3 py-2 bg-paper border border-border rounded-md
-          text-left hover:bg-warm transition-colors cursor-pointer
-          focus:outline-none focus:ring-2 focus:ring-carbon/20"
+        className={`w-full flex items-center gap-2 px-3 py-2 border border-border rounded-md
+          text-left transition-colors focus:outline-none focus:ring-2 focus:ring-carbon/20 ${
+            disabled ? "bg-warm cursor-default!" : "bg-paper hover:bg-warm cursor-pointer"
+          }`}
       >
         {current ? (
           <>
@@ -229,7 +236,7 @@ export function TemplateSelect({
         ) : (
           <span className="text-sm text-ink-muted">{placeholder}</span>
         )}
-        <ChevronDown size={14} aria-hidden className={`ms-auto text-ink-muted transition-transform ${open ? "rotate-180" : ""}`} />
+        {!disabled && <ChevronDown size={14} aria-hidden className={`ms-auto text-ink-muted transition-transform ${open ? "rotate-180" : ""}`} />}
       </button>
       {open &&
         pos &&

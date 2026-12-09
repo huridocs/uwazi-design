@@ -154,8 +154,8 @@ export function App() {
         <ComponentCatalog onReturn={() => setAppView("library")} />
         <ToastContainer />
         {/* Creating an entity: one modal over whichever view asked. */}
-      <CreateEntityModal />
-      <AgentModal />
+        <CreateEntityModal />
+        <AgentModal />
         <UnsavedChangesGuard />
       </>
     );

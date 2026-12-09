@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { X, Plus, Search, PenLine, Link2, Info } from "lucide-react";
 import { languageAtom } from "../../atoms/language";
@@ -59,6 +59,14 @@ export function RelationshipFieldEditor({
   const setNotifications = useSetAtom(notificationsAtom);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
+  /* Escape closed the picker: the focus goes to "Add entity", which takes
+     the search box's place (and its id). */
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (adding || !returnFocus.current) return;
+    returnFocus.current = false;
+    if (inputId) document.getElementById(inputId)?.focus();
+  }, [adding, inputId]);
   const titleId = useId();
   const entityHeader = getEntityType(targetTypeId)?.name ?? "Entity";
 
@@ -230,6 +238,18 @@ export function RelationshipFieldEditor({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                // The picker's own Escape: clear what is typed, then close the
+                // picker. Claimed, so a dialog holding the form stays open.
+                e.preventDefault();
+                e.stopPropagation();
+                if (query) setQuery("");
+                else {
+                  setAdding(false);
+                  returnFocus.current = true;
+                }
+              }}
               placeholder="Search entities…"
               aria-label={`Search ${entityHeader} to add`}
               className="w-full h-8 pl-3 pr-8 text-xs font-medium bg-paper border-b border-border

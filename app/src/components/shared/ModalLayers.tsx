@@ -1,3 +1,4 @@
+import { SectionLabel } from "./SectionLabel";
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Link2 } from "lucide-react";
 
@@ -121,19 +122,22 @@ export function LayerRail({
       aria-label={label}
       className={`gutter-host ${narrowHidden ? "max-lg:hidden" : "max-md:hidden"} w-48 lg:w-56 shrink-0 flex flex-col gap-2 py-3 bg-vellum border-e border-border overflow-y-auto`}
     >
-      <p className="text-meta font-semibold uppercase tracking-wider text-ink-tertiary">Opened from</p>
+      <SectionLabel as="p">{label}</SectionLabel>
       <button
         type="button"
         data-part="back"
         onClick={onBack}
-        aria-label={`Back to ${kicker}: ${title}`}
         className="w-full flex flex-col gap-1.5 p-2.5 text-start rounded-md bg-paper hover:bg-warm transition-colors cursor-pointer
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
         style={{ border: "1px solid var(--border-soft)" }}
       >
         <span className="flex items-center gap-1.5 min-w-0 text-meta font-semibold uppercase tracking-wider text-ink-tertiary">
           {mark}
-          <span className="truncate">{kicker}</span>
+          {/* The card's name is its content, so the waiting field is read too. */}
+          <span className="truncate">
+            <span className="sr-only">Back to </span>
+            {kicker}
+          </span>
         </span>
         <span data-part="title" className="text-sm font-medium text-ink line-clamp-3 break-words">
           {title}

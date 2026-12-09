@@ -137,7 +137,10 @@ function OverlayLayer({ depth }: { depth: number }) {
       } else closeAll();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && layer.isTopNow()) pop();
+      if (e.key !== "Escape" || e.defaultPrevented || !layer.isTopNow()) return;
+      // Claimed: a dialog this layer sits in must not close on the same key.
+      e.preventDefault();
+      pop();
     };
     // Defer one tick so the click that opened the layer doesn't close it.
     const t = window.setTimeout(() => {

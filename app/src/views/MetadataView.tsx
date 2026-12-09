@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { Search, ClipboardCopy, ChevronDown, Pin } from "lucide-react";
 import { AdaptiveSplitView } from "../components/layout/AdaptiveSplitView";
@@ -52,7 +52,7 @@ import type { Corpus } from "../data/entityChanges";
 import type { ThesaurusValue } from "../data/settings";
 import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
-import { draftCancelRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
+import { draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
 import { templateMirror } from "../data/templates/mirror";
 import { corpusTypes } from "../atoms/dataSource";
@@ -240,6 +240,12 @@ export interface MetadataEditBodyProps {
     onSaveAndNew?: (result: EditResult, pinned: ReadonlySet<string>) => void;
     beside?: boolean;
     measure?: boolean;
+    /** A child draft, opened from a relationship field: the template is the
+     *  one that field takes and cannot be changed. `field` is its label. */
+    locked?: { typeId: string; field: string };
+    /** Where a dropped file is caught for this draft's Files: the whole
+     *  Create entity modal, not only the form. */
+    dropHost?: RefObject<HTMLElement | null>;
   };
 }
 
@@ -371,6 +377,7 @@ function EntityEditBody({
   /** A template change that would drop values asks first, naming them. */
   const [pendingTemplate, setPendingTemplate] = useState<{ typeId: string; labels: string[] } | null>(null);
   const requestTemplate = (typeId: string) => {
+    if (draft?.locked && typeId !== draft.locked.typeId) return;
     if (draftId !== focusedId || typeId === profile.typeId) return changeTemplate(typeId);
     const next = templateFields(typeId, entityCorpusOf(focusedId));
     const labels = new Set<string>();
@@ -429,7 +436,8 @@ function EntityEditBody({
       return { ...prev, [pinK]: [...cur] };
     });
   const pinFor = (id: string, label: string) =>
-    draft ? <PinToggle pinned={pinned.has(id)} label={label} onToggle={() => togglePin(id)} /> : undefined;
+    // A child draft has no "Save and create another": nothing to carry into.
+    draft?.onSaveAndNew ? <PinToggle pinned={pinned.has(id)} label={label} onToggle={() => togglePin(id)} /> : undefined;
 
   // One editor per connection, keyed so multi-inheritance siblings sync.
   // Read-only fields (CEJIL projections, chain inheritance) render as read
@@ -583,10 +591,12 @@ function EntityEditBody({
   };
   const templateSection = (
     <EditSection label="Template*">
-      <TemplatePicker value={templateId} onChange={requestTemplate} />
+      <TemplatePicker value={templateId} onChange={requestTemplate} only={draft?.locked?.typeId} />
       {draft && (
-        <p className="text-meta text-ink-tertiary">
-          Changing it keeps the values both templates share.
+        <p data-part="template-note" className="text-meta text-ink-tertiary">
+          {draft.locked
+            ? `Set by ${draft.locked.field}, which takes ${getEntityType(draft.locked.typeId)?.name ?? "this template"} entities.`
+            : "Changing it keeps the values both templates share."}
         </p>
       )}
       <ConfirmDialog
@@ -770,6 +780,12 @@ function EntityEditBody({
      nothing to select from, a field that says it is listening is wrong (UX
      audit M17). */
   const canArm = !draft || !!draft.beside;
+  // The document went (its PDF was removed): a field still listening has
+  // nothing left to listen to.
+  useEffect(() => {
+    if (!canArm && fillTarget?.sessionId === sessionId) setFillTarget(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on the pane going
+  }, [canArm]);
   const armProps = (fieldId: string, label: string) =>
     canArm
       ? {
@@ -1042,7 +1058,7 @@ function EntityEditBody({
         id: focusedId,
         typeId: profile.typeId,
         title: title.trim(),
-        waiting: { key: d.key, label: d.title, sessionId },
+        waiting: { key: d.key, label: d.title, sessionId, typeId: d.targetTypeId },
         required: { total, filled: total - missingIds.length },
         ...(draft ? { discardMessage } : {}),
       },
@@ -1059,7 +1075,15 @@ function EntityEditBody({
     const { key, entityId } = linkRequest;
     setLinkRequest(null);
     const def = connectionDefs.find((x) => x.key === key);
-    if (entityId && def) {
+    const made = entityId ? getEntity(entityId) : undefined;
+    if (made && def && made.typeId !== def.targetTypeId) {
+      // The child's template is locked to the field's, so this is a guard:
+      // an entity of another template is never added to the field.
+      notify(
+        `${made.title || "The new entity"} was not added to ${def.title}, which takes ${getEntityType(def.targetTypeId)?.name ?? "another template"}\u00a0entities`,
+        "error",
+      );
+    } else if (entityId && def) {
       setConnections((prev) => {
         const ids = prev[key] ?? def.entityIds;
         return ids.includes(entityId) ? prev : { ...prev, [key]: [...ids, entityId] };
@@ -1076,6 +1100,28 @@ function EntityEditBody({
     }, 60);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
   }, [linkRequest]);
+
+  /* An entity this form links stopped existing (the Undo of its creation):
+     it leaves every relationship field here, saved or not. */
+  const unlinkRequest = useAtomValue(draftUnlinkRequestAtom);
+  const handledUnlink = useRef(unlinkRequest?.nonce ?? 0);
+  useEffect(() => {
+    if (!unlinkRequest || handledUnlink.current === unlinkRequest.nonce) return;
+    handledUnlink.current = unlinkRequest.nonce;
+    const gone = new Set(unlinkRequest.ids);
+    setConnections((prev) => {
+      let changed = false;
+      const next: typeof prev = { ...prev };
+      for (const d of connectionDefs) {
+        const ids = prev[d.key] ?? d.entityIds;
+        if (!ids.some((id) => gone.has(id))) continue;
+        next[d.key] = ids.filter((id) => !gone.has(id));
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
+  }, [unlinkRequest]);
 
   /* Beside the document, click-to-fill is armed on arrival: the first empty
      required field that takes a passage (dates and thesaurus values do not).
@@ -1227,7 +1273,7 @@ function EntityEditBody({
               files={draftFiles}
               onChange={setDraftFiles}
               onChanged={proposeTitle}
-              dropHost={bodyRef}
+              dropHost={draft.dropHost ?? bodyRef}
               touch={phone}
             />
           </EditSection>
@@ -1852,15 +1898,19 @@ const countries = [
 function TemplatePicker({
   value,
   onChange,
+  only,
 }: {
   value: string;
   onChange: (id: string) => void;
+  /** The one template this form may have: listed alone, and not changeable. */
+  only?: string;
 }) {
   // The edited entity's corpus: a CEJIL record's template is a CEJIL template.
   const focusedId = useAtomValue(focusedEntityIdAtom);
   const corpus = entityCorpusOf(focusedId);
   const types = corpusTypes(corpus, useAtomValue(entityTypesAtom));
   const recent = useAtomValue(recentTemplatesAtom)[corpus] ?? [];
+  if (only) return <TemplateSelect value={value} onChange={onChange} types={types.filter((t) => t.id === only)} disabled />;
   return <TemplateSelect value={value} onChange={onChange} types={types} recent={recent} />;
 }
 
