@@ -227,7 +227,10 @@ export function Modal({
             : `${scope === "pane" ? "absolute" : "fixed"} inset-0 ${z} flex bg-overlay ${
                 // Full-screen on a phone: its footer rises above the keyboard (`--kb`).
                 fullOnPhone
-                  ? "pb-[var(--kb,0px)] md:pb-0 md:items-center md:justify-center md:p-4"
+                  ? // `full` keeps the 1rem inset on all four sides: its panel is
+                    // as tall as the scrim's box, so a bottom padding of 0 would
+                    // put its footer on the viewport's edge.
+                    `pb-[var(--kb,0px)] ${size === "full" ? "md:pb-4" : "md:pb-0"} md:items-center md:justify-center md:p-4`
                   : // A small dialog (a confirm) is a bottom sheet on a phone.
                     "items-end justify-center pb-[var(--kb,0px)] md:pb-0 md:items-center md:p-4"
               }`
