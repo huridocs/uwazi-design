@@ -724,10 +724,32 @@ relationship field's "New Person “typed title”". Uwazi's side panel is too
 narrow for a form beside its document, and a second entity made on the way
 replaced the first.
 
-- **The form keeps a 40rem measure** in a pane of any width. With a PDF listed
-  the document takes a pane beside the form, read from the local file; nothing
-  is uploaded before Save. Without a PDF the form is centred and there is no
-  empty pane.
+- **The frame** has the same 1rem inset on all four sides, and is full screen
+  on phones.
+- **The title is the template switch.** The header reads "New" and a quiet
+  select with the template's dot and name; its list ends with one line,
+  "Changing it keeps the values both templates share." Template is not a field
+  in the form.
+- **The form uses the width it has.** Under 64rem of form pane: one column at
+  a 40rem measure, centred. From 64rem: two columns, up to 80rem. A value that
+  is one short line (short text, date, number, link, select) takes one column;
+  title, files, long text, lists of values, places and relationship fields
+  span both. Template order reads row by row, and a short field alone on its
+  row fills it, so no row has a hole.
+- **An outline from 80rem.** A sticky column at the inline end lists the
+  fields in order, each required or not and filled or empty (a shape and
+  screen-reader text, not colour alone). A row scrolls to its field and
+  focuses it.
+- **Document beside the form.** With a PDF listed the document takes a pane
+  beside the form, read from the local file; nothing is uploaded before Save.
+  Without a PDF there is no empty pane. The split is a `separator` the reader
+  can drag or move with the arrow keys; each side keeps 24rem and the width
+  lasts the session.
+- **Languages do not take a row per field.** A text field's other languages
+  are a chip in its label row ("0/3") that opens them under the field. One
+  Auto-translate for the whole form sits in the action bar.
+- **Nothing shifts.** The line under a field is reserved for its message, and
+  the bar's slots are fixed whatever they hold.
 - **Click-to-fill needs a source.** A field listens only while a document is
   beside the form. Escape first ends listening, then closes.
 - **An entity made on the way is a layer, not a second dialog**
@@ -736,8 +758,11 @@ replaced the first.
   marked); the new entity's form takes the rest, its title prefilled from what
   was typed. The header shows the path, "New Diligencia › New Person", and
   folds the middle past three. Layers nest.
-- **A child's template is fixed** to the one the field takes; the select shows
-  it disabled, with one line saying which field set it.
+- **A child's template is fixed** to the one the field takes: its title is
+  plain text with no control, and the form opens with one line saying which
+  field set it.
+- **A layer is named by its title** as typed, else "New <template>", in the
+  path, the rail and the back control.
 - **Escape goes to the topmost thing**: a picker or menu, an entity preview
   opened from a pill, a listening field, then the layer. A dialog must ignore
   an Escape that something inside it already handled.
@@ -746,9 +771,12 @@ replaced the first.
   navigation, and the question names each one.
 - **A dropped file belongs to the open layer**, wherever on the dialog it
   lands. Nothing dropped on the dialog may navigate the browser.
-- **Notifications stay reachable**: the indicator moves into the dialog's
-  header while the dialog covers the app bar, so "Created …" and Undo are
-  visible. Undo of a child removes it from the parent's field.
+- **No notifications indicator in the dialog.** After a child is saved the
+  parent's action bar says "Created Ana Ministerio · Undo" in a fixed status
+  slot until the next save, Undo or close; the notification is still logged.
+  Undo of a child removes it from the parent's field.
+- **A discard names what it leaves behind**: a child already saved stays in
+  the collection, unlinked, and the question says so by name.
 - **Only the top layer is live.** Cancel, Escape, the rail and the parent's
   crumb close it alone: at once when it holds nothing, after the discard
   question that names it when it does. × closes every layer after one

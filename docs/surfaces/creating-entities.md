@@ -57,15 +57,39 @@ Part 5 (the Create menu, the modal and the grid).
   the phone's Actions sheet, Duplicate, and a relationship field's "New <template> “title”". The
   drawer never hosts a draft, and what it holds stays under the modal. Editing an existing entity
   is unchanged.
-  - Shell: `Modal` size `full` (the viewport less a 1rem inset; full screen on phones), `flush`,
-    not dismissed by the scrim. The form's own bar is the footer.
+  - Shell: `Modal` size `full` (the viewport less the same 1rem inset on all four sides; full
+    screen below md), `flush`, not dismissed by the scrim. The form's own bar is the footer.
+  - The header's title is the template switch: "New" and a quiet `TemplateSelect` (toolbar
+    shape, dot, name, chevron). The form draws it into the header (`draft.templateSlot`), so the
+    retype rule stays in the form; the list ends with "Changing it keeps the values both
+    templates share." Template is not a field of a new entity's form. An existing entity's
+    edit form keeps Template as a field. With no template chosen yet `CreateEntityDialog`
+    still opens first. Phones: the same, in the header.
   - The modal keeps its own focus, viewer page, text selection, click-to-fill and preview stack
     (a `jotai-scope` scope over `ENTITY_VIEW_ATOMS` and the overlay atoms), so the view under it
     is not refocused. The form's field ids are `new-field-<id>`: an existing entity's edit form
     (`field-<id>`) can be mounted under it.
-  - The form keeps the 40rem measure, centred (`draft.measure`). While a PDF is listed the
-    document is in a pane beside it: `DocumentViewer` with `fileOverride`, read from the local
-    file, nothing uploaded before Save. Without a PDF there is no pane. Not on phones.
+  - The form follows its pane's width (`draft.measure`, `FormMeasure`; the pane is the `form`
+    container). Under 64rem: one column at 40rem, centred. From 64rem: up to 80rem, fields in
+    two columns (`form-flow`, `index.css`). Short text, date, number, link, generated id and
+    select take one column (`data-span="half"`); Title, Files, Description, long and rich text,
+    multiselects, places, media and relationship fields span both. Template order is kept row
+    by row; a half field alone on its row fills it, so a spanning field leaves no hole.
+  - From 80rem of pane an outline column (`FormOutline`, 14rem, sticky at the inline end) lists
+    the fields in order with "N of M filled": a required field carries its asterisk, a filled
+    one a solid dot, an empty one a ring. A row scrolls to its field and focuses it. The bar's
+    "N required left" stays.
+  - While a PDF is listed the document is in a pane beside the form: `DocumentViewer` with
+    `fileOverride`, read from the local file, nothing uploaded before Save. Without a PDF
+    there is no pane. Not on phones. The split has a handle (`role="separator"`): drag, arrow
+    keys in 24px steps, Home and End, double-click to reset. Each pane keeps 24rem; the width
+    is kept for the session (sessionStorage). The form applies the same column rule to its own
+    width, so two columns and the outline appear beside a document only when dragged that wide.
+  - A text field's languages are a chip in its label row ("0/3", `MultiLanguageField` `chip`),
+    which opens the per-language panel under the field. The line under the field holds only
+    its message, at a reserved height. One Auto-translate for the form sits in the bar beside
+    Copy from; it fills every text field's empty languages from the one being read and is
+    dimmed when there is nothing to translate (UX audit M18).
   - Click-to-fill arms only while a document is beside the form (`draft.beside`); with nothing
     to select from no field listens. A layer that opens takes the focus on Title, which arms it.
     After a fill the next empty required field that takes a passage arms (not dates or thesaurus
@@ -75,8 +99,10 @@ Part 5 (the Create menu, the modal and the grid).
     Library's drawer opens on the saved entity unless another form there holds changes. In
     Split that is the pane the draft was started from (`draftOriginPaneAtom`; the modal's scope
     takes that pane's side, so its forms register as that pane's).
-  - While the modal is open the Beacon draws in its header (`beaconSlotAtom`), before ×: the
-    navbar is covered, and a child's "Created …" and its Undo have to be seen and reached.
+  - The modal draws no Beacon. After a child is saved the parent's bar shows "Created Ana
+    Ministerio · Undo" in a fixed slot (`role="status"`, `draft.status`), until the next save,
+    Undo or close. The Beacon notification is still recorded. On a narrow bar the sentence is
+    for screen readers only and Undo stays.
   - A file dropped anywhere on the modal (the document, the rail, the header, the scrim) lands
     in the open draft's Files (`draft.dropHost`). A drop nothing takes is stopped, so the
     browser never opens the file.
@@ -88,17 +114,21 @@ Part 5 (the Create menu, the modal and the grid).
   `components/shared/ModalLayers.tsx`). A relationship field's picker ends with "New Person
   “typed title”" when no entity of the field's template has that title (`RelationshipFieldEditor`'s
   `onCreate`); it opens a child draft with that title.
-  - A child's template is the one the field takes and cannot be changed: Template shows it,
-    disabled, with "Set by People involved, which takes Person entities." The parent's link
-    handler refuses an entity of another template as a guard. A child has no pins.
+  - A child's template is the one the field takes and cannot be changed: its header title is
+    plain, with no control, and the form opens with the caption "Set by People involved, which
+    takes Person entities." The parent's link handler refuses an entity of another template as
+    a guard. A child has no pins.
   - There is one draft in the mirror: the top one. A draft that waits for a child is written into
     `draftParentsAtom` as it stood (record with the form's values and connections, titles, files,
     whether it held changes) by `openChildDraftAtom` and put back by `closeChildDraftAtom`, where
     its form mounts again from it. An existing entity's edit form that asked for the child is the
     parent as it is: it stays mounted under the modal.
-  - The parent folds to `LayerRail` at the start edge: template, title or "Untitled", "3 of 5
-    required filled", and the field that waits, marked. The header is `LayerBreadcrumb`, "New
-    Diligencia › New Person"; past three crumbs it keeps the first and the last two. The rail
+  - The parent folds to `LayerRail` at the start edge: template, name, "3 of 5 required
+    filled", and the field that waits, marked. A layer's name (`layerNames`) is its draft
+    title as typed, else "New <template>", with an ordinal when two untitled layers share a
+    template. The header is `LayerBreadcrumb`; past three crumbs it keeps the first and the
+    last two. A parent put aside keeps its machine-translation marks and fresh thesaurus
+    labels (`DraftParent.marks`). The rail
     shows the nearest parent and counts the ones under it. On a tablet with a document beside
     the form the rail is left out and the parent's crumb is the way back.
   - A child with no PDF of its own keeps the nearest parent's document beside it, captioned
@@ -116,15 +146,16 @@ Part 5 (the Create menu, the modal and the grid).
     the whole stack (`draftsDiscardedAtom`).
   - Undo of a saved child takes its id out of every form that links it without having saved
     the link: drafts waiting in `draftParentsAtom` and mounted forms (`draftUnlinkRequestAtom`).
-  - A child saved before its parent is discarded stays in the library, unlinked. The close-all
-    question does not mention it.
+  - A child saved before its parent is discarded stays in the library, unlinked, and every
+    discard question for that parent says so: "Ana Ministerio was saved and stays in the
+    collection, not linked." Two are named, the rest counted (`savedChildrenNote`).
   - × closes every layer. With one draft it is that form's Cancel. With more it asks once,
     "Discard 2 new entities?", with each draft that holds something named in the message; drafts
     that hold nothing go without being named.
   - Phones: each layer is full screen; the child replaces the parent, with a Back chevron before
     the title ("Back to New Diligencia", 44px). No rail, no document pane.
-- The single form (`MetadataView`'s `EntityEditBody` with `draft`): Template, Title, Files, then
-  the properties.
+- The single form (`MetadataView`'s `EntityEditBody` with `draft`): Title, Files, then the
+  properties (Template is in the modal's header).
   - Files (`DraftFilesSection`): one list and one drop row; a drop anywhere on the form lands in
     it. A PDF is a document, the first the primary one; its second line reads "Reading the
     file…", then "Primary document · 34 pages · Spanish" (`utils/pdfFacts.ts`, pdf.js on the
