@@ -40,6 +40,8 @@ import { filesAtom } from "../../atoms/files";
 import { entitiesAtom } from "../../atoms/entities";
 import { tasksAtom } from "../../atoms/notifications";
 import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
+import { libraryOpenEntityIdAtom } from "../../atoms/library";
+import { libraryEntitiesAtom, libraryTypesAtom } from "../../atoms/dataSource";
 import { getEntity, getEntityType } from "../../data/entities";
 import { getEntityProfile } from "../../data/entityProfiles";
 import { relationTypes, type Reference } from "../../data/references";
@@ -101,17 +103,26 @@ export function AgentModal() {
   // One label per view. The chained ternary sent every view it didn't name,
   // the Library and Settings included, to "Component catalog" (M24).
   const viewLabel = VIEW_LABEL[appView];
+  // The record Bert is about: the one open in the entity view, or the one the
+  // Library previews in its drawer. With neither, Bert is about the Library
+  // and the chain ends there (UX audit M10: it named a record nobody opened).
   const focusedId = useAtomValue(focusedEntityIdAtom);
-  const focusedEntity = getEntity(focusedId);
-  const focusedProfile = getEntityProfile(focusedId);
+  const previewedId = useAtomValue(libraryOpenEntityIdAtom);
+  const subjectId = appView === "entity" ? focusedId : appView === "library" ? previewedId : null;
+  const libraryEntities = useAtomValue(libraryEntitiesAtom);
+  const libraryTypes = useAtomValue(libraryTypesAtom);
+  const focusedEntity = subjectId ? getEntity(subjectId) : undefined;
+  const focusedProfile = getEntityProfile(subjectId ?? focusedId);
   const docTitle =
     focusedProfile.document?.[language]?.title ?? focusedEntity?.title ?? "Untitled document";
 
   // Grounding target: the LAST entity attached to the context chain wins over
-  // the focused entity — attaching "Entity…" via + Add genuinely retargets
+  // the subject — attaching "Entity…" via + Add genuinely retargets
   // what Bert answers about, not just the chip row.
   const attachedEntityNode = [...chainNodes].reverse().find((n) => n.kind === "entity");
-  const groundId = attachedEntityNode?.refId ?? focusedId;
+  const groundId = attachedEntityNode?.refId ?? subjectId ?? focusedId;
+  /** Whether Bert has a record to talk about; without one it answers about the Library. */
+  const hasSubject = !!(attachedEntityNode || subjectId);
   const groundEntity = getEntity(groundId);
   const groundProfile = getEntityProfile(groundId);
   const scopedRefs = referencesFor(groundId, references);
@@ -123,7 +134,7 @@ export function AgentModal() {
       case "view":
         return { source: s, label: "View", value: viewLabel };
       case "document":
-        return { source: s, label: "Document", value: docTitle };
+        return subjectId ? { source: s, label: "Document", value: docTitle } : null;
       case "selection":
         return selectedRefIds.size > 0
           ? { source: s, label: "Selection", value: `${selectedRefIds.size} reference${selectedRefIds.size > 1 ? "s" : ""}` }
@@ -185,7 +196,48 @@ export function AgentModal() {
   const entityLabel = groundEntity?.title ?? docShort;
   const typeName = groundEntity ? getEntityType(groundEntity.typeId)?.name : undefined;
 
+  // With no record open or previewed: the Library's answers (find, count,
+  // filter) over the collection shown, matched on title, country and the
+  // card's values.
+  const libraryReplyFor = (q: string): string => {
+    const STOP = new Set(["how", "many", "much", "what", "which", "where", "when", "find", "show", "list", "count", "cases", "case", "records", "record", "involve", "involving", "about", "mention", "with", "from", "that", "this", "there", "have", "does", "filter", "only", "the", "and", "for", "are", "in", "of", "to", "a"]);
+    const words = (q.match(/[\p{L}\p{N}][\p{L}\p{N}.'-]*/gu) ?? []).filter(
+      (t) => t.length > 2 && !STOP.has(t.toLowerCase()),
+    );
+    const terms = words.map((t) => t.toLowerCase());
+    const textOf = (e: (typeof libraryEntities)[number]) =>
+      [e.title, e.country ?? "", ...(e.fields ?? []).map((f) => String(f.value ?? ""))].join(" ").toLowerCase();
+    const matches = terms.length ? libraryEntities.filter((e) => terms.every((t) => textOf(e).includes(t))) : [];
+    const named = words.length ? `“${words.join(" ")}”` : "";
+    if (/how many|count|number of/i.test(q)) {
+      if (!terms.length) return `The Library holds ${libraryEntities.length.toLocaleString()} records. Name a country, a person or a subject and I'll count those.`;
+      return `${matches.length.toLocaleString()} of the Library's ${libraryEntities.length.toLocaleString()} records mention ${named}. Search for it to see them, or ask me to list them.`;
+    }
+    if (/filter|narrow|only/i.test(q)) {
+      const byType = libraryTypes
+        .map((t) => ({ name: t.name, n: libraryEntities.filter((e) => e.typeId === t.id).length }))
+        .filter((t) => t.n > 0)
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 4)
+        .map((t) => `• ${t.name}: ${t.n.toLocaleString()}`);
+      return `The Filters tab in the drawer narrows the Library by template, country, date and the template's own fields. The largest templates here:\n\n${byType.join("\n")}\n\nTell me what to keep and I'll say which filters to set.`;
+    }
+    if (/find|search|similar|related|cases?|list|show/i.test(q) && terms.length) {
+      if (!matches.length) return `Nothing in the Library mentions ${named}. Try other words, or a shorter form of the name.`;
+      const rows = matches.slice(0, 5).map((e) => {
+        const t = getEntityType(e.typeId)?.name;
+        return `• ${e.title}${t ? ` (${t})` : ""}`;
+      });
+      return `${matches.length.toLocaleString()} record${matches.length === 1 ? "" : "s"} mention ${named}${matches.length > 5 ? "; the first five" : ""}:\n\n${rows.join("\n")}\n\nOpen one, and I can work on it with you.`;
+    }
+    if (/summar|gist|tl;?dr|document|re-?process|extract|metadata|fields?/i.test(q)) {
+      return "No record is open. Open one or preview it in the Library, and I'll work on that record.";
+    }
+    return `Working across the Library: ${libraryEntities.length.toLocaleString()} records. Ask me to find, count or filter them.`;
+  };
+
   const replyFor = (q: string): string => {
+    if (!hasSubject) return libraryReplyFor(q);
     // Top connected entities by evidence, from the entity's real references.
     const topRelated = (n: number) => {
       const byTarget = new Map<string, Reference[]>();
@@ -288,7 +340,7 @@ export function AgentModal() {
     setThinking(true);
     if (streamRef.current) window.clearTimeout(streamRef.current);
 
-    const isTask = /re-?process|reprocess|re-?run|re-?index/i.test(trimmed);
+    const isTask = hasSubject && /re-?process|reprocess|re-?run|re-?index/i.test(trimmed);
     const delay = 500 + Math.round(Math.random() * 500);
     window.setTimeout(() => {
       if (isTask) {
@@ -305,7 +357,15 @@ export function AgentModal() {
 
   if (!open) return null;
 
-  const suggestions = ["Summarize this document", "Find related cases", "Re-process this document"];
+  // A record's suggestions when there is one; the Library's otherwise.
+  const libraryCountry = libraryEntities.find((e) => e.country)?.country;
+  const suggestions = hasSubject
+    ? ["Summarize this document", "Find related cases", "Re-process this document"]
+    : [
+        libraryCountry ? `Find records about ${libraryCountry}` : "Find records about a country",
+        libraryCountry ? `How many records involve ${libraryCountry}?` : "How many records are there?",
+        "Which filters narrow this down?",
+      ];
 
   return (
     // Anchored to the lower third, and lifted above the on-screen keyboard

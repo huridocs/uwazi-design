@@ -14,3 +14,9 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   shows in the UI; code keeps `agent*`. Identity is `BertMark` (two squares); `UwaziLoader` means
   working. Replies are mocked and streamed. Context is a narrowing chain (`agentScopeAtom`,
   `agentChainAtom`). Dropdowns portal because the modal clips.
+- Bert's subject is the record open in the entity view, or the one the Library previews in its
+  drawer (`libraryOpenEntityIdAtom`), or an entity attached with + Add. With none, the chain ends at
+  the view ("View › Library"), the Document chip is left out, the suggestions are the Library's
+  (find, count, filter, naming a country from the collection shown), replies answer over the
+  Library's records, and "Re-process" starts no task. It never falls back to the last record
+  focused.
