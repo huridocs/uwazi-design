@@ -4,16 +4,17 @@ import { getEntityType } from "../../data/entities";
 import { EntityTypeTag } from "../shared/EntityTypeTag";
 import { HighlightedText } from "../shared/HighlightedText";
 import { ListCardRow } from "../shared/ListCardRow";
+import { formatAtPrecision, type DatePattern } from "../../utils/dateFormat";
+import { dateFormatAtom } from "../../atoms/settingsSingletons";
+import { useAtomValue } from "jotai";
 
-const fmt = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const fmtMonth = new Intl.DateTimeFormat("en", { month: "short", year: "numeric", timeZone: "UTC" });
-
-/** The date as precisely as it is known (see `Entity.datePrecision`). */
-function dateOf(e: Entity): string | undefined {
+/** The date as precisely as it is known (see `Entity.datePrecision`), in the
+ *  collection's pattern, as the record and the cards print it. */
+function dateOf(e: Entity, pattern: DatePattern): string | undefined {
   if (!e.createdAt) return undefined;
   const d = new Date(e.createdAt);
-  if (e.datePrecision === "year") return String(d.getUTCFullYear());
-  return (e.datePrecision === "month" ? fmtMonth : fmt).format(d);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return formatAtPrecision(d, e.datePrecision ?? "day", pattern);
 }
 
 /** The Library's List view on a phone: two-line rows instead of the table.
@@ -37,6 +38,7 @@ export const MobileEntityList = memo(function MobileEntityList({
   /** Whether a List column is switched on (`libraryListColumnsAtom`). */
   columnOn: (id: string) => boolean;
 }) {
+  const datePattern = useAtomValue(dateFormatAtom);
   return (
     <ul data-component="MobileEntityList" className="rounded-lg border border-border bg-paper overflow-hidden">
       {rows.map((e) => {
@@ -44,7 +46,7 @@ export const MobileEntityList = memo(function MobileEntityList({
           // The template always prints: the phone row has no other name for it.
           getEntityType(e.typeId)?.name,
           columnOn("country") && e.country,
-          columnOn("date") && dateOf(e),
+          columnOn("date") && dateOf(e, datePattern),
           columnOn("clock") && e.listCells?.clock,
           columnOn("syncConfidence") && e.listCells?.syncConfidence,
           columnOn("verification") && e.listCells?.verification,

@@ -25,6 +25,7 @@ import {
 } from "../../atoms/files";
 import { languageAtom, languageName } from "../../atoms/language";
 import { formatFileDate } from "../../utils/dates";
+import { dateFormatAtom } from "../../atoms/settingsSingletons";
 
 const typeIcons: Record<FileKind, typeof FileText> = {
   pdf: FileText,
@@ -65,6 +66,7 @@ export function FileDetailEditor({
   const [files, setFiles] = useAtom(filesAtom);
   const [groups, setGroups] = useAtom(documentGroupsAtom);
   const activeGroupId = useAtomValue(activePrimaryGroupIdAtom);
+  const datePattern = useAtomValue(dateFormatAtom);
   const setActivePrimary = useSetAtom(setActivePrimaryAtom);
   const [editFocus, setEditFocus] = useAtom(drawerEditFocusAtom);
   const language = useAtomValue(languageAtom);
@@ -240,7 +242,7 @@ export function FileDetailEditor({
 
           <Field label="Modified">
             <span className="text-sm text-ink-secondary">
-              {formatFileDate(file.modified)}
+              {formatFileDate(file.modified, datePattern)}
             </span>
           </Field>
         </dl>

@@ -3,6 +3,9 @@ import { EntityCard } from "../library/EntityCard";
 import { registerPreviewType, type Entity } from "../../data/entities";
 import type { ThesaurusValue } from "../../data/settings";
 import type { PropertyDef } from "../../data/templates/types";
+import { useAtomValue } from "jotai";
+import { dateFormatAtom } from "../../atoms/settingsSingletons";
+import { formatDateText, type DatePattern } from "../../utils/dateFormat";
 
 /** Fixed id for the ephemeral preview type — never collides with a real
  *  template id (see registerPreviewType's lookup order). */
@@ -13,7 +16,9 @@ const noop = () => {};
 /** Calm, deterministic demo values by property type. Cycled by position so two
  *  text fields don't read identically. */
 const TEXT_SAMPLES = ["Ref. 2026-014", "A short sample value", "San José, Costa Rica"];
-const DATE_SAMPLES = ["12 May 2024", "3 Feb 2023", "28 Nov 2021"];
+/** Stored as dates are; printed in the collection's pattern, as a real card
+ *  prints them (`formatDateText`). */
+const DATE_SAMPLES = ["2024-05-12", "2023-02-03", "2021-11-28"];
 
 /** The first pickable value of a thesaurus (a group's own label is a heading). */
 function firstValue(values: ThesaurusValue[] | undefined): string | undefined {
@@ -21,17 +26,22 @@ function firstValue(values: ThesaurusValue[] | undefined): string | undefined {
   return first?.values?.length ? first.values[0].label : first?.label;
 }
 
-function demoValueFor(p: PropertyDef, valuesOf: (thesaurusId: string) => ThesaurusValue[] | undefined, index: number): string | null {
+function demoValueFor(
+  p: PropertyDef,
+  valuesOf: (thesaurusId: string) => ThesaurusValue[] | undefined,
+  index: number,
+  pattern: DatePattern,
+): string | null {
   switch (p.type) {
     case "text":
     case "markdown":
       return p.type === "markdown" ? "A short descriptive paragraph about this entity." : TEXT_SAMPLES[index % TEXT_SAMPLES.length];
     case "date":
     case "multidate":
-      return DATE_SAMPLES[index % DATE_SAMPLES.length];
+      return formatDateText(DATE_SAMPLES[index % DATE_SAMPLES.length], pattern);
     case "daterange":
     case "multidaterange":
-      return "3 Feb 2023 – 12 May 2024";
+      return formatDateText(`${DATE_SAMPLES[1]} – ${DATE_SAMPLES[0]}`, pattern);
     case "numeric":
       return "128";
     case "select":
@@ -76,6 +86,7 @@ export function TemplateCardPreview({
   highlight?: string | null;
   className?: string;
 }) {
+  const datePattern = useAtomValue(dateFormatAtom);
   const entity: Entity = useMemo(() => {
     const displayName = name.trim() || "Untitled template";
     // Register BEFORE the card renders so getEntityType resolves the live
@@ -88,12 +99,12 @@ export function TemplateCardPreview({
       fields: properties
         .filter((p) => p.showInCard)
         .map((p, i) => {
-          const value = demoValueFor(p, valuesOf, i);
+          const value = demoValueFor(p, valuesOf, i, datePattern);
           return value ? { key: p.id, label: p.label, value } : null;
         })
         .filter((f): f is { key: string; label: string; value: string } => f !== null),
     };
-  }, [name, color, properties, valuesOf]);
+  }, [name, color, properties, valuesOf, datePattern]);
 
   const cardRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {

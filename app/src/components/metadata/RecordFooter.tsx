@@ -1,5 +1,6 @@
 import { useAtomValue } from "jotai";
 import { languageAtom } from "../../atoms/language";
+import { dateFormatAtom } from "../../atoms/settingsSingletons";
 import { getEntity, type EntityIntake } from "../../data/entities";
 import { getEntityProfile } from "../../data/entityProfiles";
 import { formatRecordDate } from "../../utils/dates";
@@ -30,6 +31,7 @@ import { ProvenanceLine } from "../shared/ProvenanceLine";
  *  reference was made from). */
 export function RecordFooter({ entityId }: { entityId: string }) {
   const language = useAtomValue(languageAtom);
+  const datePattern = useAtomValue(dateFormatAtom);
   const entity = getEntity(entityId);
   const created = entity?.createdAt;
   if (!created) return null;
@@ -41,14 +43,14 @@ export function RecordFooter({ entityId }: { entityId: string }) {
     <footer data-component="RecordFooter" className="text-meta text-ink-tertiary pt-1 space-y-0.5">
       <p>
         <span data-part="created">
-          Created <time dateTime={intake?.createdAt ?? created}>{formatRecordDate(created, language)}</time>
+          Created <time dateTime={intake?.createdAt ?? created}>{formatRecordDate(created, datePattern)}</time>
           {intake && <> by {intake.createdBy}</>}
         </span>
         {edited && (
           <>
             {" · "}
             <span data-part="edited">
-              Edited <time dateTime={edited}>{formatRecordDate(edited, language)}</time>
+              Edited <time dateTime={edited}>{formatRecordDate(edited, datePattern)}</time>
             </span>
           </>
         )}

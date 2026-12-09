@@ -30,6 +30,7 @@ import {
   viewerFileIdAtom,
 } from "../../atoms/files";
 import { Checkbox } from "../shared/Checkbox";
+import { dateFormatAtom } from "../../atoms/settingsSingletons";
 import { DataTable, type Column } from "../shared/DataTable";
 import { formatFileDate } from "../../utils/dates";
 import { useLibraryPane } from "../library/libraryPane";
@@ -97,6 +98,7 @@ export function FileTable({
   const isMobile = breakpoint === "mobile" || (!!pane && width < STACK_BELOW_REM * remPx);
   const host = (node: ReactNode) => (pane ? <div ref={measure} data-part="file-table-host">{node}</div> : node);
   const groups = useAtomValue(documentGroupsAtom);
+  const datePattern = useAtomValue(dateFormatAtom);
   const [activeGroupId] = useAtom(activePrimaryGroupIdAtom);
   const setActivePrimary = useSetAtom(setActivePrimaryAtom);
   const setGroups = useSetAtom(documentGroupsAtom);
@@ -258,7 +260,7 @@ export function FileTable({
                 {/* Only the facts the file has, one separator between them: a
                     CEJIL file has no size or date. */}
                 <div data-part="meta" className="text-meta text-ink-tertiary truncate">
-                  {[typeLabels[file.type], file.size && file.size !== "—" ? file.size : "", languageName(file.language), formatFileDate(file.modified)]
+                  {[typeLabels[file.type], file.size && file.size !== "—" ? file.size : "", languageName(file.language), formatFileDate(file.modified, datePattern)]
                     .filter(Boolean)
                     .join(" · ")}
                 </div>
@@ -336,7 +338,7 @@ export function FileTable({
         </span>
       ),
     },
-    { id: "modified", header: "Modified", width: "90px", cell: (file) => <span className="text-xs text-ink-tertiary">{formatFileDate(file.modified)}</span> },
+    { id: "modified", header: "Modified", width: "90px", cell: (file) => <span className="text-xs text-ink-tertiary">{formatFileDate(file.modified, datePattern)}</span> },
     {
       id: "actions",
       header: <span className="sr-only">Actions</span>,

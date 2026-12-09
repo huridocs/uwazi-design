@@ -112,6 +112,24 @@ export function formatDateDisplay(raw: string | null | undefined, pattern: DateP
   return timed ? `${formatWithPattern(d, pattern)}, ${timed[2]}` : formatWithPattern(d, pattern);
 }
 
+/** Any date the app holds in the collection's pattern: the one formatter for
+ *  dates that are not metadata values (a file's date, a record's created and
+ *  edited dates, the phone List's date, an editor's last save), so a screen
+ *  has one notation (UX audit M3). A string is a stored date and reads UTC,
+ *  as `formatWithPattern` does; a number or a Date is an instant the session
+ *  made (a save) and reads local. "" when it is not a date. */
+export function formatDate(value: string | number | Date | null | undefined, pattern: DatePattern = active): string {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "string") {
+    const day = value.trim();
+    if (FULL_DATE.test(day) && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return formatDateDisplay(day, pattern);
+    const d = new Date(day);
+    return Number.isNaN(d.getTime()) ? "" : formatWithPattern(d, pattern);
+  }
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? "" : formatWithPattern(d, pattern, false);
+}
+
 /** A date or a date range ("a – b") as the collection prints dates. A range
  *  inside one day prints the day once; an open range ("a –", "– b") reads
  *  "Since a" / "Until b" instead of ending on a dash. */

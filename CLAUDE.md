@@ -273,6 +273,10 @@ repo; update them when tokens or style rules change.
 - No thick left-border or inset accents. Use a dot, an icon colour or a tint.
 - Active sidebar item: `bg-warm text-ink`, icon colour unchanged.
 - Badges are `w-fit`.
+- Every date prints in Settings › Collection's date format (`dateFormatAtom`): metadata values
+  through `formatDateDisplay` / `formatDateText`, anything else (file dates, a record's created
+  and edited dates, the phone List, an editor's last save) through `formatDate`, all in
+  `utils/dateFormat.ts`. No `toLocaleDateString` for a date the reader compares.
 - Layout does not shift on state change. A row that appears conditionally (a summary, a count, a
   chip row) stays mounted at a fixed height and only its contents change.
 - Radii are overridden in `index.css` (`xs 2 … 4xl 16`). Entity dots are `rounded-[2px]`, track

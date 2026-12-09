@@ -23,6 +23,7 @@ import { groupConnections, relationDisplayLabel, specInherits, type ConnectionGr
 import { isImageUrl } from "../../utils/typedValues";
 import { countryFlag } from "../../utils/countryFlag";
 import { formatRecordDate } from "../../utils/dates";
+import { dateFormatAtom } from "../../atoms/settingsSingletons";
 import { t } from "../../utils/i18n";
 import { fieldItem, connectionItem, type MetadataItem } from "../metadata/items";
 import { RelationshipFieldCard } from "../metadata/RelationshipFieldCard";
@@ -74,6 +75,7 @@ type Place = { lat: number; lon: number; label?: string; fieldLabel: string };
 export function PublishedEntityView() {
   const entityId = useAtomValue(focusedEntityIdAtom);
   const language = useAtomValue(languageAtom);
+  const datePattern = useAtomValue(dateFormatAtom);
   // Subscribing keeps inherited values live, as the record does.
   const getProp = makeEntityPropReader(useAtomValue(entityMetadataAtom));
   const references = useAtomValue(scopedReferencesAtom);
@@ -186,7 +188,7 @@ export function PublishedEntityView() {
                 {edited && (
                   <>
                     {entity?.updatedAt ? "Last updated" : "Added"}{" "}
-                    <time dateTime={edited}>{formatRecordDate(edited, language)}</time>
+                    <time dateTime={edited}>{formatRecordDate(edited, datePattern)}</time>
                     {" · "}
                   </>
                 )}

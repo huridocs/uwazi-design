@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import { useAtomValue } from "jotai";
 import { lastSavedAtom, scopeOfDomain } from "../../atoms/activityLog";
 import { dataSourceAtom } from "../../atoms/dataSource";
+import { dateFormatAtom } from "../../atoms/settingsSingletons";
+import { formatDate, type DatePattern } from "../../utils/dateFormat";
 
-/** "2 min ago", "3 days ago", or the date past a month. */
-export function savedAgo(at: number, now: number): string {
+/** "2 min ago", "3 days ago", or past a month the date in the collection's
+ *  pattern (`formatDate`). */
+export function savedAgo(at: number, now: number, pattern?: DatePattern): string {
   const m = Math.floor((now - at) / 60_000);
   if (m < 1) return "just now";
   if (m < 60) return `${m} min ago`;
@@ -12,7 +15,7 @@ export function savedAgo(at: number, now: number): string {
   if (h < 24) return `${h} hour${h > 1 ? "s" : ""} ago`;
   const d = Math.floor(h / 24);
   if (d < 30) return `${d} day${d > 1 ? "s" : ""} ago`;
-  return `on ${new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`;
+  return `on ${formatDate(at, pattern)}`;
 }
 
 /** An editor footer's "Saved 2 min ago by admin", read from the Activity log
@@ -21,6 +24,7 @@ export function savedAgo(at: number, now: number): string {
  *  nothing to say (a new record, or one nobody has saved). */
 export function LastSavedLine({ domain, id, className = "" }: { domain: string; id: string | undefined; className?: string }) {
   const corpus = useAtomValue(dataSourceAtom);
+  const datePattern = useAtomValue(dateFormatAtom);
   const entry = useAtomValue(lastSavedAtom(`${scopeOfDomain(domain, corpus)}:${domain}:${id ?? ""}`));
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -31,7 +35,7 @@ export function LastSavedLine({ domain, id, className = "" }: { domain: string; 
   }, [entry]);
   return (
     <span data-part="last-saved" className={`min-w-0 truncate text-xs text-ink-tertiary ${className}`}>
-      {id && entry ? `Saved ${savedAgo(entry.at, now)} by ${entry.user}` : ""}
+      {id && entry ? `Saved ${savedAgo(entry.at, now, datePattern)} by ${entry.user}` : ""}
     </span>
   );
 }
