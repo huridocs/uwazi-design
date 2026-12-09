@@ -323,8 +323,8 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   bar ladder.
 - Every dialog is `components/shared/Modal.tsx`; the one exception is Bert's `AgentModal`.
   - Widths: `sm` 28rem, `md` 32, `lg` 40, `xl` 48 (full screen below md), `grid` up to 80rem for
-    spreadsheet bodies, `full` the viewport less a 1rem inset (full screen below md) for panes
-    side by side: the Create entity modal.
+    spreadsheet bodies, `full` the viewport less the same 1rem inset on all four sides (full
+    screen below md) for panes side by side: the Create entity modal, which draws no Beacon.
   - A `full` modal with layers (`components/shared/ModalLayers.tsx`: `LayerBreadcrumb`,
     `LayerRail`, `LayerBack`) passes `onEscape`: Escape closes the top layer, × the dialog.
   - 3rem header (`text-sm` title, inline subtitle), 3rem footer on the bar ladder (`MODAL_COMMIT`,
