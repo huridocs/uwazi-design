@@ -6,7 +6,8 @@ import { SettingsFormPage } from "../SettingsEditor";
 import { SettingsFieldRow, SettingsSection } from "../SettingsSection";
 import { SettingsEmptyState } from "../SettingsEmptyState";
 import { RowActions } from "../RowActions";
-import { SettingsField, TextInput } from "../SettingsField";
+import { PasswordInput, SettingsField, TextInput } from "../SettingsField";
+import { PasswordStrength } from "../../shared/PasswordStrength";
 import { SettingsTable, type Column } from "../SettingsTable";
 import { signedInUserAtom, userIdentityBlock, users, usersAtom } from "../../../atoms/users";
 import { apiKeys, maskKey, myApiKeysAtom, newApiKey, type ApiKeyRecord } from "../../../atoms/apiKeys";
@@ -250,10 +251,10 @@ export function AccountPage() {
 
       <SettingsSection title="Change Password">
         <SettingsFieldRow>
-          <SettingsField label="New password">
-            <TextInput
+          <SettingsField label="New password" description={<PasswordStrength value={password} />}>
+            <PasswordInput
               id="new-password"
-              type="password"
+              label="new password"
               autoComplete="new-password"
               value={password}
               issue={mismatch ? { severity: "error", message: "" } : null}
@@ -261,9 +262,9 @@ export function AccountPage() {
             />
           </SettingsField>
           <SettingsField label="Confirm new password" error={mismatch ? "Passwords do not match" : undefined}>
-            <TextInput
+            <PasswordInput
               id="confirm-new-password"
-              type="password"
+              label="confirmation"
               autoComplete="new-password"
               value={confirm}
               issue={mismatch ? { severity: "error", message: "" } : null}

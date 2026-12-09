@@ -2,10 +2,12 @@ import {
   cloneElement,
   isValidElement,
   useId,
+  useState,
   type InputHTMLAttributes,
   type ReactElement,
   type ReactNode,
 } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { FieldMessage, issueBorderClass } from "../shared/FieldMessage";
 import { Select } from "../shared/Select";
 import type { ValidationIssue } from "../../utils/validation";
@@ -122,6 +124,7 @@ function isLabelable(type: unknown): boolean {
     type === "textarea" ||
     type === "button" ||
     type === TextInput ||
+    type === PasswordInput ||
     type === Select
   );
 }
@@ -161,5 +164,33 @@ export function TextInput({
       className={`w-full px-3 py-2 text-sm text-ink bg-warm border ${issueBorderClass(issue)} rounded-md placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-carbon/20 focus:border-carbon/40 transition-colors ${className}`}
       {...props}
     />
+  );
+}
+
+/** A password input with Show / Hide, on `TextInput`. The id, the described-by
+ *  and the invalid mark a `SettingsField` hands it land on the input. */
+export function PasswordInput({
+  label = "password",
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
+  issue?: ValidationIssue | null;
+  /** What the toggle names: "Show new password". */
+  label?: string;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <div data-component="PasswordInput" className="relative">
+      <TextInput {...props} type={show ? "text" : "password"} className="pe-10" />
+      <button
+        type="button"
+        data-part="reveal"
+        onClick={() => setShow((v) => !v)}
+        aria-label={`${show ? "Hide" : "Show"} ${label}`}
+        aria-controls={props.id}
+        className="touch-target absolute end-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-7 h-7 rounded-md text-ink-tertiary hover:text-ink hover:bg-paper transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
+      >
+        {show ? <EyeOff size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+      </button>
+    </div>
   );
 }

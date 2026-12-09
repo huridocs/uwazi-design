@@ -107,6 +107,7 @@ import { asset } from "../utils/asset";
 import { ConfirmDelete } from "../components/shared/ConfirmDelete";
 import { TypedConfirmModal } from "../components/shared/TypedConfirmModal";
 import { PasswordConfirmModal } from "../components/shared/PasswordConfirmModal";
+import { PasswordStrength } from "../components/shared/PasswordStrength";
 import { SettingsEditorDemo, SettingsEmptyStateDemo, SettingsListPageDemo, SettingsSectionDemo } from "./catalog/settingsDemos";
 import { BulkPickModal } from "../components/settings/BulkPickModal";
 import { DateInput } from "../components/shared/DateInput";
@@ -1721,6 +1722,20 @@ const textColor = typeLabelColor(type.color);`}
                   code={`<PasswordConfirmModal open={open} onAccept={(pw) => save()} onCancel={…} />`}
                 >
                   <PasswordConfirmDemo />
+                </CatalogEntry>
+              </div>
+
+              <div id="sh-password-strength" ref={reg("sh-password-strength")}>
+                <CatalogEntry
+                  name="PasswordStrength"
+                  description="How strong a new password reads, under its field: three segments and one line. It advises and never blocks. Length first (15 or more characters reads Strong, 8 to 14 Fair), with the most common passwords and one repeated character marked Weak. Weak and Fair share amber and differ by word and by segments. Not for fields that check an existing password."
+                  code={`<SettingsField label="New password" description={<PasswordStrength value={password} />}>\n  <PasswordInput value={password} onChange={…} />\n</SettingsField>`}
+                >
+                  <div className="flex flex-col gap-5 max-w-[22rem]">
+                    {["", "password", "river stone 42", "correct horse battery staple"].map((v) => (
+                      <PasswordStrength key={v} value={v} />
+                    ))}
+                  </div>
                 </CatalogEntry>
               </div>
 
