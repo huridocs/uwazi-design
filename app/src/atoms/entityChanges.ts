@@ -125,6 +125,9 @@ export type UndoOp =
       }[];
     };
 export const undoOpAtom = atom<UndoOp | null>(null);
+/** The refs whose undo has run, so a notification's dimmed Undo can say
+ *  "Already undone" and not "replaced". */
+export const undoneRefsAtom = atom<string[]>([]);
 let unlinkNonce = 0;
 
 let undoSeq = 0;
@@ -216,6 +219,7 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
   const op = get(undoOpAtom);
   if (!op || op.ref !== ref) return false;
   if (get(undoConflictsAtom) > 0) return false;
+  set(undoneRefsAtom, (prev) => [...prev, ref]);
   if (op.kind === "share") {
     const current = get(overlayValueAtom)[op.corpus].patched;
     const patchBack = op.entries.filter((e) => e.wrotePatch && current[e.id] === e.wrotePatch);
@@ -822,6 +826,8 @@ export const closeChildDraftAtom = atom(null, (get, set, { linked = null }: { li
     set(draftTitlesAtom, parent.titles ? { id: parent.id, titles: parent.titles } : null);
     set(draftTouchedAtom, parent.touched ? parent.id : null);
     set(draftMarksAtom, parent.marks ? { id: parent.id, ...parent.marks } : null);
+    // The layer's name, at once: the form publishes it only after a beat.
+    set(draftLiveTitleAtom, { id: parent.id, title: (parent.entry.entity.title ?? "").trim() });
   } else {
     setDraftMirror(null);
     set(draftEntityIdAtom, null);

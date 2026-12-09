@@ -120,13 +120,13 @@ export function MultiLanguageField({
   };
 
   const translateEmpty = () => { setOpen(true); empties.forEach(translate); };
-  /* The form's Auto-translate: fill what is empty, and leave the panel as
-     the reader has it. */
+  /* The form's Auto-translate: fill what is empty and open the panel, so
+     nothing machine-written is saved unseen. */
   const seenNonce = useRef(translateNonce);
   useEffect(() => {
     if (seenNonce.current === translateNonce) return;
     seenNonce.current = translateNonce;
-    if (canTranslate) empties.forEach(translate);
+    if (canTranslate) translateEmpty();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
   }, [translateNonce]);
 
@@ -134,6 +134,8 @@ export function MultiLanguageField({
   const emptyText = `${Math.max(empties.length, 1)} of ${others.length} other languages empty`;
   const summary = empties.length === 0 ? setText : emptyText;
   const shortSummary = `${others.length - empties.length}/${others.length}`;
+  /** A language holds a machine-written value no one has edited. */
+  const unreviewed = working.length === 0 && others.some((l) => !!machine[l] && !!values[l]?.trim());
 
   /* The summary row folds on its own width, in steps, so it stays one line in
      every pane the record renders in (the 360px drawer included). Each step
@@ -330,15 +332,26 @@ export function MultiLanguageField({
               onClick={() => setOpen((v) => !v)}
               aria-expanded={open}
               aria-controls={`${idPrefix}-langs`}
-              aria-label={`${label} in other languages: ${summary}`}
-              title={summary}
-              className={`inline-flex items-center gap-1 h-4 px-1 rounded-md whitespace-nowrap text-meta tabular-nums
+              aria-label={`${label} in other languages: ${summary}${unreviewed ? ". Machine translated, not reviewed" : ""}`}
+              title={unreviewed ? `${summary}. Machine translated: editing a language clears its mark` : summary}
+              data-machine={unreviewed || undefined}
+              // Drawn 16px high, as the label row; the hit box is 24px
+              // (`before`), and 44px on phones (`touch-target`).
+              className={`touch-target relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']
+                inline-flex items-center gap-1 h-4 min-w-6 px-1 rounded-md whitespace-nowrap text-meta tabular-nums
                 hover:bg-warm transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40 ${
                   working.length ? "text-carbon-label" : "text-ink-tertiary hover:text-ink-secondary"
                 }`}
             >
               <Languages size={11} className="shrink-0" aria-hidden />
               {shortSummary}
+              {/* The panel's own mark, while a language holds a machine
+                  value nobody has edited. */}
+              {unreviewed && (
+                <span data-part="machine" aria-hidden className="inline-flex items-center h-4 px-1.5 rounded-md bg-carbon-tint text-meta leading-none text-carbon-label">
+                  Auto
+                </span>
+              )}
               <ChevronRight size={10} className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
             </button>,
             slot,

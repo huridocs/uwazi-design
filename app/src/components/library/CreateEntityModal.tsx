@@ -41,7 +41,7 @@ import { Modal, ModalHostProvider } from "../shared/Modal";
 import { ModalTypeDot } from "../shared/ModalParts";
 import { LayerBack, LayerBreadcrumb, LayerRail } from "../shared/ModalLayers";
 import { ConfirmDialog } from "../shared/ConfirmDialog";
-import { MetadataEditBody } from "../../views/MetadataView";
+import { MetadataEditBody, TemplatePicker, TEMPLATE_SWITCH_NOTE } from "../../views/MetadataView";
 import { DocumentViewer } from "../viewer/DocumentViewer";
 import { EntityPreviewSlideOver } from "../relationships/EntityPreviewSlideOver";
 import { MobileOverlayStack } from "../relationships/MobileOverlayStack";
@@ -266,18 +266,22 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
     const v = Number(sessionStorage.getItem(SPLIT_KEY));
     return Number.isFinite(v) && v > 0 ? v : null;
   });
-  const [bounds, setBounds] = useState<{ min: number; max: number } | null>(null);
+  const [bounds, setBounds] = useState<{ min: number; max: number; room: number } | null>(null);
+  /** The form's width as laid out, for the handle's value while undragged. */
+  const [laidW, setLaidW] = useState(0);
   useLayoutEffect(() => {
     const row = rowRef.current;
     if (!row || !beside) return;
     const measure = () => {
       const rail = row.querySelector<HTMLElement>("[data-component=LayerRail]")?.getBoundingClientRect().width ?? 0;
       const room = row.getBoundingClientRect().width - rail;
-      setBounds(room >= SPLIT_MIN * 2 ? { min: SPLIT_MIN, max: room - SPLIT_MIN } : null);
+      setBounds(room >= SPLIT_MIN * 2 ? { min: SPLIT_MIN, max: room - SPLIT_MIN, room } : null);
+      setLaidW(formRef.current?.getBoundingClientRect().width ?? 0);
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(row);
+    if (formRef.current) ro.observe(formRef.current);
     return () => ro.disconnect();
   }, [beside, parents.length]);
   const clampW = (w: number) => (bounds ? Math.round(Math.min(bounds.max, Math.max(bounds.min, w))) : w);
@@ -294,21 +298,32 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
     const x0 = e.clientX;
     const w0 = currentW();
     const move = (ev: PointerEvent) => resize(w0 + (rtl ? ev.clientX - x0 : x0 - ev.clientX));
-    const up = () => {
+    // A drag ends on release, on a cancelled pointer (touch, pen) and when
+    // the modal goes while it is held.
+    const end = () => {
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
       document.body.style.removeProperty("cursor");
       document.body.style.removeProperty("user-select");
+      endDrag.current = null;
     };
+    endDrag.current?.();
+    endDrag.current = end;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   };
+  const endDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => endDrag.current?.(), []);
+  /** The form's share of the split, in percent: what the handle reports. */
+  const share = (w: number) => (bounds ? Math.round((w / bounds.room) * 100) : 0);
   const shownW = beside && bounds && formW !== null ? clampW(formW) : null;
 
-  const [templateSlot, setTemplateSlot] = useState<HTMLSpanElement | null>(null);
-  const [lastSaved, setLastSaved] = useState<{ parentId: string; id: string; title: string; ref: string } | null>(null);
+  const [templateRequest, setTemplateRequest] = useState({ typeId: "", nonce: 0 });
+  const [lastSaved, setLastSaved] = useState<{ parentId: string; id: string; title: string; ref: string; undone?: boolean } | null>(null);
   const undoOp = useAtomValue(undoOpAtom);
   const undoConflicts = useAtomValue(undoConflictsAtom);
   const undo = useSetAtom(undoAtom);
@@ -410,12 +425,14 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   };
 
   const said = lastSaved?.parentId === draftId ? lastSaved : null;
-  const canUndo = !!said && undoOp?.ref === said.ref && undoConflicts === 0;
+  const canUndo = !!said && !said.undone && undoOp?.ref === said.ref && undoConflicts === 0;
   const savedStatus = said ? (
     <>
       {/* In a bar too narrow for the sentence (a phone) Undo stands alone;
           the sentence is still read out. */}
-      <span className="sr-only @[27rem]:not-sr-only @[27rem]:min-w-0 @[27rem]:truncate">Created {said.title}</span>
+      <span className="sr-only @[27rem]:not-sr-only @[27rem]:min-w-0 @[27rem]:truncate">
+        {said.undone ? `Undone: ${said.title} was removed` : `Created ${said.title}`}
+      </span>
       {canUndo && (
         <>
           <span aria-hidden className="hidden @[27rem]:inline text-ink-muted">·</span>
@@ -429,7 +446,8 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
               if (!undo(said.ref)) return;
               cancelUploadsOf([said.id]);
               closeEntityInEveryPane([said.id]);
-              setLastSaved(null);
+              // The slot says so: it is the status region a screen reader hears.
+              setLastSaved({ ...said, undone: true });
             }}
             className={`shrink-0 px-1.5 py-1 -mx-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${BAR_GHOST} ${phone ? "touch-target" : ""}
               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`}
@@ -443,18 +461,23 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
 
   const crumbs = [
     ...parents.map((_p, i) => ({ label: names[i], ...(i === parents.length - 1 ? { onClick: cancelTop } : {}) })),
-    // The open layer's crumb is the template switch ("New" and the select,
-    // which the form draws into `templateSlot`). A child's template is the
-    // field's: a plain name.
-    parent
+    // The open layer's crumb is "New" with the template switch beside it;
+    // the form answers each choice (`draft.templateRequest`). The switch is
+    // the modal's, so it keeps the focus while the form mounts again over
+    // the new template. A child's template is the field's: a plain name.
+    parent || !entity
       ? { label: topName }
       : {
           label: topName,
-          content: (
-            <>
-              <span className="shrink-0">New</span>
-              <span ref={setTemplateSlot} data-part="template-slot" className="min-w-0 flex items-center" />
-            </>
+          text: "New",
+          aside: (
+            <TemplatePicker
+              entityId={draftId}
+              value={entity.typeId}
+              onChange={(typeId) => setTemplateRequest((r) => ({ typeId, nonce: r.nonce + 1 }))}
+              quiet
+              note={TEMPLATE_SWITCH_NOTE}
+            />
           ),
         },
   ];
@@ -524,9 +547,10 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
               role="separator"
               aria-orientation="vertical"
               aria-label="Width of the form beside the document"
-              aria-valuemin={bounds.min}
-              aria-valuemax={bounds.max}
-              aria-valuenow={Math.round(shownW ?? currentW())}
+              aria-valuemin={share(bounds.min)}
+              aria-valuemax={share(bounds.max)}
+              aria-valuenow={share(shownW ?? laidW)}
+              aria-valuetext={`Form ${share(shownW ?? laidW)}% of the width`}
               tabIndex={0}
               data-part="split-handle"
               onPointerDown={startDrag}
@@ -591,7 +615,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
                     measure: true,
                     dropHost,
                     status: savedStatus,
-                    templateSlot: parent ? null : templateSlot,
+                    templateRequest: parent ? undefined : templateRequest,
                   }}
                 />
               )}

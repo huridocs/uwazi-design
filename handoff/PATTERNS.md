@@ -727,7 +727,10 @@ replaced the first.
 - **The frame** has the same 1rem inset on all four sides, and is full screen
   on phones.
 - **The title is the template switch.** The header reads "New" and a quiet
-  select with the template's dot and name; its list ends with one line,
+  select with the template's dot and name, beside the current-page text and
+  not inside it. Changing the template keeps the focus on the select. Its list
+  opens from the trigger's inline-start edge, inside the viewport in LTR and
+  RTL, and ends with one line,
   "Changing it keeps the values both templates share." Template is not a field
   in the form.
 - **The form uses the width it has.** Under 64rem of form pane: one column at
@@ -739,15 +742,18 @@ replaced the first.
 - **An outline from 80rem.** A sticky column at the inline end lists the
   fields in order, each required or not and filled or empty (a shape and
   screen-reader text, not colour alone). A row scrolls to its field and
-  focuses it.
+  focuses its input, or the first control of its widget; never a control in
+  the label row.
 - **Document beside the form.** With a PDF listed the document takes a pane
   beside the form, read from the local file; nothing is uploaded before Save.
   Without a PDF there is no empty pane. The split is a `separator` the reader
   can drag or move with the arrow keys; each side keeps 24rem and the width
-  lasts the session.
+  lasts the session. It reports the form's share in percent.
 - **Languages do not take a row per field.** A text field's other languages
   are a chip in its label row ("0/3") that opens them under the field. One
-  Auto-translate for the whole form sits in the action bar.
+  Auto-translate for the whole form sits in the action bar. A run opens the
+  languages of every field it filled, and the chip keeps an "Auto" mark until
+  a person edits the machine value. The chip is a 24px target, 44px on phones.
 - **Nothing shifts.** The line under a field is reserved for its message, and
   the bar's slots are fixed whatever they hold.
 - **Click-to-fill needs a source.** A field listens only while a document is
@@ -773,7 +779,8 @@ replaced the first.
   lands. Nothing dropped on the dialog may navigate the browser.
 - **No notifications indicator in the dialog.** After a child is saved the
   parent's action bar says "Created Ana Ministerio · Undo" in a fixed status
-  slot until the next save, Undo or close; the notification is still logged.
+  slot until the next save or close; Undo there is confirmed in the same slot
+  and the notification's Undo then reads "Already undone".
   Undo of a child removes it from the parent's field.
 - **A discard names what it leaves behind**: a child already saved stays in
   the collection, unlinked, and the question says so by name.

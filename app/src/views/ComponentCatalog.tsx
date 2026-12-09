@@ -144,6 +144,14 @@ import { handoffDocs, resolveHandoffAnchor } from "./catalog/handoffDocs";
 import { Markdown } from "./catalog/Markdown";
 import { Wordmark } from "../components/shared/Wordmark";
 import { PlayMark } from "../components/shared/PlayMark";
+import { entityTypes as catalogEntityTypes } from "../data/entities";
+import { TemplateSelect } from "../components/shared/TemplateSelect";
+import { FormOutline } from "../components/metadata/FormOutline";
+
+function CatalogTemplateSelect() {
+  const [value, setValue] = useState(catalogEntityTypes[0].id);
+  return <TemplateSelect quiet label="Template" value={value} onChange={setValue} types={catalogEntityTypes} recent={[]} note="Changing it keeps the values both templates share." />;
+}
 
 /** Demo data for the Copy From entry — a plan with matches AND refusals, so the
  *  half that explains itself is visible in the catalog too. */
@@ -883,6 +891,39 @@ sendFill(selection.text);                                    // commits, then di
                       placeholder="Select a passage in the document to fill this…"
                       className="w-full px-3 py-2 text-sm text-ink bg-paper rounded-md border
                         ring-2 ring-carbon/20 border-carbon/40 resize-none placeholder:text-ink-muted"
+                    />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="ev-template-select-quiet" ref={reg("ev-template-select-quiet")}>
+                <CatalogEntry
+                  name="TemplateSelect · quiet"
+                  description="The template chooser as a toolbar control for a title row: sized to its value, the list at least 17rem wide and anchored to the trigger's inline start, one line under the list. The Create entity modal's header uses it after New."
+                  code={`<TemplateSelect quiet label="Template" value={typeId} onChange={setTypeId} types={types} recent={recent} note="Changing it keeps the values both templates share." />`}
+                >
+                  <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                    <span>New</span>
+                    <CatalogTemplateSelect />
+                  </div>
+                </CatalogEntry>
+              </div>
+
+              <div id="ev-form-outline" ref={reg("ev-form-outline")}>
+                <CatalogEntry
+                  name="FormOutline"
+                  description="A form's fields in order: required ones carry the asterisk, a filled field a solid dot, an empty one a ring. A row scrolls to its field and focuses its input. Shown beside the new-entity form from 80rem of pane."
+                  code={`<FormOutline items={[{ id: "title", label: "Title", required: true, filled: true }]} onJump={jumpTo} />`}
+                >
+                  <div className="w-56">
+                    <FormOutline
+                      onJump={() => {}}
+                      items={[
+                        { id: "title", label: "Title", required: true, filled: true },
+                        { id: "files", label: "Files", required: false, filled: false },
+                        { id: "description", label: "Description", required: false, filled: true },
+                        { id: "date", label: "Date of judgment", required: true, filled: false },
+                      ]}
                     />
                   </div>
                 </CatalogEntry>

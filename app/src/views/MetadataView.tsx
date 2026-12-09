@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { Search, ClipboardCopy, ChevronDown, Pin, Sparkles } from "lucide-react";
 import { AdaptiveSplitView } from "../components/layout/AdaptiveSplitView";
@@ -83,7 +82,7 @@ import { DRAWER_MIN_WIDTH } from "../hooks/useDrawerWidth";
 import { BAR_DANGER, BAR_GHOST, BAR_LEAD } from "../components/shared/warmButton";
 import { ConfirmDialog } from "../components/shared/ConfirmDialog";
 import { Hint } from "../components/shared/Hint";
-import { SectionLabel } from "../components/shared/SectionLabel";
+import { FormOutline, type OutlineItem } from "../components/metadata/FormOutline";
 import { TemplateSelect } from "../components/shared/TemplateSelect";
 import { flashElement } from "../utils/flash";
 import { MediaFieldEditor } from "../components/metadata/MediaFieldEditor";
@@ -245,9 +244,10 @@ export interface MetadataEditBodyProps {
     /** A child draft, opened from a relationship field: the template is the
      *  one that field takes and cannot be changed. `field` is its label. */
     locked?: { typeId: string; field: string };
-    /** The element in the host's header that holds the template switch
-     *  (null until it is mounted). Left out: Template is a field of the form. */
-    templateSlot?: HTMLElement | null;
+    /** The host's header holds the template switch (`TemplatePicker`) and
+     *  passes each choice here; `nonce` 0 is no choice yet. Left out:
+     *  Template is a field of the form. */
+    templateRequest?: { typeId: string; nonce: number };
     /** Where a dropped file is caught for this draft's Files: the whole
      *  Create entity modal, not only the form. */
     dropHost?: RefObject<HTMLElement | null>;
@@ -325,6 +325,11 @@ function EntityEditBody({
     const m = draft ? store.get(draftMarksAtom) : null;
     return m?.id === focusedId ? m : null;
   });
+  // Read once: a later mount of this draft must not take them again.
+  useEffect(() => {
+    if (heldMarks && store.get(draftMarksAtom)?.id === focusedId) store.set(draftMarksAtom, null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- at mount
+  }, []);
   const [machineTitles, setMachineTitles] = useState<Partial<Record<Language, boolean>>>(heldMarks?.machineTitles ?? {});
   const title = titles[language];
   /* A draft's layer is named by its title (the Create entity modal's
@@ -441,6 +446,9 @@ function EntityEditBody({
     // The form that mounts on the new template is seeded from what carried
     // over, so it could not tell it holds changes.
     if (dirty) setTouched(focusedId);
+    // The form mounts again over the new template's record: it takes its
+    // marks with it, as it does across a child draft.
+    store.set(draftMarksAtom, { id: focusedId, machineTitles, machineFields, freshLabels: [...freshLabels] });
     retypeDraft({ id: focusedId, typeId, fieldsByLang: carried, title: titles[language] ?? "", titles });
   };
   const notify = useNotify();
@@ -635,7 +643,6 @@ function EntityEditBody({
      not: in the Create entity modal the header's title is the switch
      (`draft.templateSlot`), and a child locked by its relationship field has
      a plain title and one line here saying what set it. */
-  const templateNote = "Changing it keeps the values both templates share.";
   const templateSection = !draft ? (
     <EditSection label="Template*">
       <TemplatePicker value={templateId} onChange={requestTemplate} />
@@ -647,18 +654,27 @@ function EntityEditBody({
         <p data-part="template-note" className="text-xs text-ink-tertiary">
           {`Set by ${draft.locked.field}, which takes ${getEntityType(draft.locked.typeId)?.name ?? "this template"}\u00a0entities.`}
         </p>
-      ) : draft.templateSlot ? (
-        createPortal(<TemplatePicker value={templateId} onChange={requestTemplate} quiet note={templateNote} />, draft.templateSlot)
-      ) : draft.templateSlot === undefined ? (
-        // No header to hold it (a host other than the modal): the field.
+      ) : !draft.templateRequest ? (
+        // No header holds the switch (a host other than the modal): the field.
         <EditSection label="Template*">
           <TemplatePicker value={templateId} onChange={requestTemplate} />
-          <p className="text-meta text-ink-tertiary">{templateNote}</p>
+          <p className="text-meta text-ink-tertiary">{TEMPLATE_SWITCH_NOTE}</p>
         </EditSection>
       ) : null}
       {templateConfirm}
     </>
   );
+  /* The header's switch asks; the form answers, since it holds the values a
+     change would drop. */
+  const seenTemplateRequest = useRef(draft?.templateRequest?.nonce ?? 0);
+  useEffect(() => {
+    const r = draft?.templateRequest;
+    if (!r || r.nonce === seenTemplateRequest.current) return;
+    seenTemplateRequest.current = r.nonce;
+    requestTemplate(r.typeId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
+  }, [draft?.templateRequest?.nonce]);
+
   const saveBlocked = saveAttempted && errorCount > 0;
   /* ── Required left ── Title and the properties the template requires that
      hold no value yet, in form order. The bar counts them; a click on the
@@ -1206,9 +1222,19 @@ function EntityEditBody({
 
   /* ── Auto-translate, for the form ── */
   const [translateNonce, setTranslateNonce] = useState(0);
-  const translatable = [titles, ...fields.filter((f) => f.id === "description" || (!isTyped(f) && (f.type === "text" || f.type === "multiline"))).map((f) => valuesFor(f.id))].some(
-    (v) => !!v[language]?.trim() && LANGUAGES.some((l) => l !== language && !v[l]?.trim()),
-  );
+  const needsTranslation = (v: Partial<Record<Language, string>>) =>
+    !!v[language]?.trim() && LANGUAGES.some((l) => l !== language && !v[l]?.trim());
+  /** The fields a run would fill, in the order the form draws them. */
+  const translatableIds = [
+    ...(needsTranslation(titles) ? ["title"] : []),
+    ...(needsTranslation(valuesFor("description")) ? ["description"] : []),
+    ...editUnits.flatMap((u) =>
+      u.kind === "scalar" && !isTyped(u.field) && (u.field.type === "text" || u.field.type === "multiline") && needsTranslation(valuesFor(u.field.id))
+        ? [u.field.id]
+        : [],
+    ),
+  ];
+  const translatable = translatableIds.length > 0;
 
   /* ── Outline ── the form's fields in the order they are drawn (see
      `FormOutline`). Inherited groups are not listed: they are not filled here. */
@@ -1227,11 +1253,21 @@ function EntityEditBody({
   const jumpTo = (id: string) => {
     const lane = bodyRef.current;
     if (!lane) return;
-    const at = lane.querySelector<HTMLElement>(`[data-outline="${CSS.escape(id)}"]`) ?? document.getElementById(inputId(id));
-    if (!at) return;
-    at.scrollIntoView({ block: "center" });
-    const focusable = "textarea, input:not([type=hidden]), select, button, [tabindex]";
-    (at.matches(focusable) ? at : at.querySelector<HTMLElement>(focusable))?.focus({ preventScroll: true });
+    const input = document.getElementById(inputId(id));
+    const section = lane.querySelector<HTMLElement>(`[data-outline="${CSS.escape(id)}"]`) ?? input?.closest<HTMLElement>(".pin-host") ?? input;
+    if (!section) return;
+    section.scrollIntoView({ block: "center" });
+    /* The field itself: its input, or the first control of its widget (a
+       picker's search, the first checkbox). Never a control of the label
+       row (languages, Add icon, the pin). */
+    const control = 'textarea, input:not([type=hidden]), select, button, [tabindex]:not([tabindex="-1"])';
+    const usable = (el: HTMLElement) => !el.closest('[data-part="label-row"]') && !el.matches(":disabled");
+    const target =
+      input && input.matches(control) && usable(input)
+        ? input
+        : [...(input ?? section).querySelectorAll<HTMLElement>(control)].find(usable) ??
+          [...section.querySelectorAll<HTMLElement>(control)].find(usable);
+    target?.focus({ preventScroll: true });
   };
 
   /* ── Shortcuts ── inside the form: Cmd/Ctrl+Enter saves, and on a draft
@@ -1675,7 +1711,13 @@ function EntityEditBody({
               {...hint}
               type="button"
               data-part="auto-translate-all"
-              onClick={() => translatable && setTranslateNonce((n) => n + 1)}
+              onClick={() => {
+                if (!translatableIds.length) return;
+                setTranslateNonce((n) => n + 1);
+                // Each field it fills opens its languages; the first comes into view.
+                const first = document.getElementById(inputId(translatableIds[0]))?.closest(".pin-host");
+                window.setTimeout(() => first?.scrollIntoView({ block: "nearest" }), 60);
+              }}
               aria-disabled={!translatable || undefined}
               aria-label="Auto-translate the empty languages"
               className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap rounded-md transition-colors ${touch}
@@ -1809,56 +1851,6 @@ function FormMeasure({ on, outline, children }: { on: boolean; outline?: ReactNo
   );
 }
 
-interface OutlineItem {
-  id: string;
-  label: string;
-  required: boolean;
-  filled: boolean;
-}
-
-/** The form's fields in template order: which are required, which hold a
- *  value. A row jumps to its field and puts the focus in it. The filled mark
- *  is a shape (a solid dot against a ring), with the state in words for a
- *  screen reader; rows keep their size whatever the state. */
-function FormOutline({ items, onJump }: { items: OutlineItem[]; onJump: (id: string) => void }) {
-  const filled = items.filter((i) => i.filled).length;
-  return (
-    <nav data-component="FormOutline" aria-label="Fields of this entity">
-      <div className="flex items-baseline justify-between gap-2 pb-1.5">
-        <SectionLabel as="p">Fields</SectionLabel>
-        <span className="text-xs text-ink-tertiary tabular-nums">
-          {filled} of {items.length} filled
-        </span>
-      </div>
-      <ul className="space-y-px">
-        {items.map((i) => (
-          <li key={i.id}>
-            <button
-              type="button"
-              data-part="outline-item"
-              data-filled={i.filled}
-              onClick={() => onJump(i.id)}
-              className="w-full flex items-center gap-2 h-7 px-1.5 -mx-1.5 rounded-md text-start text-xs text-ink-secondary hover:bg-warm hover:text-ink transition-colors cursor-pointer
-                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
-            >
-              <span
-                aria-hidden
-                className={`shrink-0 w-1.5 h-1.5 rounded-full ${i.filled ? "bg-ink-secondary" : "ring-1 ring-inset ring-ink-muted"}`}
-              />
-              <span className="min-w-0 truncate">
-                {i.label}
-                {i.required && <span aria-hidden>*</span>}
-              </span>
-              <span className="sr-only">
-                {i.required ? ", required" : ""}, {i.filled ? "filled" : "empty"}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
-}
 
 const NO_FILES: DraftFile[] = [];
 /** The modifier as the menu prints it: ⌘ on Apple's, Ctrl elsewhere. */
@@ -1924,7 +1916,7 @@ function EditSection({
       {label && (
         // The form-label recipe, as in `settings/SettingsField.tsx`. `min-h-4`
         // matches the listening chip's `h-4`, so arming a field shifts nothing.
-        <div className="flex items-center gap-2 min-h-4">
+        <div data-part="label-row" className="flex items-center gap-2 min-h-4">
           {icon}
           <label htmlFor={htmlFor} className="text-xs font-medium text-ink-secondary">
             {label}
@@ -2112,12 +2104,19 @@ const countries = [
 
 /** The form's Template field: `TemplateSelect` over the edited entity's
  *  corpus, with the templates this session created in listed first. */
-function TemplatePicker({
+/** The line under the header switch's list. */
+export const TEMPLATE_SWITCH_NOTE = "Changing it keeps the values both templates share.";
+
+export function TemplatePicker({
   value,
   onChange,
   quiet,
   note,
+  entityId,
 }: {
+  /** The entity whose corpus lists the templates, where the caller is not
+   *  inside that entity's view. */
+  entityId?: string;
   value: string;
   onChange: (id: string) => void;
   /** The header's switch: a toolbar control, with a line under its list. */
@@ -2126,7 +2125,7 @@ function TemplatePicker({
 }) {
   // The edited entity's corpus: a CEJIL record's template is a CEJIL template.
   const focusedId = useAtomValue(focusedEntityIdAtom);
-  const corpus = entityCorpusOf(focusedId);
+  const corpus = entityCorpusOf(entityId ?? focusedId);
   const types = corpusTypes(corpus, useAtomValue(entityTypesAtom));
   const recent = useAtomValue(recentTemplatesAtom)[corpus] ?? [];
   return <TemplateSelect value={value} onChange={onChange} types={types} recent={recent} quiet={quiet} note={note} label={quiet ? "Template" : undefined} />;

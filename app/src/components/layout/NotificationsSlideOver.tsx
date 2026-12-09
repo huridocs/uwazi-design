@@ -24,7 +24,7 @@ import {
   type NotificationKind,
   type NotificationAction,
 } from "../../atoms/notifications";
-import { undoAtom, undoConflictsAtom, undoOpAtom } from "../../atoms/entityChanges";
+import { undoAtom, undoConflictsAtom, undoOpAtom, undoneRefsAtom } from "../../atoms/entityChanges";
 import { requestSettingsUndoAtom, settingsUndoAtom } from "../../atoms/settingsUndo";
 import { UwaziLoader } from "../shared/UwaziLoader";
 import { Hint } from "../shared/Hint";
@@ -642,6 +642,7 @@ function UploadsAction({ action }: { action: NotificationAction }) {
 function UndoAction({ action }: { action: NotificationAction }) {
   const op = useAtomValue(undoOpAtom);
   const conflicts = useAtomValue(undoConflictsAtom);
+  const undone = useAtomValue(undoneRefsAtom).includes(action.ref ?? "");
   const undoEntities = useSetAtom(undoAtom);
   const settingsOp = useAtomValue(settingsUndoAtom);
   const undoSettings = useSetAtom(requestSettingsUndoAtom);
@@ -668,7 +669,9 @@ function UndoAction({ action }: { action: NotificationAction }) {
   // Why it is off, on hover AND focus (a `title` never shows on focus).
   const reason = settings
     ? "The editor closed or a later removal replaced this undo"
-    : !current
+    : undone
+      ? "Already undone"
+      : !current
       ? "A later change replaced this undo"
       : op?.kind === "uncreate"
         ? `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} edited, linked or published since`

@@ -60,9 +60,14 @@ Part 5 (the Create menu, the modal and the grid).
   - Shell: `Modal` size `full` (the viewport less the same 1rem inset on all four sides; full
     screen below md), `flush`, not dismissed by the scrim. The form's own bar is the footer.
   - The header's title is the template switch: "New" and a quiet `TemplateSelect` (toolbar
-    shape, dot, name, chevron). The form draws it into the header (`draft.templateSlot`), so the
-    retype rule stays in the form; the list ends with "Changing it keeps the values both
-    templates share." Template is not a field of a new entity's form. An existing entity's
+    shape, dot, name, chevron) beside the crumb's `aria-current` text, never inside it. The
+    modal owns the switch and passes each choice to the form (`draft.templateRequest`), which
+    holds the retype rule and its confirm. The form mounts again over the new template's
+    record; values, machine marks and fresh thesaurus labels go with it (`draftMarksAtom`,
+    cleared once read), and the focus stays on the switch. The list is at least 17rem wide,
+    starts at the trigger's inline-start edge (its right edge in RTL) and stays inside the
+    viewport; it ends with "Changing it keeps the values both templates share." Template is
+    not a field of a new entity's form. An existing entity's
     edit form keeps Template as a field. With no template chosen yet `CreateEntityDialog`
     still opens first. Phones: the same, in the header.
   - The modal keeps its own focus, viewer page, text selection, click-to-fill and preview stack
@@ -77,19 +82,28 @@ Part 5 (the Create menu, the modal and the grid).
     by row; a half field alone on its row fills it, so a spanning field leaves no hole.
   - From 80rem of pane an outline column (`FormOutline`, 14rem, sticky at the inline end) lists
     the fields in order with "N of M filled": a required field carries its asterisk, a filled
-    one a solid dot, an empty one a ring. A row scrolls to its field and focuses it. The bar's
-    "N required left" stays.
+    one a solid dot, an empty one a ring. A row scrolls to its field and focuses its input,
+    or the first control of its widget (a picker's search, the first option, a relationship
+    field's add control), never a control of the label row (`data-part="label-row"`:
+    languages, Add icon, the pin). The bar's "N required left" stays. `FormOutline` is in
+    `components/metadata/`, with a story and a catalog entry.
   - While a PDF is listed the document is in a pane beside the form: `DocumentViewer` with
     `fileOverride`, read from the local file, nothing uploaded before Save. Without a PDF
     there is no pane. Not on phones. The split has a handle (`role="separator"`): drag, arrow
     keys in 24px steps, Home and End, double-click to reset. Each pane keeps 24rem; the width
-    is kept for the session (sessionStorage). The form applies the same column rule to its own
+    is kept for the session (sessionStorage). It reports the form's share of the split in
+    percent (`aria-valuetext` "Form 50% of the width"). A drag ends on release, on a
+    cancelled pointer and when the modal unmounts. The form applies the same column rule to its own
     width, so two columns and the outline appear beside a document only when dragged that wide.
   - A text field's languages are a chip in its label row ("0/3", `MultiLanguageField` `chip`),
     which opens the per-language panel under the field. The line under the field holds only
-    its message, at a reserved height. One Auto-translate for the form sits in the bar beside
-    Copy from; it fills every text field's empty languages from the one being read and is
-    dimmed when there is nothing to translate (UX audit M18).
+    its message, at a reserved height. The chip is drawn 16px high with a 24px hit box, 44px
+    on phones. One Auto-translate for the form sits in the bar beside Copy from; it fills
+    every text field's empty languages from the one being read and is dimmed when there is
+    nothing to translate (UX audit M18). A run opens the languages panel of every field it
+    fills and brings the first into view, and a chip carries the panel's "Auto" mark while a
+    language holds a machine value nobody has edited. An existing entity's edit form has the
+    same chip and bar button.
   - Click-to-fill arms only while a document is beside the form (`draft.beside`); with nothing
     to select from no field listens. A layer that opens takes the focus on Title, which arms it.
     After a fill the next empty required field that takes a passage arms (not dates or thesaurus
@@ -101,7 +115,9 @@ Part 5 (the Create menu, the modal and the grid).
     takes that pane's side, so its forms register as that pane's).
   - The modal draws no Beacon. After a child is saved the parent's bar shows "Created Ana
     Ministerio · Undo" in a fixed slot (`role="status"`, `draft.status`), until the next save,
-    Undo or close. The Beacon notification is still recorded. On a narrow bar the sentence is
+    save or close. Undo there leaves "Undone: Ana Ministerio was removed" in the slot, and the
+    notification's dimmed Undo then says "Already undone" (`undoneRefsAtom`). The Beacon
+    notification is still recorded. On a narrow bar the sentence is
     for screen readers only and Undo stays.
   - A file dropped anywhere on the modal (the document, the rail, the header, the scrim) lands
     in the open draft's Files (`draft.dropHost`). A drop nothing takes is stopped, so the
@@ -126,7 +142,8 @@ Part 5 (the Create menu, the modal and the grid).
   - The parent folds to `LayerRail` at the start edge: template, name, "3 of 5 required
     filled", and the field that waits, marked. A layer's name (`layerNames`) is its draft
     title as typed, else "New <template>", with an ordinal when two untitled layers share a
-    template. The header is `LayerBreadcrumb`; past three crumbs it keeps the first and the
+    template. A parent's name is set as its child closes, with no wait for the form
+    (`draftLiveTitleAtom`). The header is `LayerBreadcrumb`; past three crumbs it keeps the first and the
     last two. A parent put aside keeps its machine-translation marks and fresh thesaurus
     labels (`DraftParent.marks`). The rail
     shows the nearest parent and counts the ones under it. On a tablet with a document beside

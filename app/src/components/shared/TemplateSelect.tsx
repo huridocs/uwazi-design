@@ -26,6 +26,9 @@ const MAX_H = 320;
  *  active option, Enter picks it, Escape closes and puts focus back on the
  *  trigger, Tab closes. Matching folds case and accents. Recent templates, if
  *  the host passes them, lead the list under their own heading. */
+/** The least width of a quiet trigger's list: 17rem. */
+const QUIET_LIST_W = 272;
+
 export function TemplateSelect({
   value,
   onChange,
@@ -79,8 +82,12 @@ export function TemplateSelect({
   const place = () => {
     const r = triggerRef.current?.getBoundingClientRect();
     if (!r) return;
-    const width = r.width;
-    const left = Math.min(Math.max(MARGIN, r.left), window.innerWidth - width - MARGIN);
+    // A quiet trigger is as narrow as its value; the list is not. The list
+    // starts at the trigger's inline-start edge (its right edge in RTL) and
+    // stays inside the viewport.
+    const width = Math.min(quiet ? Math.max(r.width, QUIET_LIST_W) : r.width, window.innerWidth - MARGIN * 2);
+    const rtl = getComputedStyle(triggerRef.current!).direction === "rtl";
+    const left = Math.min(Math.max(MARGIN, rtl ? r.right - width : r.left), window.innerWidth - width - MARGIN);
     const below = window.innerHeight - r.bottom - GAP - MARGIN;
     const above = r.top - GAP - MARGIN;
     const up = below < Math.min(MAX_H, 200) && above > below;
@@ -256,8 +263,7 @@ export function TemplateSelect({
             ref={panelRef}
             data-component="TemplateSelect"
             className="fixed z-[70] flex flex-col bg-paper border border-border rounded-md shadow-lg overflow-hidden"
-            // A quiet trigger is as narrow as its value; the list is not.
-            style={{ left: pos.left, width: quiet ? Math.max(pos.width, 272) : pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
+            style={{ left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
           >
             <div className="shrink-0 flex items-center gap-1.5 h-9 px-2.5 border-b border-border">
               <Search size={13} aria-hidden className="text-ink-muted shrink-0" />
