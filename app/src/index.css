@@ -790,3 +790,25 @@ button:not(:disabled):not([aria-disabled="true"]) {
   text-decoration-thickness: 2px;
   background-color: var(--warning-light);
 }
+
+/* A form that flows in two columns in a wide pane (the Create entity modal;
+   see `FormMeasure`). The pane is the `form` container. Rows wrap in template
+   order; a field marked `data-span="half"` takes one column from 64rem, and
+   grows to the whole row when no other half field shares it, so a field that
+   spans never leaves a hole before it. */
+.form-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 1.5rem;
+  row-gap: 0.75rem;
+}
+.form-flow > * {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+@container form (min-width: 64rem) {
+  .form-flow > [data-span="half"] {
+    flex-basis: calc(50% - 0.75rem);
+  }
+}

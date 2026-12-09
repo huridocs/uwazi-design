@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ChevronRight, Languages, RotateCw, Sparkles } from "lucide-react";
 import { LANGUAGE_NAMES, languageDir, type Language } from "../../atoms/language";
@@ -64,6 +65,15 @@ export interface MultiLanguageFieldProps {
    *  so a message that names its rule ("… is required by the Court Case
    *  template.") has the line. */
   hasMessage?: boolean;
+  /** The entity form's flavour: the disclosure is a compact chip in the
+   *  field's label row (drawn into the `[data-part="lang-slot"]` of the
+   *  section this sits in), and the field has no Auto-translate of its own:
+   *  the form's bar has one for every field. The line under the field then
+   *  holds only the message, at its reserved height. */
+  chip?: boolean;
+  /** Bumped by the form's Auto-translate: this field fills its empty
+   *  languages from the current one, if it has a source. */
+  translateNonce?: number;
 }
 
 export function MultiLanguageField({
@@ -71,8 +81,16 @@ export function MultiLanguageField({
   multiline = false,
   messageSlot,
   hasMessage = false,
+  chip = false,
+  translateNonce = 0,
 }: MultiLanguageFieldProps) {
   const [open, setOpen] = useState(false);
+  /* The label row's slot, found from this field's own section. */
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (chip) setSlot(rootRef.current?.closest(".pin-host")?.querySelector<HTMLElement>('[data-part="lang-slot"]') ?? null);
+  }, [chip]);
   const [working, setWorking] = useState<Language[]>([]);
   // Every stream in flight, so unmounting mid-translation doesn't setState on a
   // dead form — the trap the since-removed `copyPreviewAtom` fell into (CLAUDE.md, click-to-fill).
@@ -102,6 +120,15 @@ export function MultiLanguageField({
   };
 
   const translateEmpty = () => { setOpen(true); empties.forEach(translate); };
+  /* The form's Auto-translate: fill what is empty, and leave the panel as
+     the reader has it. */
+  const seenNonce = useRef(translateNonce);
+  useEffect(() => {
+    if (seenNonce.current === translateNonce) return;
+    seenNonce.current = translateNonce;
+    if (canTranslate) empties.forEach(translate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a request, read once
+  }, [translateNonce]);
 
   const setText = `${others.length} other languages set`;
   const emptyText = `${Math.max(empties.length, 1)} of ${others.length} other languages empty`;
@@ -200,42 +227,7 @@ export function MultiLanguageField({
     </>
   );
 
-  return (
-    <div data-component="MultiLanguageField" data-step={step} data-state={open ? "open" : "closed"} className="relative">
-      {/* Summary row — always mounted, fixed height, whatever the panel does.
-          The two controls are ONE left-aligned cluster. They were `justify-between`
-          across the form's full width, which on a wide pane put a foot of empty
-          paper between a disclosure and the button that acts on it and read as
-          two unrelated controls at opposite ends of the field. Nothing here
-          belongs at the right margin: this row is a footnote to the box above
-          it, so it starts where that box starts and ends where it runs out of
-          words. `-mt-1` pulls it up under the message slot's reserved line —
-          it is part of the Title field, not a band between Title and Icon. */}
-      <div ref={availRef} data-part="summary" className="flex items-center gap-2 h-6 -mt-1 min-w-0">
-        {controls(step, false)}
-        {/* `min-w-0` so a long message yields rather than pushing the cluster;
-            the input still points at it via `aria-describedby`, so the full
-            string reaches a screen reader whatever the pane's width. */}
-        {messageSlot && <div data-part="message" className="min-w-0 truncate">{messageSlot}</div>}
-      </div>
-      {/* The probes: steps 0–2 laid out at their natural width and never
-          painted. A zero-size clipping box holds them so they add no scroll
-          overflow to the pane. Step 3 needs no probe; it is the floor. */}
-      <div
-        aria-hidden
-        data-part="probe"
-        className="pointer-events-none absolute top-0 start-0 w-0 h-0 overflow-hidden"
-        style={{ visibility: "hidden" }}
-      >
-        {([0, 1, 2] as const).map((s) => (
-          <div key={s} ref={probeRefs[s]} className="flex items-center gap-2 h-6 w-max">
-            {controls(s, true)}
-          </div>
-        ))}
-      </div>
-
-      {/* The panel. Opened deliberately, so it may take its own height. */}
-      {open && (
+  const panel = open && (
         <div id={`${idPrefix}-langs`} data-part="panel" className="mt-1 space-y-1">
           {others.map((lang) => {
             const busy = working.includes(lang);
@@ -325,7 +317,76 @@ export function MultiLanguageField({
             );
           })}
         </div>
-      )}
+      );
+
+  if (chip)
+    return (
+      <div ref={rootRef} data-component="MultiLanguageField" data-state={open ? "open" : "closed"} className="relative">
+        {slot &&
+          createPortal(
+            <button
+              type="button"
+              data-part="toggle"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              aria-controls={`${idPrefix}-langs`}
+              aria-label={`${label} in other languages: ${summary}`}
+              title={summary}
+              className={`inline-flex items-center gap-1 h-4 px-1 rounded-md whitespace-nowrap text-meta tabular-nums
+                hover:bg-warm transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40 ${
+                  working.length ? "text-carbon-label" : "text-ink-tertiary hover:text-ink-secondary"
+                }`}
+            >
+              <Languages size={11} className="shrink-0" aria-hidden />
+              {shortSummary}
+              <ChevronRight size={10} className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
+            </button>,
+            slot,
+          )}
+        {/* The message's line, reserved whether or not there is one. */}
+        <div data-part="summary" className="flex items-center h-4 -mt-0.5 min-w-0">
+          {messageSlot && <div data-part="message" className="min-w-0 truncate">{messageSlot}</div>}
+        </div>
+        {panel}
+      </div>
+    );
+
+  return (
+    <div data-component="MultiLanguageField" data-step={step} data-state={open ? "open" : "closed"} className="relative">
+      {/* Summary row — always mounted, fixed height, whatever the panel does.
+          The two controls are ONE left-aligned cluster. They were `justify-between`
+          across the form's full width, which on a wide pane put a foot of empty
+          paper between a disclosure and the button that acts on it and read as
+          two unrelated controls at opposite ends of the field. Nothing here
+          belongs at the right margin: this row is a footnote to the box above
+          it, so it starts where that box starts and ends where it runs out of
+          words. `-mt-1` pulls it up under the message slot's reserved line —
+          it is part of the Title field, not a band between Title and Icon. */}
+      <div ref={availRef} data-part="summary" className="flex items-center gap-2 h-6 -mt-1 min-w-0">
+        {controls(step, false)}
+        {/* `min-w-0` so a long message yields rather than pushing the cluster;
+            the input still points at it via `aria-describedby`, so the full
+            string reaches a screen reader whatever the pane's width. */}
+        {messageSlot && <div data-part="message" className="min-w-0 truncate">{messageSlot}</div>}
+      </div>
+      {/* The probes: steps 0–2 laid out at their natural width and never
+          painted. A zero-size clipping box holds them so they add no scroll
+          overflow to the pane. Step 3 needs no probe; it is the floor. */}
+      <div
+        aria-hidden
+        data-part="probe"
+        className="pointer-events-none absolute top-0 start-0 w-0 h-0 overflow-hidden"
+        style={{ visibility: "hidden" }}
+      >
+        {([0, 1, 2] as const).map((s) => (
+          <div key={s} ref={probeRefs[s]} className="flex items-center gap-2 h-6 w-max">
+            {controls(s, true)}
+          </div>
+        ))}
+      </div>
+
+      {/* The panel. Opened deliberately, so it may take its own height. */}
+      {panel}
     </div>
   );
 }

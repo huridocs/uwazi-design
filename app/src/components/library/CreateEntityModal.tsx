@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { createScope, ScopeProvider } from "jotai-scope";
 import { FileText } from "lucide-react";
@@ -56,6 +56,11 @@ import { dragHasFiles } from "../../utils/pickFiles";
 const SCOPED = [...ENTITY_VIEW_ATOMS, overlayEntityBase, overlayStackBase, filtersDrawerBase, libraryPaneSideAtom];
 
 let nonce = 0;
+
+/** The form's width beside the document, as dragged, for the session. */
+const SPLIT_KEY = "create-entity:form-width";
+/** The least either pane keeps: 24rem. */
+const SPLIT_MIN = 384;
 
 /** Creating an entity: one modal the size of the viewport.
  *
@@ -252,6 +257,56 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
      this dialog, so the parent's bar says it: "Created Ana Ministerio · Undo",
      until the next save, a close or the Undo. The notification is recorded as
      always and is in the Beacon once the dialog closes. */
+  /* ── The split between the document and the form ── a handle on the
+     form's start edge. The width is the reader's for the session; each pane
+     keeps at least 24rem. Unset, the form takes its default share. */
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLDivElement | null>(null);
+  const [formW, setFormW] = useState<number | null>(() => {
+    const v = Number(sessionStorage.getItem(SPLIT_KEY));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  });
+  const [bounds, setBounds] = useState<{ min: number; max: number } | null>(null);
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (!row || !beside) return;
+    const measure = () => {
+      const rail = row.querySelector<HTMLElement>("[data-component=LayerRail]")?.getBoundingClientRect().width ?? 0;
+      const room = row.getBoundingClientRect().width - rail;
+      setBounds(room >= SPLIT_MIN * 2 ? { min: SPLIT_MIN, max: room - SPLIT_MIN } : null);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, [beside, parents.length]);
+  const clampW = (w: number) => (bounds ? Math.round(Math.min(bounds.max, Math.max(bounds.min, w))) : w);
+  const resize = (w: number) => {
+    const next = clampW(w);
+    setFormW(next);
+    sessionStorage.setItem(SPLIT_KEY, String(next));
+  };
+  const currentW = () => formRef.current?.getBoundingClientRect().width ?? 0;
+  const startDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!bounds) return;
+    e.preventDefault();
+    const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
+    const x0 = e.clientX;
+    const w0 = currentW();
+    const move = (ev: PointerEvent) => resize(w0 + (rtl ? ev.clientX - x0 : x0 - ev.clientX));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.removeProperty("cursor");
+      document.body.style.removeProperty("user-select");
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const shownW = beside && bounds && formW !== null ? clampW(formW) : null;
+
   const [templateSlot, setTemplateSlot] = useState<HTMLSpanElement | null>(null);
   const [lastSaved, setLastSaved] = useState<{ parentId: string; id: string; title: string; ref: string } | null>(null);
   const undoOp = useAtomValue(undoOpAtom);
@@ -426,7 +481,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
         panelProps={{ "data-layers": String(parents.length + 1) }}
       >
         {parents.map((p) => p.kind === "draft" && <WaitingDraft key={p.id} parent={p} />)}
-        <div className="bleed-flush flex-1 min-h-0 flex">
+        <div ref={rowRef} className="bleed-flush flex-1 min-h-0 flex">
           {parent && (
             <LayerRail
               label="Opened from"
@@ -464,12 +519,55 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
               {override && <DocumentViewer key={override.url} fileOverride={override} showMinimap={false} />}
             </div>
           )}
+          {beside && bounds && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Width of the form beside the document"
+              aria-valuemin={bounds.min}
+              aria-valuemax={bounds.max}
+              aria-valuenow={Math.round(shownW ?? currentW())}
+              tabIndex={0}
+              data-part="split-handle"
+              onPointerDown={startDrag}
+              onDoubleClick={() => {
+                setFormW(null);
+                sessionStorage.removeItem(SPLIT_KEY);
+              }}
+              onKeyDown={(e) => {
+                const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
+                const wider = rtl ? "ArrowRight" : "ArrowLeft";
+                const narrower = rtl ? "ArrowLeft" : "ArrowRight";
+                if (e.key === wider) resize(currentW() + 24);
+                else if (e.key === narrower) resize(currentW() - 24);
+                else if (e.key === "Home") resize(bounds.min);
+                else if (e.key === "End") resize(bounds.max);
+                else return;
+                e.preventDefault();
+              }}
+              title="Drag to resize. Double-click to reset."
+              className="group relative z-10 w-0 shrink-0 cursor-col-resize focus:outline-none"
+            >
+              {/* A 9px grip over the panes' shared border; the line shows on
+                  hover, while dragging and on keyboard focus. */}
+              <span className="absolute inset-y-0 -start-1 w-[9px] flex justify-center">
+                <span className="w-px h-full bg-border group-hover:w-[3px] group-hover:bg-ink-muted group-focus-visible:w-[3px] group-focus-visible:bg-carbon transition-[width,background-color]" />
+              </span>
+            </div>
+          )}
           <div
-            ref={setPaneEl}
+            ref={(el) => {
+              setPaneEl(el);
+              formRef.current = el;
+            }}
             data-gutter-host
             data-part="form"
+            // Undragged, the default share still leaves the document its 24rem.
+            style={shownW !== null ? { width: shownW } : beside && bounds ? { maxWidth: bounds.max, minWidth: bounds.min } : undefined}
             className={`gutter-host-main relative min-w-0 min-h-0 flex flex-col bg-paper overflow-clip ${
-              beside ? `${parent ? "w-[min(44rem,50%)] lg:w-[min(38rem,44%)]" : "w-[min(44rem,50%)]"} shrink-0 border-s border-border` : "flex-1"
+              beside
+                ? `${shownW !== null ? "" : parent ? "w-[min(44rem,50%)] lg:w-[min(38rem,44%)]" : "w-[min(44rem,50%)]"} shrink-0 ${bounds ? "" : "border-s border-border"}`
+                : "flex-1"
             }`}
           >
             <ModalHostProvider host={paneEl}>

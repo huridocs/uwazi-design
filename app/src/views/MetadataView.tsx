@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { Search, ClipboardCopy, ChevronDown, Pin } from "lucide-react";
+import { Search, ClipboardCopy, ChevronDown, Pin, Sparkles } from "lucide-react";
 import { AdaptiveSplitView } from "../components/layout/AdaptiveSplitView";
 import { MainTabs } from "../components/layout/MainTabs";
 import { DrawerTabs } from "../components/layout/DrawerTabs";
@@ -83,6 +83,7 @@ import { DRAWER_MIN_WIDTH } from "../hooks/useDrawerWidth";
 import { BAR_DANGER, BAR_GHOST, BAR_LEAD } from "../components/shared/warmButton";
 import { ConfirmDialog } from "../components/shared/ConfirmDialog";
 import { Hint } from "../components/shared/Hint";
+import { SectionLabel } from "../components/shared/SectionLabel";
 import { TemplateSelect } from "../components/shared/TemplateSelect";
 import { flashElement } from "../utils/flash";
 import { MediaFieldEditor } from "../components/metadata/MediaFieldEditor";
@@ -844,6 +845,14 @@ function EntityEditBody({
     ["numeric", "generatedid", "multidate", "daterange", "multidaterange", "link", "geolocation", "image"].includes(
       f.propertyType,
     );
+  /* In the two-column flow a value that is one short line takes one column:
+     a short text, a date, a number, a link, a generated id. A select does
+     too (`ThesaurusFieldEditor`). Long text, lists of values, a place, an
+     image, media and relationship fields span both. */
+  const takesHalf = (f: MetadataField) =>
+    f.propertyType
+      ? ["numeric", "link", "generatedid", "date", "text"].includes(f.propertyType)
+      : f.type === "text" || f.type === "date";
   const updateTyped = (id: string, patch: Partial<MetadataField>) => {
     setFieldsByLang(
       (prev) =>
@@ -1195,6 +1204,36 @@ function EntityEditBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on arrival only
   }, [beside]);
 
+  /* ── Auto-translate, for the form ── */
+  const [translateNonce, setTranslateNonce] = useState(0);
+  const translatable = [titles, ...fields.filter((f) => f.id === "description" || (!isTyped(f) && (f.type === "text" || f.type === "multiline"))).map((f) => valuesFor(f.id))].some(
+    (v) => !!v[language]?.trim() && LANGUAGES.some((l) => l !== language && !v[l]?.trim()),
+  );
+
+  /* ── Outline ── the form's fields in the order they are drawn (see
+     `FormOutline`). Inherited groups are not listed: they are not filled here. */
+  const outlineItems: OutlineItem[] = [
+    { id: "title", label: titleLabel, required: true, filled: !!title.trim() },
+    ...(draft ? [{ id: "files", label: "Files", required: false, filled: draftFiles.length > 0 }] : []),
+    { id: "description", label: "Description", required: required.has("description"), filled: fields.some((f) => f.id === "description" && hasValue(f)) },
+    ...editUnits.flatMap((u): OutlineItem[] =>
+      u.kind === "connection"
+        ? [{ id: u.def.key, label: u.def.title, required: requiredConnections.includes(u.def), filled: (connections[u.def.key] ?? u.def.entityIds).length > 0 }]
+        : u.kind === "scalar" || u.kind === "files"
+          ? [{ id: u.field.id, label: u.field.label, required: required.has(u.field.id), filled: u.kind === "files" ? !!u.field.items?.length : hasValue(u.field) }]
+          : [],
+    ),
+  ];
+  const jumpTo = (id: string) => {
+    const lane = bodyRef.current;
+    if (!lane) return;
+    const at = lane.querySelector<HTMLElement>(`[data-outline="${CSS.escape(id)}"]`) ?? document.getElementById(inputId(id));
+    if (!at) return;
+    at.scrollIntoView({ block: "center" });
+    const focusable = "textarea, input:not([type=hidden]), select, button, [tabindex]";
+    (at.matches(focusable) ? at : at.querySelector<HTMLElement>(focusable))?.focus({ preventScroll: true });
+  };
+
   /* ── Shortcuts ── inside the form: Cmd/Ctrl+Enter saves, and on a draft
      Cmd/Ctrl+Shift+Enter saves and opens the next one. No key outside it. */
   const barRef = useRef<HTMLDivElement>(null);
@@ -1225,14 +1264,15 @@ function EntityEditBody({
       <div
         ref={bodyRef}
         /* A `bleed` scroll lane; the fields sit on the host's gutter. */
-        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "" : "space-y-3"}`}
+        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-3"}`}
       >
-       <FormMeasure on={!!draft?.measure}>
+       <FormMeasure on={!!draft?.measure} outline={draft?.measure ? <FormOutline items={outlineItems} onJump={jumpTo} /> : null}>
         {/* A draft asks for its template first: it decides the fields. */}
         {draft && templateSection}
 
         {/* Title */}
         <EditSection
+          outline="title"
           label={`${titleLabel}*`}
           htmlFor={inputId("title")}
           listening={fillTarget?.fieldId === "title"}
@@ -1281,6 +1321,8 @@ function EntityEditBody({
             label={titleLabel}
             idPrefix={inputId("title")}
             languages={LANGUAGES}
+            chip
+            translateNonce={translateNonce}
             current={language}
             values={titles}
             machine={machineTitles}
@@ -1317,7 +1359,7 @@ function EntityEditBody({
         {/* A new entity's files, under its title: a PDF proposes the title.
             An existing entity manages its files on its Files tab. */}
         {draft && (
-          <EditSection label="Files">
+          <EditSection label="Files" outline="files">
             <DraftFilesSection
               files={draftFiles}
               onChange={setDraftFiles}
@@ -1334,6 +1376,7 @@ function EntityEditBody({
 
         {/* Description */}
         <EditSection
+          outline="description"
           label="Description"
           htmlFor={inputId("description")}
           listening={fillTarget?.fieldId === "description"}
@@ -1356,6 +1399,8 @@ function EntityEditBody({
             label="Description"
             idPrefix={inputId("description")}
             languages={LANGUAGES}
+            chip
+            translateNonce={translateNonce}
             current={language}
             values={valuesFor("description")}
             machine={machineFields["description"] ?? {}}
@@ -1376,14 +1421,14 @@ function EntityEditBody({
         {editUnits.map((unit) => {
           if (unit.kind === "country") {
             return (
-              <EditSection key="control:country" label="Country">
+              <EditSection key="control:country" label="Country" outline="control:country">
                 <CountryPicker />
               </EditSection>
             );
           }
           if (unit.kind === "geolocation") {
             return (
-              <EditSection key="control:geolocation" label="Geolocation">
+              <EditSection key="control:geolocation" label="Geolocation" outline="control:geolocation">
                 <div className="h-40 bg-warm rounded-md flex items-center justify-center overflow-hidden">
                   <span className="text-xs text-ink-tertiary">Map preview</span>
                 </div>
@@ -1482,6 +1527,7 @@ function EntityEditBody({
               listening={fillTarget?.fieldId === field.id}
               onStopListening={() => setFillTarget(null)}
               action={pinFor(field.id, field.label)}
+              span={takesHalf(field) ? "half" : undefined}
             >
               {typedEditor(field) ?? (field.type === "media" ? (
                 // Keyed per language: chapter titles are translated and the
@@ -1548,6 +1594,8 @@ function EntityEditBody({
                   label={field.label}
                   idPrefix={inputId(field.id)}
                   languages={LANGUAGES}
+                  chip
+                  translateNonce={translateNonce}
                   current={language}
                   values={valuesFor(field.id)}
                   machine={machineFields[field.id] ?? {}}
@@ -1614,7 +1662,29 @@ function EntityEditBody({
                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30`}
             >
               <ClipboardCopy size={13} className="text-ink-tertiary" aria-hidden />
-              <span className="hidden @[27rem]:inline">Copy from…</span>
+              <span className="hidden @[32rem]:inline">Copy from…</span>
+            </button>
+          )}
+        </Hint>
+
+        {/* One Auto-translate for the form (UX audit M18): every text field
+            fills its empty languages from the one being read. */}
+        <Hint text={translatable ? "Auto-translate" : "Nothing to translate: write a value first, or every language has one"} describe={!translatable}>
+          {(hint) => (
+            <button
+              {...hint}
+              type="button"
+              data-part="auto-translate-all"
+              onClick={() => translatable && setTranslateNonce((n) => n + 1)}
+              aria-disabled={!translatable || undefined}
+              aria-label="Auto-translate the empty languages"
+              className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap rounded-md transition-colors ${touch}
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${
+                  translatable ? `${BAR_GHOST} cursor-pointer` : "text-ink-muted cursor-default"
+                }`}
+            >
+              <Sparkles size={13} className={translatable ? "text-ink-tertiary" : ""} aria-hidden />
+              <span className="hidden @[40rem]:inline">Auto-translate</span>
             </button>
           )}
         </Hint>
@@ -1639,12 +1709,20 @@ function EntityEditBody({
           tabIndex={missingIds.length ? 0 : -1}
           aria-hidden={missingIds.length ? undefined : true}
           title={missingIds.length ? "Go to the next required field" : undefined}
-          className={`w-[6.25rem] shrink-0 h-6 text-end text-meta tabular-nums whitespace-nowrap rounded-md ${touch}
+          className={`w-[3rem] @[27rem]:w-[6.25rem] shrink-0 h-6 text-end text-meta tabular-nums whitespace-nowrap rounded-md ${touch}
             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30 ${
               missingIds.length ? "cursor-pointer hover:text-ink" : "pointer-events-none"
             } ${saveAttempted && missingIds.length ? "text-seal-label font-medium" : "text-ink-tertiary"}`}
         >
-          {missingIds.length ? `${missingIds.length} required left` : ""}
+          {/* A narrow bar (a phone) keeps the count and drops "required". */}
+          {missingIds.length ? (
+            <>
+              {missingIds.length}
+              <span className="hidden @[27rem]:inline"> required</span> left
+            </>
+          ) : (
+            ""
+          )}
         </button>
 
         <button
@@ -1707,12 +1785,78 @@ function EntityEditBody({
 /** The fields at the 40rem measure, centred: the Create entity modal's pane
  *  is wider than a form should be. Off, the children sit in the lane as they
  *  are. */
-function FormMeasure({ on, children }: { on: boolean; children: ReactNode }) {
+/** A new entity's form in a pane of any width (the Create entity modal).
+ *  The pane is the `form` container, and the form follows its width:
+ *  - under 64rem, one column at the 40rem measure, centred;
+ *  - from 64rem, up to 80rem wide, fields flowing in two columns
+ *    (`form-flow`, index.css): a field marked `data-span="half"` takes one,
+ *    every other spans both, in template order row by row. A half field
+ *    alone on its row grows to fill it, so a spanning field never leaves a
+ *    hole before it;
+ *  - from 80rem, the outline in a column at the inline end, which stays in
+ *    view while the form scrolls. */
+function FormMeasure({ on, outline, children }: { on: boolean; outline?: ReactNode; children: ReactNode }) {
   if (!on) return <>{children}</>;
   return (
-    <div data-measure className="mx-auto w-full max-w-[40rem] space-y-3 md:pt-2">
-      {children}
+    <div className="mx-auto w-full max-w-[40rem] @[64rem]/form:max-w-[80rem] @[80rem]/form:max-w-[96rem] flex items-start gap-8 md:pt-2">
+      {/* Not `data-measure`: that caps each child at 40rem, and here the
+          wrapper sets the measure for the width it is in. */}
+      <div data-part="form-flow" className="form-flow flex-1 min-w-0">
+        {children}
+      </div>
+      {outline && <div className="hidden @[80rem]/form:block sticky top-0 w-56 shrink-0 max-h-[calc(100dvh-11.5rem)] overflow-y-auto px-1.5 -mx-1.5">{outline}</div>}
     </div>
+  );
+}
+
+interface OutlineItem {
+  id: string;
+  label: string;
+  required: boolean;
+  filled: boolean;
+}
+
+/** The form's fields in template order: which are required, which hold a
+ *  value. A row jumps to its field and puts the focus in it. The filled mark
+ *  is a shape (a solid dot against a ring), with the state in words for a
+ *  screen reader; rows keep their size whatever the state. */
+function FormOutline({ items, onJump }: { items: OutlineItem[]; onJump: (id: string) => void }) {
+  const filled = items.filter((i) => i.filled).length;
+  return (
+    <nav data-component="FormOutline" aria-label="Fields of this entity">
+      <div className="flex items-baseline justify-between gap-2 pb-1.5">
+        <SectionLabel as="p">Fields</SectionLabel>
+        <span className="text-xs text-ink-tertiary tabular-nums">
+          {filled} of {items.length} filled
+        </span>
+      </div>
+      <ul className="space-y-px">
+        {items.map((i) => (
+          <li key={i.id}>
+            <button
+              type="button"
+              data-part="outline-item"
+              data-filled={i.filled}
+              onClick={() => onJump(i.id)}
+              className="w-full flex items-center gap-2 h-7 px-1.5 -mx-1.5 rounded-md text-start text-xs text-ink-secondary hover:bg-warm hover:text-ink transition-colors cursor-pointer
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-carbon/30"
+            >
+              <span
+                aria-hidden
+                className={`shrink-0 w-1.5 h-1.5 rounded-full ${i.filled ? "bg-ink-secondary" : "ring-1 ring-inset ring-ink-muted"}`}
+              />
+              <span className="min-w-0 truncate">
+                {i.label}
+                {i.required && <span aria-hidden>*</span>}
+              </span>
+              <span className="sr-only">
+                {i.required ? ", required" : ""}, {i.filled ? "filled" : "empty"}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -1751,7 +1895,14 @@ function EditSection({
   listening,
   onStopListening,
   chip,
+  span,
+  outline,
 }: {
+  /** In a form that flows in two columns (`form-flow`): this field takes one.
+   *  Left out, it spans both. */
+  span?: "half";
+  /** The field's id in the form's outline, for the jump to it. */
+  outline?: string;
   label: string;
   icon?: React.ReactNode;
   /** A quiet control at the end of the label row (e.g. "Add icon"). The row is
@@ -1769,7 +1920,7 @@ function EditSection({
   chip?: React.ReactNode;
 }) {
   return (
-    <div className="pin-host space-y-1.5">
+    <div data-span={span} data-outline={outline} className="pin-host space-y-1.5">
       {label && (
         // The form-label recipe, as in `settings/SettingsField.tsx`. `min-h-4`
         // matches the listening chip's `h-4`, so arming a field shifts nothing.
@@ -1782,7 +1933,12 @@ function EditSection({
             <ListeningChip label={label.replace(/\*$/, "")} onStop={onStopListening} />
           )}
           {!listening && chip}
-          {action && <span className="ms-auto">{action}</span>}
+          {/* The row's end: the field's languages chip (`MultiLanguageField`
+              draws it into the slot), then its action. */}
+          <span className="ms-auto flex items-center gap-2">
+            <span data-part="lang-slot" className="flex items-center" />
+            {action}
+          </span>
         </div>
       )}
       {children}
@@ -1854,6 +2010,7 @@ function ThesaurusFieldEditor({
   return (
     <EditSection
       label={requiredLabel(field.label, required)}
+      span={multiple ? undefined : "half"}
       action={
         <span className="inline-flex items-center gap-3">
           {!multiple && chosen.length > 0 && (
