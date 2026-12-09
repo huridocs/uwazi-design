@@ -181,9 +181,9 @@ the pane is wide enough.
 |---|---|---|---|
 | Record | chevron, template dot, title | `summary` (`entityData.title`) | `summary` alone |
 | Direction | ← or ↔ on a generic group's rows | `summary`: which row holds the type, and anchors | `summary` alone |
-| Template | the connected record's template | `summary` (`entityData.template`) plus the templates | `summary` alone |
+| Template | the connected record's template, in a group that mixes templates; a group whose header names its template gives this track to the title | `summary` (`entityData.template`) plus the templates | `summary` alone |
 | Type | the row's types, in a group that mixes types | `summary` (`template` on each member row) | `summary` alone |
-| Refs | "3 refs" where a record has more than one | `summary` | `summary` alone |
+| References | the count ("3") where a record has more than one; the last column | `summary` | `summary` alone |
 | Grouping (type, field, hub) | group and sub-group headers | `summary` plus the templates' field definitions | `summary` alone |
 | Properties | up to three card properties | the connected entities | one entity request per record, or a batched search |
 | When | the record's date; the link's period on Nepal | the date from the connected entities; the period has no field | as Properties; the period: none possible |

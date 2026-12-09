@@ -62,8 +62,11 @@ const TALL_REM = 50;
  * a narrowing pane drops the lowest-ranked column first. */
 type ColKey = "dir" | "type" | "template" | "props" | "when" | "status" | "sources" | "tag" | "refs" | "note";
 /** Left to right: what a connection and its record say (Uwazi stores
- *  these), then what only some collections add to a link. */
-const COL_ORDER: ColKey[] = ["dir", "template", "type", "props", "when", "tag", "refs", "status", "sources", "note"];
+ *  these), then what only some collections add to a link. The template is
+ *  next to the record: a list whose head names its template gives that track
+ *  to the record's title (UX audit M11). The reference count is last: its
+ *  heading, "References", runs on over the end track, which has none. */
+const COL_ORDER: ColKey[] = ["template", "dir", "type", "props", "when", "tag", "status", "sources", "note", "refs"];
 /** Kept longest first. The first five are what the narrow row prints, so a
  *  pane that crosses `COLUMNS_FROM` loses nothing. The template is late: the
  *  row's dot already says it. */
@@ -471,11 +474,22 @@ const LINE_GRID = "grid items-center gap-x-3 pe-1";
 /** The cells of a line, in the outline's column order: a cell per drawn
  *  column, empty where the line has nothing for it. A cell stays under its
  *  own heading, so every row's properties start at one x. */
-function ColCells({ cells, className = "", hidden }: { cells: Partial<Record<ColKey, ReactNode>>; className?: string; hidden?: boolean }) {
+function ColCells({
+  cells,
+  className = "",
+  hidden,
+  from = 0,
+}: {
+  cells: Partial<Record<ColKey, ReactNode>>;
+  className?: string;
+  hidden?: boolean;
+  /** Columns the line's first cell spans; their cells are not drawn. */
+  from?: number;
+}) {
   const { cols } = useEnv();
   return (
     <>
-      {cols!.keys.map((k) => (
+      {cols!.keys.slice(from).map((k) => (
         <span key={k} data-col={k} aria-hidden={hidden || undefined} className={`min-w-0 flex items-center ${className}`}>
           {cells[k]}
         </span>
@@ -483,6 +497,14 @@ function ColCells({ cells, className = "", hidden }: { cells: Partial<Record<Col
     </>
   );
 }
+
+/** The columns before the first of `filled`: a head line's name spans them
+ *  rather than truncating beside empty cells. All of them when the line
+ *  fills none. */
+const spanBefore = (keys: ColKey[], filled: ColKey[]) => {
+  const at = keys.findIndex((k) => filled.includes(k));
+  return at === -1 ? keys.length : at;
+};
 
 const CELL_TEXT = "min-w-0 truncate text-xs text-ink-tertiary";
 /** A title in its own direction (`dir="auto"`: a Latin title in Arabic
@@ -510,7 +532,7 @@ function ColumnHeader() {
     status: "Evidence",
     sources: "Sources",
     tag: cols!.tag,
-    refs: "Refs",
+    refs: "References",
     note: "Note",
   };
   return (
@@ -518,12 +540,16 @@ function ColumnHeader() {
       <SectionLabel as="span" className="ps-5">
         Record
       </SectionLabel>
-      {cols!.keys.map((k) => (
-        <SectionLabel key={k} as="span" className="truncate">
-          {label[k]}
-        </SectionLabel>
-      ))}
-      <span />
+      {cols!.keys.map((k, i) => {
+        // The last heading may use the end track (pin, delete), which has none.
+        const last = i === cols!.keys.length - 1;
+        return (
+          <SectionLabel key={k} as="span" className={`truncate ${last ? "col-span-2" : ""}`}>
+            {label[k]}
+          </SectionLabel>
+        );
+      })}
+      {cols!.keys.length === 0 && <span />}
     </div>
   );
 }
@@ -577,6 +603,8 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
   // One template for the whole group: the header says it, the rows do not.
   const only = group.subGroups ? undefined : getEntityType(oneTemplate.get(group.key) ?? "");
   const templates = !only && !group.subGroups;
+  // The name spans the columns up to the span and the evidence mix.
+  const headSpan = cols ? spanBefore(cols.keys, ["when", "status"]) : 0;
   const name = `${group.label}${group.context ? ` ${group.context}` : ""}`;
   const tip = [group.note, group.alsoMatched ? `Also matches: ${group.alsoMatched.join(", ")}` : undefined].filter(Boolean).join(". ");
   return (
@@ -607,7 +635,7 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
             style={{ gridTemplateColumns: cols.template }}
             className={`${LINE_GRID} h-8 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors`}
           >
-            <span className="min-w-0 flex items-center gap-2">
+            <span className="min-w-0 flex items-center gap-2" style={{ gridColumn: `1 / span ${headSpan + 1}` }}>
               <Chevron open={expanded} />
               <span className="min-w-0 flex items-baseline gap-2">
                 <span data-part="group-name" title={name} className="min-w-0 truncate text-sm font-semibold text-ink">
@@ -625,6 +653,7 @@ function GroupItem({ group, shape, first }: { group: OutlineGroup; shape: GroupS
             </span>
             <ColCells
               hidden
+              from={headSpan}
               className="text-meta text-ink-tertiary [&>[data-part=shape-end]]:ms-0"
               cells={{ when: <GroupShapeSpan shape={shape} />, status: <GroupShapeEnd shape={shape} direction={false} /> }}
             />
@@ -714,6 +743,7 @@ function SubGroupItem({
   const lang = useAtomValue(languageAtom);
   const color = getEntityType(sub.templateId)?.color;
   const span = useMemo(() => rowSpan(sub.rows, lang, dates), [sub.rows, lang, dates]);
+  const subSpan = cols ? spanBefore(cols.keys, ["when"]) : 0;
   return (
     <TreeItem
       itemKey={key}
@@ -730,13 +760,14 @@ function SubGroupItem({
             style={{ gridTemplateColumns: cols.template }}
             className={`${LINE_GRID} h-8 min-w-0 rounded-md cursor-pointer hover:bg-warm transition-colors`}
           >
-            <span className="min-w-0 flex items-center gap-2 ps-4">
+            <span className="min-w-0 flex items-center gap-2 ps-4" style={{ gridColumn: `1 / span ${subSpan + 1}` }}>
               <Chevron open={open} />
               <span aria-hidden className="w-2 h-2 rounded-[2px] shrink-0" style={{ backgroundColor: color ?? "var(--text-muted)" }} />
               <span className="min-w-0 truncate text-xs font-medium text-ink-secondary">{sub.label}</span>
               <span className="shrink-0 text-xs text-ink-tertiary tabular-nums">{sub.rows.length.toLocaleString()}</span>
             </span>
             <ColCells
+              from={subSpan}
               cells={{
                 when: span && (
                   <span data-part="subgroup-span" className="min-w-0 truncate text-meta text-ink-tertiary tabular-nums">
@@ -1076,6 +1107,8 @@ function RowItem({
   const props = useMemo(() => (cols?.has("props") && !together ? rowProps(row.entityId, lang).slice(0, ROW_PROPS) : []), [cols, together, row.entityId, lang]);
   const rowTypes = types ? typeNames(row.ownRefs.length ? row.ownRefs : row.refs, untyped).map((t) => t[0].toLocaleUpperCase() + t.slice(1)).join(", ") : "";
   const templateName = entity ? (getEntityType(entity.typeId)?.name ?? "") : "";
+  // A list whose head names its template: the title takes the Template track.
+  const recordSpan = !!cols && !templates && cols.keys[0] === "template" && via.length === 0;
   // The accessible name says what the line draws, cell by cell, in the
   // order it draws them: the column header is not read out.
   const drawn = (k: ColKey) => !cols || cols.has(k);
@@ -1175,7 +1208,7 @@ function RowItem({
               previewed || active ? "bg-parchment" : "hover:bg-parchment/60"
             } ${previewed ? PREVIEWED_RING : ""}`}
           >
-            <span className={`min-w-0 flex items-center gap-2 ${indent}`}>
+            <span className={`min-w-0 flex items-center gap-2 ${indent}`} style={recordSpan ? { gridColumn: "1 / span 2" } : undefined}>
               {lead}
             </span>
             {via.length > 0 && (
@@ -1187,6 +1220,7 @@ function RowItem({
             )}
             <span data-part="facts" className={via.length ? "hidden" : "contents"}>
               <ColCells
+                from={recordSpan ? 1 : 0}
                 cells={{
                   dir: ends && (
                     <span role="img" aria-label={ends} title={ends} data-part="other-end" className="text-xs text-ink-tertiary">
@@ -1228,7 +1262,7 @@ function RowItem({
                   tag: <FirstTag refs={row.ownRefs} />,
                   refs: n > 1 && (
                     <span dir="auto" className={`${CELL_TEXT} tabular-nums`} title={`${n} references`}>
-                      {n} refs
+                      {n}
                     </span>
                   ),
                   note: notes.length > 0 && (
