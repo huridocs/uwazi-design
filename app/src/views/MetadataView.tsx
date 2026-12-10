@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { Search, ClipboardCopy, ChevronDown, Pin, Sparkles, X } from "lucide-react";
+import { Search, ClipboardCopy, ChevronDown, Pencil, Pin, Sparkles, X } from "lucide-react";
 import { AdaptiveSplitView } from "../components/layout/AdaptiveSplitView";
 import { MainTabs } from "../components/layout/MainTabs";
 import { DrawerTabs } from "../components/layout/DrawerTabs";
@@ -200,12 +200,15 @@ function MetadataReadBody({
         className="bleed flex items-center gap-3 h-12 bg-paper shrink-0"
         style={{ borderTop: "1px solid var(--border-primary)" }}
       >
+        {/* "Edit metadata" beside the Relationships drawer's "Edit
+            relationships": on a desktop both bars show at once. A phone shows
+            one bar at a time. Both carry the pencil. */}
         <button
           onClick={onEdit}
           data-gutter-align="box"
-          className={`px-3 py-1.5 text-xs font-medium ${BAR_LEAD} rounded-md transition-colors cursor-pointer`}
+          className={`flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs font-medium ${BAR_LEAD} rounded-md transition-colors cursor-pointer`}
         >
-          Edit
+          <Pencil size={12} aria-hidden className="text-ink-tertiary" /> {mobile ? "Edit" : "Edit metadata"}
         </button>
         {/* Share, Permissions | Delete for this entity. Icon-only below 768px:
             with labels the bar overflows phone widths and pushes the sheet menu

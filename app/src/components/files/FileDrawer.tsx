@@ -174,7 +174,6 @@ export function FileDrawer({
             ) : (
               <FileDetailEditor
                 file={selectedFiles[0]}
-                onRequestDelete={(id) => onRequestDelete?.([id])}
                 onAddTranslation={onAddTranslation}
                 onFocusSibling={onFocusFile}
               />

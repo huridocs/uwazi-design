@@ -109,7 +109,8 @@ export function RelationshipsActionBar({ compact = false, menuSlot }: Relationsh
       data-gutter-align="box"
       className={`flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs font-medium ${BAR_GHOST} rounded-md transition-colors cursor-pointer`}
     >
-      <Pencil size={12} className="text-ink-tertiary" /> Edit
+      {/* "Edit relationships" beside the Metadata bar's "Edit metadata". */}
+      <Pencil size={12} aria-hidden className="text-ink-tertiary" /> {mobile ? "Edit" : "Edit relationships"}
     </button>
   );
 

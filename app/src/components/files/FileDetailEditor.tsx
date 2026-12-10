@@ -12,7 +12,6 @@ import {
   Eye,
   Pencil,
   Check,
-  Trash2,
 } from "lucide-react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { FileEntry, FileKind } from "../../data/files";
@@ -49,17 +48,16 @@ const knownLanguages = ["EN", "ES", "FR", "AR", "PT", "DE", "—"];
 
 interface FileDetailEditorProps {
   file: FileEntry;
-  onRequestDelete: (id: string) => void;
   onAddTranslation?: (groupId: string) => void;
   onFocusSibling?: (id: string) => void;
 }
 
 /** Drawer detail body for a single focused file. Every field is live-editable
  *  against `filesAtom`. The "Group" section also exposes promote/demote on
- *  the parent `DocumentGroup` and a chip row of sibling translations. */
+ *  the parent `DocumentGroup` and a chip row of sibling translations. Delete
+ *  is the drawer footer's, not this body's. */
 export function FileDetailEditor({
   file,
-  onRequestDelete,
   onAddTranslation,
   onFocusSibling,
 }: FileDetailEditorProps) {
@@ -346,16 +344,6 @@ export function FileDetailEditor({
           </div>
         </section>
       )}
-
-      <div data-part="footer" className="flex items-center justify-end pt-1">
-        <button
-          type="button"
-          onClick={() => onRequestDelete(file.id)}
-          className="flex items-center gap-1.5 px-2.5 py-1 text-meta font-medium text-seal-label rounded hover:bg-seal-tint transition-colors cursor-pointer"
-        >
-          <Trash2 size={12} aria-hidden /> Delete file
-        </button>
-      </div>
     </>
   );
 }

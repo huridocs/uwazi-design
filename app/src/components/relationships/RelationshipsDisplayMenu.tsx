@@ -1,7 +1,7 @@
 import { useEntityScopeId, useRelAtom, useRelAtomValue } from "../../hooks/useEntityScope";
 import { entityCorpusOf } from "../../data/entities";
 import { outlineInverseNamesDefault } from "./outlineContext";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAtomValue } from "jotai";
 import { SlidersHorizontal } from "lucide-react";
 import {
@@ -62,6 +62,20 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
   const sortOrder = chosenSort ?? defaultSortFor(view);
   const zoom = useAtomValue(relZoomAtom);
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // Escape closes it wherever focus is, as the Library's Display menu; a
+  // Select that closes its own list on Escape calls preventDefault first.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      setOpen(false);
+      if (document.activeElement === document.body || triggerRef.current?.parentElement?.contains(document.activeElement))
+        triggerRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   // The outline's incoming group names: the collection's default until the
   // reader picks.
   const [inverseChoice, setInverseChoice] = useRelAtom(relOutlineInverseNamesAtom);
@@ -101,6 +115,7 @@ export function RelationshipsDisplayMenu({ size = "md" }: { size?: "sm" | "md" }
   return (
     <div data-component="RelationshipsDisplayMenu" className="relative shrink-0">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-label="Display options"

@@ -314,7 +314,6 @@ function keptDraftNote(
     kind: "info",
     title: d.list ? "Upload kept as a draft" : "Batch entry kept as a draft",
     detail: `${held} stay for this session.${sending ? ` ${plural(sending, "file")} ${sending === 1 ? "keeps" : "keep"} uploading.` : ""}`,
-    note: d.list ? "Resume from Actions." : "Resume from the Create menu.",
     time,
     read,
     actions: [

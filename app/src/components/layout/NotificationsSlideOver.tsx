@@ -43,6 +43,7 @@ import { cancelCsvImport, runningCsvImportOfTask } from "../../atoms/csvImports"
 import { cancelRunOfTask } from "../../atoms/extraction";
 import { appendActivityAtom, scopeOfDomain } from "../../atoms/activityLog";
 import { ConfirmDialog } from "../shared/ConfirmDialog";
+import { BAR_GHOST } from "../shared/warmButton";
 import { CSV_CANCEL_CONFIRM, type CsvImport } from "../../data/imports";
 import type { Corpus } from "../../data/entityChanges";
 
@@ -301,14 +302,15 @@ export function NotificationsSlideOver({ rtl = false }: { rtl?: boolean }) {
         </div>
 
         {/* Footer */}
-        <footer data-part="footer" className="shrink-0 bleed border-t border-border py-3">
+        {/* A bar on the ladder: no edge, the one action ghost at the end. */}
+        <footer data-part="footer" className="shrink-0 bleed border-t border-border flex items-center justify-end h-12">
           <button
             type="button"
             onClick={() => setNotifications([])}
             data-part="clear-all"
+            data-gutter-align="box"
             disabled={notifications.length === 0}
-            className="w-full h-9 text-tab font-medium text-ink-secondary bg-paper border border-border rounded-md
-              hover:bg-warm transition-colors disabled:opacity-40 disabled:cursor-default"
+            className={`px-3 py-1.5 text-xs font-medium ${BAR_GHOST} rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default`}
           >
             Clear all
           </button>

@@ -199,12 +199,10 @@ export function CreateRelationshipModal() {
 
   if (!open) return null;
 
-  const headerTitle =
-    step === "new-entity"
-      ? t("System", "New entity")
-      : step === "relation"
-        ? t("System", "Choose relationship type")
-        : t("System", "Select target entity");
+  // Named after its trigger, "Create relationship"; the subtitle says the
+  // step. The new-entity step is its own action.
+  const headerTitle = step === "new-entity" ? t("System", "New entity") : t("System", "Create relationship");
+  const stepLine = step === "entity" ? t("System", "choose the entity") : step === "relation" ? t("System", "choose the relationship type") : null;
 
   // Back, then the step's commit. The entity step commits by picking a row,
   // so it has no footer.
@@ -253,10 +251,16 @@ export function CreateRelationshipModal() {
       onClose={handleClose}
       title={headerTitle}
       subtitle={
-        selection ? (
+        stepLine || selection ? (
           <>
-            {t("System", "From:")} “{selection.text.slice(0, 60)}
-            {selection.text.length > 60 ? "…" : ""}”
+            {stepLine}
+            {stepLine && selection ? " · " : ""}
+            {selection ? (
+              <>
+                {t("System", "from")} “{selection.text.slice(0, 60)}
+                {selection.text.length > 60 ? "…" : ""}”
+              </>
+            ) : null}
           </>
         ) : undefined
       }
@@ -281,7 +285,7 @@ export function CreateRelationshipModal() {
             part="create-entity"
             onClick={handleStartNewEntity}
             leading={<Plus size={13} aria-hidden className="text-ink-muted shrink-0" />}
-            title={t("System", "Create new entity from selection")}
+            title={selection ? t("System", "New entity from the selected text…") : t("System", "New entity…")}
             titleClassName="text-ink-secondary"
           />
 

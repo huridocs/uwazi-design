@@ -816,3 +816,15 @@ button:not(:disabled):not([aria-disabled="true"]) {
     flex-basis: calc(50% - 0.75rem);
   }
 }
+
+/* Phone inputs at 16px. iOS Safari zooms the page when a field under 16px
+   takes focus and does not zoom back. Below md every text field, text area
+   and select is `text-base`; `MODAL_INPUT` and the forms keep `text-sm` above
+   md. Unlayered, so it wins over the utilities a field carries. */
+@media (width < 48rem) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"]),
+  textarea,
+  select {
+    font-size: 1rem;
+  }
+}

@@ -75,6 +75,23 @@ const typeLabels: Record<FileEntry["type"], string> = {
   document: "Document",
 };
 
+/** How many characters of a file name stay at its end when it is cut. */
+const NAME_TAIL = 12;
+
+/** A file name cut in the middle: the start truncates and the end stays
+ *  (its suffix and extension), so two translations of one document, which
+ *  differ there, never read the same. One string to a screen reader. */
+function FileName({ name, part }: { name: string; part?: string }) {
+  const head = name.length > NAME_TAIL * 2 ? name.slice(0, -NAME_TAIL) : name;
+  const tail = head === name ? "" : name.slice(-NAME_TAIL);
+  return (
+    <span data-part={part} dir="ltr" title={name} className="min-w-0 flex text-sm font-medium text-ink">
+      <span className="truncate">{head}</span>
+      {tail && <span className="shrink-0 whitespace-pre">{tail}</span>}
+    </span>
+  );
+}
+
 export function FileTable({
   files,
   selectedIds,
@@ -254,7 +271,7 @@ export function FileTable({
               <Icon size={16} className="relative text-ink-muted shrink-0 mt-0.5" aria-hidden />
               <div data-part="content" className="relative flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1">
-                  <span data-part="title" className="text-sm font-medium text-ink truncate">{file.name}</span>
+                  <FileName name={file.name} part="title" />
                   {renderBadge(file)}
                 </div>
                 {/* Only the facts the file has, one separator between them: a
@@ -313,7 +330,7 @@ export function FileTable({
         return (
           <div className="flex items-center gap-2 min-w-0">
             <Icon size={14} className="text-ink-muted shrink-0" aria-hidden />
-            <span className="text-sm font-medium text-ink truncate">{file.name}</span>
+            <FileName name={file.name} />
             {renderBadge(file)}
           </div>
         );

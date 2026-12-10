@@ -48,11 +48,13 @@ export function AuthLayout({ component, children }: { component: string; childre
       className="h-full min-h-0 flex flex-col md:flex-row bg-paper overflow-y-auto md:overflow-hidden"
     >
       {/* The box has its size before the image arrives, so nothing moves when
-          it does; paper shows until then and the image fades in over it. */}
+          it does; paper shows until then and the image fades in over it.
+          Below md it is a strip of 8rem, so the fields start high enough to
+          stay above the keyboard. */}
       <div
         data-part="art"
         aria-hidden
-        className="relative shrink-0 h-[35dvh] min-h-48 md:h-auto md:w-1/2 lg:w-[56%] bg-paper overflow-hidden"
+        className="relative shrink-0 h-32 md:h-auto md:w-1/2 lg:w-[56%] bg-paper overflow-hidden"
       >
         <picture>
           <source type="image/avif" srcSet={loginArtSrcSet(art, "avif")} sizes="(min-width: 1024px) 56vw, (min-width: 768px) 50vw, 100vw" />

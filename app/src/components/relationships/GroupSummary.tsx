@@ -235,8 +235,10 @@ export function GroupShapeLine({
           title={`${shape.anchored === shape.total ? "All" : `${shape.anchored} of ${shape.total}`} anchored${
             shape.firstPage !== undefined ? `; first on page ${shape.firstPage}` : " in a recording"
           }`}
+          // Every reference anchored reads one step darker than some of
+          // them; both pass contrast (an opacity on the tertiary grey did not).
           className={`shrink-0 inline-flex items-center gap-0.5 tabular-nums whitespace-nowrap ${
-            shape.anchored === shape.total ? "" : "opacity-70"
+            shape.anchored === shape.total ? "text-ink-secondary" : ""
           }`}
         >
           {shape.firstPage !== undefined ? <FileText size={11} /> : <Play size={10} />}
