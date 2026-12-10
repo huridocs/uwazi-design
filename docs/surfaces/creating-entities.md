@@ -127,9 +127,14 @@ Part 5 (the Create menu, the modal and the grid).
     overlay layer is open above it, and the preview claims the key. On phones the preview is a
     sheet over the modal (`MobileOverlayStack` mounted in the modal's scope).
 - Entities created on the way are layers in the same modal (`draftParentsAtom`,
-  `components/shared/ModalLayers.tsx`). A relationship field's picker ends with "New Person
-  “typed title”" when no entity of the field's template has that title (`RelationshipFieldEditor`'s
-  `onCreate`); it opens a child draft with that title.
+  `components/shared/ModalLayers.tsx`). A relationship field's picker matches what is typed as
+  Batch entry's relationship cells do (`utils/titleMatch.ts`: case and accents folded, words in
+  any order, the exact title first). Each candidate shows its card line under the pill
+  (`entityCardLine`, the template's first two `showInCard` values, "Ecuador · Petitioner");
+  candidates with the same title add the created date, then a number (`homonymNotes`). The list
+  ends with "New Person “typed title”", read "New Person “typed title” anyway" when an entity of
+  the template matches the text (`RelationshipFieldEditor`'s `onCreate`); it opens a child draft
+  with that title.
   - A child's template is the one the field takes and cannot be changed: its header title is
     plain, with no control, and the form opens with the caption "Set by People involved, which
     takes Person entities." The parent's link handler refuses an entity of another template as
@@ -259,7 +264,7 @@ Part 5 (the Create menu, the modal and the grid).
     the run made incomplete ones; what else was created, rows left; Show them and Undo;
     `Notification.note` states Undo's scope) and one Activity log entry whose detail lists
     Source, Entities, Also created, Files, Undo's state and a "Rows not created" table. A later
-    run of the same draft joins the record while its Undo is the current one. Show them
+    run of the same draft joins the record while its Undo is on the stack. Show them
     (`showBatchAtom`) clears the Library's filters and ticks the batch's value in the Status
     facet ("Batch · 30 Nov, 14:32", key `batch:<id>` in `libraryStatusFiltersAtom`,
     `LibraryFilterState.batchIds`). Undo (the `uncreate` op with `batch`) also removes the
@@ -307,4 +312,9 @@ Part 5 (the Create menu, the modal and the grid).
   opens the new entity's form as a layer of the Create entity modal instead (above) and creates
   on its Save; without `onCreate` (the catalog) it creates at once as the dialog does. That picker
   lists the record's own collection with the session's changes (`corpusEntitiesAtom`). An `uncreate` Undo is refused once
-  an entity it created is edited, published (a patch) or linked (a reference at either end).
+  an entity it created is edited, published (a patch), deleted or linked (a reference at either end).
+- Undo is a stack keyed by ref (`undoStackAtom`, rules in `utils/undoStack.ts`, 20 deep): every
+  notification's Undo stays live until it is used or one of its entities is changed after it
+  (`undoConflicts`), so five children saved in a row keep five working Undos. An older Undo never
+  reverts a newer change: a later write to the same entity refuses it until that write is undone
+  too. `undoStatusAtom(ref)` gives a button its op, its conflict count and whether it ran.

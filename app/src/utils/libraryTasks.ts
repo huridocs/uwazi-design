@@ -1,6 +1,6 @@
 import type { useStore } from "jotai";
 import { tasksAtom, type Task } from "../atoms/notifications";
-import { recordRestoreUndoAtom, undoOpAtom, writeBulkChunkAtom } from "../atoms/entityChanges";
+import { recordRestoreUndoAtom, writeBulkChunkAtom } from "../atoms/entityChanges";
 import { notificationsAtom } from "../atoms/notifications";
 import type { BulkPlan } from "./bulkEdit";
 import type { Corpus } from "../data/entityChanges";
@@ -134,13 +134,11 @@ export function runBulkApply(
   ]);
   const entries: ReturnType<typeof writeBulkChunkAtom["write"]> = [];
   let done = 0;
-  // The undo in force when the task started. If another undoable change
-  // lands while it runs (a delete, a second task), THAT is the user's latest
-  // action: the task must not replace its undo when it finishes.
-  const undoAtStart = store.get(undoOpAtom);
+  // Undos are a stack: a change that lands while this runs keeps its own, and
+  // this one checks each entity against what it wrote, so it never reverts
+  // that change.
   const finish = (cancelled: boolean, failed?: unknown) => {
-    const superseded = store.get(undoOpAtom) !== undoAtStart;
-    const ref = entries.length && !superseded ? store.set(recordRestoreUndoAtom, { corpus, entries }) : null;
+    const ref = entries.length ? store.set(recordRestoreUndoAtom, { corpus, entries }) : null;
     const action = ref ? { label: "Undo", kind: "undo" as const, ref } : undefined;
     const n = entries.length;
     const title = `${n.toLocaleString()} ${n === 1 ? "entity" : "entities"} updated.`;
@@ -172,7 +170,7 @@ export function runBulkApply(
           kind: "warning",
           title: `Cancelled after ${done.toLocaleString()} of ${total.toLocaleString()} entities.`,
           detail: `${n.toLocaleString()} ${n === 1 ? "entity was" : "entities were"} changed before the cancel and keep the change.${
-            ref ? " Undo restores them." : superseded ? " A later change holds the undo." : ""
+            ref ? " Undo restores them." : ""
           }`,
           time: Date.now(),
           read: false,
@@ -186,9 +184,7 @@ export function runBulkApply(
       current: total,
       done: {
         title,
-        detail: ref
-          ? "Undo restores their previous values until your next bulk change or delete."
-          : "A change made while this ran holds the undo.",
+        detail: ref ? "Undo restores their previous values until one of them is changed again." : undefined,
         action,
       },
     });

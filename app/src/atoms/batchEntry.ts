@@ -13,7 +13,7 @@ import {
   newEntityId,
   patchEntitiesAtom,
   recordCreatedUndoAtom,
-  undoOpAtom,
+  undoStackAtom,
 } from "./entityChanges";
 import { bindStagedAtom, discardStagedAtom, pruneStagedAtom, resumeStagedAtom, stagedStatesAtom } from "./fileUploads";
 import { clearLibraryFiltersAtom, libraryStatusFiltersAtom, switchDataSourceAtom } from "./library";
@@ -58,8 +58,8 @@ import { foldLabel } from "../utils/createRules";
  *  become entities, with the related entities and thesaurus values they
  *  name, and leave the draft; rows to fix stay. A run is one batch record:
  *  one notification (Show them, Undo), one Activity log entry. A later run of
- *  the same draft joins that record while its Undo is still the current
- *  one. */
+ *  the same draft joins that record while its Undo is still on the
+ *  stack. */
 
 /* ── The draft ──────────────────────────────────────────────────────────── */
 
@@ -729,9 +729,9 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     return { ok: false, error: refused.size ? "the server refused every row" : "no row is ready" };
   }
 
-  // A later run joins the draft's batch while that batch's Undo is current.
-  const op = get(undoOpAtom);
-  const joined = d.batchId && op?.kind === "uncreate" && op.batch === d.batchId ? get(batchRecordsAtom).find((r) => r.id === d.batchId && !r.undone) : undefined;
+  // A later run joins the draft's batch while that batch's Undo is on the stack.
+  const onStack = !!d.batchId && get(undoStackAtom).some((o) => o.kind === "uncreate" && o.batch === d.batchId);
+  const joined = onStack ? get(batchRecordsAtom).find((r) => r.id === d.batchId && !r.undone) : undefined;
   const batchId = joined?.id ?? newBatchId();
   const out = set(commitRowsAtom, { corpus, language, typeName, go, valueOf, batchId, size: go.length, rows: d.rows });
   const { related, values, files } = out;
@@ -796,7 +796,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
           ? `${plural(n, "entity", "entities")} created`
           : `${plural(record.updated, "entity", "entities")} updated`,
       detail,
-      note: `Undo removes ${n === 1 && !record.related.length ? "it" : n ? "all of them" : "nothing"}. It works until one is edited, linked or published.${record.updated ? " Updated entities keep their new values." : ""}`,
+      note: `Undo removes ${n === 1 && !record.related.length ? "it" : n ? "all of them" : "nothing"}. It works until one is edited, linked, published or deleted.${record.updated ? " Updated entities keep their new values." : ""}`,
       time: Date.now(),
       read: false,
       actions: [

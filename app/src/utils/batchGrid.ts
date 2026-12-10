@@ -10,6 +10,8 @@ import type { PropertyDef } from "../data/templates/types";
 import { templateMirror } from "../data/templates/mirror";
 import { templateFields } from "./createEntity";
 import { fieldIssue, foldLabel, requiredNames, valueKindOf } from "./createRules";
+import { entityCardLine } from "./entityFields";
+import { homonymNotes, homonymText, nearLabels, rankByTitle, titleKey, type HomonymNote } from "./titleMatch";
 import { parseDateValue } from "./dateValue";
 import { blankRelationship } from "./templateProjection";
 import { withGeo, withLink, withRanges } from "./typedValues";
@@ -210,10 +212,12 @@ export interface GridLookups {
   file: (key: string) => StagedState | undefined;
 }
 
+/** `fold` and `words` are its title's `TitleKey`. */
 export interface GridTarget {
   id: string;
   title: string;
   fold: string;
+  words: string[];
   createdAt?: string;
 }
 
@@ -265,7 +269,7 @@ export function gridLookups({
     if (!hit) {
       hit = entities
         .filter((e) => e.typeId === typeId)
-        .map((e) => ({ id: e.id, title: e.title, fold: foldLabel(e.title), ...(e.createdAt ? { createdAt: e.createdAt } : {}) }));
+        .map((e) => ({ id: e.id, title: e.title, ...titleKey(e.title), ...(e.createdAt ? { createdAt: e.createdAt } : {}) }));
       targetCache.set(typeId, hit);
     }
     return hit;
@@ -355,26 +359,11 @@ export const splitValues = (v: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-/** Edit distance, capped: enough to rank "Merito" near "Méritos". */
-function distance(a: string, b: string): number {
-  if (Math.abs(a.length - b.length) > 4) return 99;
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++)
-    for (let j = 1; j <= b.length; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return d[a.length][b.length];
-}
-
-/** Up to three labels near `label`, nearest first. */
-function near(labels: { label: string; fold: string }[], label: string): string[] {
-  const q = foldLabel(label);
-  return labels
-    .map((v) => ({ label: v.label, score: v.fold.startsWith(q) || q.startsWith(v.fold) ? 0 : v.fold.includes(q) || q.includes(v.fold) ? 1 : distance(q, v.fold) }))
-    .filter((x) => x.score <= 3)
-    .sort((a, b) => a.score - b.score)
-    .slice(0, 3)
-    .map((x) => x.label);
+/** A twin's note after "Use the Person": ": Ecuador · Petitioner",
+ *  " created 2026-11-30", " (2)". */
+function twinPhrase(note: HomonymNote | undefined): string {
+  const text = homonymText(note);
+  return !text ? "" : note?.detail ? `: ${text}` : ` ${text}`;
 }
 
 const accepted = (row: BatchRow, colId: string, label: string) => !!row.asNew?.[colId]?.includes(foldLabel(label));
@@ -386,7 +375,8 @@ export interface RelationPart {
   text: string;
   id?: string;
   isNew?: boolean;
-  /** Entities whose title contains the text, when none is the text. */
+  /** Entities whose title the text matches (`titleMatch`), best first, when
+   *  none is the text. */
   close?: string[];
   closeCount?: number;
   near?: string[];
@@ -421,9 +411,9 @@ export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relatio
     }
     if (accepted(row, col.id, text)) return { text, isNew: true };
     const targets = L.targets(col.targetTypeId);
-    const close = targets.filter((t) => t.fold.includes(q));
+    const close = rankByTitle(titleKey(text), targets, (t) => t);
     if (close.length) return { text, close: close.slice(0, 3).map((t) => t.title), closeCount: close.length };
-    return { text, isNew: true, near: suggest ? near(targets.map((t) => ({ label: t.title, fold: t.fold })), text).slice(0, 1) : [] };
+    return { text, isNew: true, near: suggest ? nearLabels(targets.map((t) => ({ label: t.title, fold: t.fold })), text).slice(0, 1) : [] };
   });
 }
 
@@ -603,15 +593,20 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
     const target = L.typeName(col.targetTypeId);
     const twin = parts.find((p) => p.twins);
     if (twin) {
-      const dates = twin.twins!.map((t) => t.createdAt ?? "");
+      const notes = homonymNotes(
+        twin.twins!.map((t) => {
+          const e = L.entity(t.id);
+          return { id: t.id, detail: e ? entityCardLine(e, L.language) : undefined, createdAt: t.createdAt };
+        }),
+      );
       return {
         tint: "warn",
         blocks: true,
         missing: false,
         message: `${twin.twins!.length.toLocaleString()} ${target} are titled “${twin.text}”: choose one.`,
-        actions: twin.twins!.slice(0, 4).map((t, i) => ({
+        actions: twin.twins!.slice(0, 4).map((t) => ({
           kind: "pick" as const,
-          label: `Use the ${target}${t.createdAt ? ` created ${t.createdAt}` : ""}${dates.indexOf(t.createdAt ?? "") !== i ? ` (${i + 1})` : ""}`,
+          label: `Use the ${target}${twinPhrase(notes.get(t.id))}`,
           to: twin.text,
           id: t.id,
         })),
@@ -659,7 +654,7 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         missing: false,
         message: `“${bad}” is not a value of ${col.label}.`,
         actions: [
-          ...(suggest ? near(options.map((o) => ({ label: o.label, fold: foldLabel(o.label) })), bad) : []).map((s) => ({ kind: "use" as const, label: `Use “${s}”`, from: bad, to: s })),
+          ...(suggest ? nearLabels(options.map((o) => ({ label: o.label, fold: foldLabel(o.label) })), bad) : []).map((s) => ({ kind: "use" as const, label: `Use “${s}”`, from: bad, to: s })),
           // "�" is a character the file's reading lost: never a value.
           ...(t && !bad.includes("\uFFFD") ? [{ kind: "as-new" as const, label: `Add “${bad}” to ${t.name}`, to: bad, adds: true }] : []),
         ],

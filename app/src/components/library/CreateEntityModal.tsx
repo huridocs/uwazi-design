@@ -15,8 +15,7 @@ import {
   draftVersionAtom,
   recordCreatedUndoAtom,
   undoAtom,
-  undoConflictsAtom,
-  undoOpAtom,
+  undoStatusAtom,
   startDraftAtom,
   type DraftParent,
 } from "../../atoms/entityChanges";
@@ -324,8 +323,8 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
 
   const [templateRequest, setTemplateRequest] = useState({ typeId: "", nonce: 0 });
   const [lastSaved, setLastSaved] = useState<{ parentId: string; id: string; title: string; ref: string; undone?: boolean } | null>(null);
-  const undoOp = useAtomValue(undoOpAtom);
-  const undoConflicts = useAtomValue(undoConflictsAtom);
+  const savedRef = lastSaved?.ref;
+  const savedUndo = useAtomValue(useMemo(() => undoStatusAtom(savedRef), [savedRef]));
   const undo = useSetAtom(undoAtom);
   const cancelUploadsOf = useSetAtom(cancelUploadsOfAtom);
 
@@ -360,7 +359,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   /** Save the draft: it joins the library, its files join the upload queue
    *  as its own, and the Beacon gets "Created <title>" with Undo (and Open,
    *  when no layer is left to lose). Undo takes the entity back out until it
-   *  is edited, linked or published; the files' own patch is its baseline. */
+   *  is edited, linked, published or deleted; the files' own patch is its baseline. */
   const createFromDraft = (result: EditResult, after = "") => {
     const corpus = entityCorpusOf(draftId);
     const title = result.titles[language]?.trim() || Object.values(result.titles).find((t) => t.trim())?.trim() || "Untitled";
@@ -425,7 +424,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   };
 
   const said = lastSaved?.parentId === draftId ? lastSaved : null;
-  const canUndo = !!said && !said.undone && undoOp?.ref === said.ref && undoConflicts === 0;
+  const canUndo = !!said && !said.undone && !!savedUndo.op && savedUndo.conflicts === 0;
   const savedStatus = said ? (
     <>
       {/* In a bar too narrow for the sentence (a phone) Undo stands alone;

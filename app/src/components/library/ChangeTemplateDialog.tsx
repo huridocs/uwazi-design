@@ -63,7 +63,7 @@ export function ChangeTemplateDialog({
           id: `n-${ref}`,
           kind: "success",
           title: note,
-          detail: "Undo restores their template and values until your next bulk change or delete.",
+          detail: "Undo restores their template and values until one of them is changed again.",
           time: Date.now(),
           read: false,
           action: { label: "Undo", kind: "undo", ref },
@@ -181,7 +181,7 @@ export function ChangeTemplateDialog({
             <AlertTriangle size={13} className="text-warning shrink-0" aria-hidden />
             {plan!.dropValues.toLocaleString()} values on {plan!.dropEntities.toLocaleString()}{" "}
             {plan!.dropEntities === 1 ? "entity" : "entities"} will be deleted.{" "}
-            {"Undo restores"} them until your next bulk change.
+            {"Undo restores"} them until one of the entities is changed again.
           </>
         )}
       </p>

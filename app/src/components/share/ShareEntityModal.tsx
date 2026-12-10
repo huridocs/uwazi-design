@@ -225,7 +225,7 @@ export function ShareEntityModal({ open, onClose, ids: idsProp, initialFocus = "
           id: `n-${ref}`,
           kind: "success",
           title: `Sharing updated on ${n.toLocaleString()} entities.`,
-          detail: "Undo restores their previous access until your next bulk change or delete.",
+          detail: "Undo restores their previous access until one of them is changed again.",
           time: Date.now(),
           read: false,
           action: { label: "Undo", kind: "undo", ref },

@@ -58,7 +58,7 @@ export function EntityBarActions({
           id: `n-${ref}`,
           kind: "success",
           title: `“${title}” deleted.`,
-          detail: "Undo restores it until your next delete or bulk change.",
+          detail: "Undo restores it.",
           time: Date.now(),
           read: false,
           action: { label: "Undo", kind: "undo", ref },
@@ -117,7 +117,7 @@ export function EntityBarActions({
       <ConfirmDialog
         open={dialog === "delete"}
         title={`Delete “${title}”?`}
-        message="Undo restores it until your next delete or bulk change."
+        message="Undo restores it."
         confirmLabel="Delete"
         variant="danger"
         onConfirm={doDelete}

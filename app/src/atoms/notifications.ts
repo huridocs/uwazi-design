@@ -36,7 +36,7 @@ export interface Notification {
    *  Read in place of `action`. */
   actions?: NotificationAction[];
   /** One quiet line under the detail: an action's scope ("Undo removes all
-   *  of them. It works until one is edited, linked or published."). */
+   *  of them. It works until one is edited, linked, published or deleted."). */
   note?: string;
 }
 

@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { X, Plus, Search, PenLine, Link2, Info } from "lucide-react";
 import { languageAtom } from "../../atoms/language";
 import { corpusEntitiesAtom } from "../../atoms/dataSource";
-import { entityCorpusOf, getEntity, getEntityType } from "../../data/entities";
+import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../../data/entities";
+import { entityCardLine } from "../../utils/entityFields";
+import { foldLabel, homonymNotes, homonymText, rankByTitle, titleKey } from "../../utils/titleMatch";
 import { entityMetadataAtom, makeEntityPropReader } from "../../atoms/entityMetadata";
 import { EntityPill } from "../shared/EntityPill";
 import { InheritedValueTag, MissingValue } from "./InheritedValue";
@@ -70,18 +72,43 @@ export function RelationshipFieldEditor({
   const titleId = useId();
   const entityHeader = getEntityType(targetTypeId)?.name ?? "Entity";
 
-  const candidates = allEntities.filter(
-    (e) => e.typeId === targetTypeId && !entityIds.includes(e.id) && e.title.toLowerCase().includes(query.toLowerCase()),
+  // The template's entities, titles keyed once per list (the session's
+  // changes give a new list).
+  const targets = useMemo(
+    () => allEntities.filter((e) => e.typeId === targetTypeId).map((e) => ({ entity: e, key: titleKey(e.title) })),
+    [allEntities, targetTypeId],
   );
-
-  // A title that names no entity of the template can be created here, as the
-  // Relationships tab's dialog does (UX audit M8). With `onCreate` its form
-  // opens over this one; without, it is one entity through `createEntityAtom`,
-  // with its Undo in the Beacon, added to the field at once.
   const typed = query.trim();
-  const exact = typed
-    ? allEntities.some((e) => e.typeId === targetTypeId && e.title.trim().toLowerCase() === typed.toLowerCase())
-    : true;
+  // Matched as Batch entry matches (`utils/titleMatch.ts`): accents and case
+  // folded, words in any order, the exact title first. Empty: every one.
+  const matched = useMemo(() => (typed ? rankByTitle(typed, targets, (t) => t.key) : targets), [typed, targets]);
+  const candidates = useMemo(() => matched.filter((t) => !entityIds.includes(t.entity.id)).map((t) => t.entity), [matched, entityIds]);
+  // A second line per candidate: its card line, and where several share a
+  // title, what tells them apart. Read only while the picker is open.
+  const notes = useMemo(() => {
+    const out = new Map<string, string>();
+    if (!adding) return out;
+    const byFold = new Map<string, Entity[]>();
+    for (const e of candidates) {
+      const fold = foldLabel(e.title);
+      const group = byFold.get(fold);
+      if (group) group.push(e);
+      else byFold.set(fold, [e]);
+    }
+    for (const group of byFold.values()) {
+      const lines = group.map((e) => ({ id: e.id, detail: entityCardLine(e, lang) || undefined, createdAt: e.createdAt }));
+      if (group.length === 1) out.set(group[0].id, lines[0].detail ?? "");
+      else for (const [id, note] of homonymNotes(lines)) out.set(id, homonymText(note));
+    }
+    return out;
+  }, [adding, candidates, lang]);
+
+  // Any title can be created here, as the Relationships tab's dialog does
+  // (UX audit M8): last in the list, and "anyway" when the template already
+  // holds an entity the text matches, connected or not. With `onCreate` its
+  // form opens over this one; without, it is one entity through
+  // `createEntityAtom`, with its Undo in the Beacon, added to the field at once.
+  const anyway = matched.length > 0;
   const createAndAdd = () => {
     if (onCreate) {
       setQuery("");
@@ -100,7 +127,7 @@ export function RelationshipFieldEditor({
         id: `n-create-${Date.now()}`,
         kind: "success",
         title: `Created “${typed}” as ${entityHeader}.`,
-        detail: "Undo removes it until it is edited, linked or published.",
+        detail: "Undo removes it until it is edited, linked, published or deleted.",
         time: Date.now(),
         read: false,
         action: { label: "Undo", kind: "undo" as const, ref },
@@ -258,22 +285,30 @@ export function RelationshipFieldEditor({
             <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none" />
           </div>
           <div className="max-h-[11.25rem] overflow-auto">
-            {candidates.length === 0 && exact ? (
+            {candidates.length === 0 && !typed ? (
               <div className="px-3 py-2 text-xs text-ink-tertiary">No matching entities.</div>
             ) : (
-              candidates.map((e) => (
-                <button
-                  type="button"
-                  key={e.id}
-                  data-part="candidate"
-                  onClick={() => add(e.id)}
-                  className="flex items-center gap-2 w-full px-3 py-2 text-start hover:bg-warm transition-colors"
-                >
-                  <EntityPill typeId={e.typeId} label={e.title} />
-                </button>
-              ))
+              candidates.map((e) => {
+                const note = notes.get(e.id);
+                return (
+                  <button
+                    type="button"
+                    key={e.id}
+                    data-part="candidate"
+                    onClick={() => add(e.id)}
+                    className="flex flex-col items-start gap-0.5 w-full px-3 py-2 text-start hover:bg-warm transition-colors"
+                  >
+                    <EntityPill typeId={e.typeId} label={e.title} />
+                    {note && (
+                      <span data-part="candidate-note" className="max-w-full truncate text-xs text-ink-tertiary">
+                        {note}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
             )}
-            {!exact && (
+            {typed && (
               <button
                 type="button"
                 data-part="create"
@@ -283,6 +318,7 @@ export function RelationshipFieldEditor({
                 <Plus size={13} className="shrink-0 text-ink-tertiary" aria-hidden />
                 <span className="min-w-0 truncate">
                   New {entityHeader} <span className="font-medium text-ink">“{typed}”</span>
+                  {anyway && " anyway"}
                 </span>
               </button>
             )}

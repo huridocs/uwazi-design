@@ -1,5 +1,6 @@
 import { batchRecordsAtom, showBatchAtom, type BatchLogDetail } from "../../../atoms/batchEntry";
-import { undoConflictsAtom, undoOpAtom } from "../../../atoms/entityChanges";
+import { undoStackAtom, undoStatusAtom } from "../../../atoms/entityChanges";
+import { UNDO_DEPTH } from "../../../utils/undoStack";
 import { WARM_BUTTON } from "../../shared/warmButton";
 import { Fragment, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
@@ -473,18 +474,18 @@ export function ActivityLogPage() {
  *  added, its files, and where its Undo stands now. */
 function BatchLogRows({ detail }: { detail: BatchLogDetail }) {
   const record = useAtomValue(batchRecordsAtom).find((r) => r.id === detail.id);
-  const op = useAtomValue(undoOpAtom);
-  const conflicts = useAtomValue(undoConflictsAtom);
-  const current = op?.kind === "uncreate" && op.batch === detail.id;
+  const ref = useAtomValue(undoStackAtom).find((o) => o.kind === "uncreate" && o.batch === detail.id)?.ref;
+  const { op, conflicts } = useAtomValue(useMemo(() => undoStatusAtom(ref), [ref]));
+  const current = !!op;
   const undo = !record
     ? "Not available: the batch is from an earlier visit."
     : record.undone
       ? `Used ${formatLogTime(record.undone)}.`
       : !current
-        ? "Ended: a later change replaced it."
+        ? `Ended: only the last ${UNDO_DEPTH} changes can be undone.`
         : conflicts > 0
-          ? `Ended: ${conflicts.toLocaleString()} of its entities ${conflicts === 1 ? "was" : "were"} edited, linked or published.`
-          : "Available until an entity in the batch is edited, linked or published.";
+          ? `Ended: ${conflicts.toLocaleString()} of its entities ${conflicts === 1 ? "was" : "were"} edited, linked, published or deleted.`
+          : "Available until an entity in the batch is edited, linked, published or deleted.";
   const rows: [string, string][] = [
     ["Source", detail.source],
     ["Entities", detail.entities],

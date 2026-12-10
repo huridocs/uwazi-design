@@ -1,0 +1,94 @@
+// node --test scripts/check-undo-stack.ts
+// The undo stack's rules (src/utils/undoStack.ts) on small fixtures: every
+// Undo stays live until used or until a later write touches its entities, and
+// an older Undo never reverts a newer change.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { UNDO_DEPTH, dropUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp, type UndoWorld } from "../src/utils/undoStack.ts";
+import type { CorpusOverlay, EntityRecord } from "../src/data/entityChanges.ts";
+
+const rec = (id: string, links: string[] = []): EntityRecord =>
+  ({
+    id,
+    typeId: "person",
+    metadata: links.length
+      ? { EN: [{ id: "people", label: "People", type: "relationship", relationType: "r", targetTypeId: "person", connectedEntityIds: links }] }
+      : {},
+  }) as unknown as EntityRecord;
+const layer = (over: Partial<CorpusOverlay> = {}): CorpusOverlay => ({ created: [], patched: {}, records: {}, deleted: [], ...over });
+const world = (l: CorpusOverlay, references: UndoWorld["references"] = []): UndoWorld => ({ layer: l, references, access: {} });
+const del = (ref: string): UndoOp => ({ ref, kind: "undelete", corpus: "mock", ids: ["x"] });
+
+test("the stack keeps every op until the depth, newest last", () => {
+  let stack: UndoOp[] = [];
+  for (let i = 1; i <= UNDO_DEPTH + 3; i++) stack = pushUndo(stack, del(`u${i}`));
+  assert.equal(stack.length, UNDO_DEPTH);
+  assert.equal(stack[0].ref, "u4");
+  assert.equal(stack.at(-1)!.ref, `u${UNDO_DEPTH + 3}`);
+  assert.equal(undoOpOf(stack, "u3"), null);
+  assert.equal(undoOpOf(stack, "u4")?.ref, "u4");
+});
+
+test("pushing a ref already on the stack replaces it and moves it on top", () => {
+  const stack = pushUndo(pushUndo(pushUndo([], del("a")), del("b")), { ...del("a"), ids: ["y"] });
+  assert.deepEqual(stack.map((o) => o.ref), ["b", "a"]);
+  assert.deepEqual((stack[1] as Extract<UndoOp, { kind: "undelete" }>).ids, ["y"]);
+});
+
+test("dropping one op leaves the others, older and newer", () => {
+  const stack = [del("a"), del("b"), del("c")];
+  assert.deepEqual(dropUndo(stack, "b").map((o) => o.ref), ["a", "c"]);
+  assert.equal(undoOpOf(stack, undefined), null);
+});
+
+test("two edits of different entities are both live", () => {
+  const r1 = rec("x");
+  const r2 = rec("y");
+  const p1 = {};
+  const p2 = {};
+  const l = layer({ records: { x: r1, y: r2 }, patched: { x: p1, y: p2 } });
+  const a: UndoOp = { ref: "a", kind: "restore", corpus: "mock", entries: [{ id: "x", wrote: r1, wrotePatch: p1 }] };
+  const b: UndoOp = { ref: "b", kind: "restore", corpus: "mock", entries: [{ id: "y", wrote: r2, wrotePatch: p2 }] };
+  assert.equal(undoConflicts(a, world(l)), 0);
+  assert.equal(undoConflicts(b, world(l)), 0);
+});
+
+test("an older edit of an entity edited again is refused until the newer is undone", () => {
+  const r0 = rec("x");
+  const r1 = rec("x");
+  const r2 = rec("x");
+  const p1 = { title: "One" };
+  const p2 = { title: "Two" };
+  const a: UndoOp = { ref: "a", kind: "restore", corpus: "mock", entries: [{ id: "x", record: r0, wrote: r1, wrotePatch: p1 }] };
+  const b: UndoOp = { ref: "b", kind: "restore", corpus: "mock", entries: [{ id: "x", record: r1, patch: p1, wrote: r2, wrotePatch: p2 }] };
+  const after = layer({ records: { x: r2 }, patched: { x: p2 } });
+  assert.equal(undoConflicts(a, world(after)), 1, "the older undo would revert the newer edit");
+  assert.equal(undoConflicts(b, world(after)), 0);
+  // Undo b as undoAtom does: its record back, its patch back as a NEW object.
+  const undone = layer({ records: { x: r1 }, patched: { x: { ...p1 } } });
+  assert.equal(undoConflicts(a, world(undone)), 0, "live again once the newer edit is undone");
+});
+
+test("a created entity's undo holds while untouched and ends when edited, deleted or linked", () => {
+  const op: UndoOp = { ref: "c", kind: "uncreate", corpus: "mock", ids: ["n"], baseline: { n: undefined } };
+  assert.equal(undoConflicts(op, world(layer({ records: { n: rec("n") } }))), 0);
+  // An empty patch written back by another undo is no edit.
+  assert.equal(undoConflicts(op, world(layer({ patched: { n: {} } }))), 0);
+  assert.equal(undoConflicts(op, world(layer({ patched: { n: { title: "Renamed" } } }))), 1, "edited");
+  assert.equal(undoConflicts(op, world(layer({ deleted: ["n"] }))), 1, "deleted after");
+  assert.equal(undoConflicts(op, world(layer({ records: { other: rec("other", ["n"]) } }))), 1, "linked from a field");
+  assert.equal(undoConflicts(op, world(layer(), [{ id: "r1", sourceEntityId: "e1", targetEntityId: "n" }])), 1, "linked by a reference");
+  // The reference the creating flow wrote itself does not hold it back.
+  assert.equal(undoConflicts({ ...op, ownRefIds: ["r1"] }, world(layer(), [{ id: "r1", sourceEntityId: "e1", targetEntityId: "n" }])), 0);
+});
+
+test("a restore of a deleted entity is refused", () => {
+  const r1 = rec("x");
+  const p1 = {};
+  const op: UndoOp = { ref: "a", kind: "restore", corpus: "mock", entries: [{ id: "x", wrote: r1, wrotePatch: p1 }] };
+  assert.equal(undoConflicts(op, world(layer({ records: { x: r1 }, patched: { x: p1 }, deleted: ["x"] }))), 1);
+});
+
+test("a delete's undo never conflicts", () => {
+  assert.equal(undoConflicts(del("d"), world(layer({ deleted: ["x"], patched: { x: { title: "?" } } }))), 0);
+});

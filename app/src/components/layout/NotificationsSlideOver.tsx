@@ -1,5 +1,5 @@
 import { batchDraftsAtom, batchRecordsAtom, batchUndoneAtom, discardBatchAtom, resumeBatchAtom, showBatchAtom, showBatchIncompleteAtom } from "../../atoms/batchEntry";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
   X,
@@ -24,7 +24,8 @@ import {
   type NotificationKind,
   type NotificationAction,
 } from "../../atoms/notifications";
-import { undoAtom, undoConflictsAtom, undoOpAtom, undoneRefsAtom } from "../../atoms/entityChanges";
+import { undoAtom, undoStatusAtom } from "../../atoms/entityChanges";
+import { UNDO_DEPTH } from "../../utils/undoStack";
 import { requestSettingsUndoAtom, settingsUndoAtom } from "../../atoms/settingsUndo";
 import { UwaziLoader } from "../shared/UwaziLoader";
 import { Hint } from "../shared/Hint";
@@ -644,14 +645,12 @@ function UploadsAction({ action }: { action: NotificationAction }) {
 }
 
 function UndoAction({ action }: { action: NotificationAction }) {
-  const op = useAtomValue(undoOpAtom);
-  const conflicts = useAtomValue(undoConflictsAtom);
-  const undone = useAtomValue(undoneRefsAtom).includes(action.ref ?? "");
+  const { op, conflicts, undone } = useAtomValue(useMemo(() => undoStatusAtom(action.ref), [action.ref]));
   const undoEntities = useSetAtom(undoAtom);
   const settingsOp = useAtomValue(settingsUndoAtom);
   const undoSettings = useSetAtom(requestSettingsUndoAtom);
   const settings = action.kind === "settings-undo";
-  const current = settings ? settingsOp?.ref === action.ref : op?.ref === action.ref;
+  const current = settings ? settingsOp?.ref === action.ref : !!op;
   const live = current && (settings || conflicts === 0);
   const store = useStore();
   const cancelUploadsOf = useSetAtom(cancelUploadsOfAtom);
@@ -676,9 +675,9 @@ function UndoAction({ action }: { action: NotificationAction }) {
     : undone
       ? "Already undone"
       : !current
-      ? "A later change replaced this undo"
+      ? `Only the last ${UNDO_DEPTH} changes can be undone`
       : op?.kind === "uncreate"
-        ? `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} edited, linked or published since`
+        ? `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} edited, linked, published or deleted since`
         : `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} changed since; undoing would overwrite that`;
   return (
     <Hint text={live ? action.label : reason} describe={!live}>

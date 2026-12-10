@@ -324,7 +324,7 @@ export const importFinishAtom = atom(null, (get, set, { id, outcome }: { id: str
         ]
           .filter(Boolean)
           .join(" "),
-        note: ref ? `Undo removes ${p.created.length === 1 ? "it" : "all of them"}. It works until one is edited, linked or published.${p.updated.length ? " Updated entities keep their new values." : ""}` : undefined,
+        note: ref ? `Undo removes ${p.created.length === 1 ? "it" : "all of them"}. It works until one is edited, linked, published or deleted.${p.updated.length ? " Updated entities keep their new values." : ""}` : undefined,
         time: Date.now(),
         read: false,
         actions: [{ label: "Show them", kind: "batch-show" as const, ref: p.batchId }, ...(p.incomplete ? [{ label: "Show incomplete", kind: "batch-show-incomplete" as const, ref: p.batchId }] : []), ...(ref ? [{ label: "Undo", kind: "undo" as const, ref }] : [])],

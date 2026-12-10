@@ -158,7 +158,7 @@ export function BulkEditBody({
         id: `n-${ref}`,
         kind: "success",
         title: `${touched.toLocaleString()} ${touched === 1 ? "entity" : "entities"} updated.`,
-        detail: "Undo restores their previous values until your next bulk change or delete.",
+        detail: "Undo restores their previous values until one of them is changed again.",
         time: Date.now(),
         read: false,
         action: { label: "Undo", kind: "undo", ref },

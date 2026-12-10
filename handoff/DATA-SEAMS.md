@@ -526,7 +526,7 @@ nothing. A "Created by me" value (the entity's `user`) is not designed.
 | `title__xx` columns for other languages are not kept | per-language titles | an entity has one title in the prototype |
 | Properties without a grid column (multidate, media, read-only relationships) cannot be imported; their column is left out with the reason | imported | the grid has no editor for them yet |
 | The mapping is remembered per template (localStorage) and can be dropped | headers must match property names | a repeated import of the same spreadsheet maps itself |
-| Updated entities are not taken back by Undo | no Undo | Undo is one level and creation-only |
+| Updated entities are not taken back by Undo | no Undo | a run's Undo is creation-only |
 | The stop rules (500 failed, 25 in a row, 60% of the first 50) are implemented, but the mapping step does not warn that an import would stop | same rules, no warning | open |
 
 Prototype-only, don't port as spec: the job's rows live in memory, so a

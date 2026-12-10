@@ -19,6 +19,7 @@ import {
 } from "./batchGrid";
 import { templateFields } from "./createEntity";
 import { foldLabel, valueKindOf } from "./createRules";
+import { titleKey, titleMatch } from "./titleMatch";
 import { csvText, decodeCsv, garbled, looksBinary, openZip, parseCsv, type ParsedCsv, type ZipArchive } from "./csvParse";
 import { parseDateValue } from "./dateValue";
 import type { MetadataField } from "../data/metadata";
@@ -562,9 +563,10 @@ export function analyseImport({
       }
       if (col.kind === "relation" && v) {
         for (const x of relationTitles(row, col.id, v)) {
-          const same = L.titled(col.targetTypeId, foldLabel(x)).length;
+          const key = titleKey(x);
+          const same = L.titled(col.targetTypeId, key.fold).length;
           if (same > 1) twins.add(x);
-          else if (!same && L.targets(col.targetTypeId).some((t) => t.fold.includes(foldLabel(x)))) ambiguous.add(x);
+          else if (!same && L.targets(col.targetTypeId).some((t) => titleMatch(key, t) !== null)) ambiguous.add(x);
         }
         return;
       }

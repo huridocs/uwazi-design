@@ -152,6 +152,17 @@ export function entityCardFields(entity: Entity, language: Language): EntityScal
   return out;
 }
 
+/** An entity's card line as one short text: its template's first two
+ *  `showInCard` values ("Ecuador · Petitioner"). What the relationship picker
+ *  prints under a candidate and what tells same-titled entities apart
+ *  (`utils/titleMatch.ts`). Empty when the card shows nothing. */
+export function entityCardLine(entity: Entity, language: Language): string {
+  return entityCardFields(entity, language)
+    .slice(0, 2)
+    .map((f) => f.value)
+    .join(" · ");
+}
+
 /** The value an entity carries for one template property, by its `name`, or
  *  undefined (spec §6.3: list columns are keyed by name, not by label). The
  *  corpus's formatted line where it has one, else the record's field. */

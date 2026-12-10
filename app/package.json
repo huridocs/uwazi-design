@@ -15,7 +15,9 @@
     "check:sync": "node --test scripts/check-sync-analysis.ts",
     "check:evidence": "node --test scripts/check-ref-evidence.ts",
     "check:templates": "node scripts/check-template-coverage.ts",
-    "check:outline": "node --test scripts/check-relationship-groups.ts"
+    "check:outline": "node --test scripts/check-relationship-groups.ts",
+    "check:undo": "node --test scripts/check-undo-stack.ts",
+    "check:match": "node --test scripts/check-title-match.ts"
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.4",

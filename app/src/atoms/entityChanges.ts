@@ -33,6 +33,7 @@ import type { Language } from "./language";
 import { templateMirror } from "../data/templates/mirror";
 import { generatedId } from "../utils/templateProjection";
 import type { MetadataField } from "../data/metadata";
+import { connectionsOf, dropUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp } from "../utils/undoStack";
 
 /** The session's changes to the library — see `data/entityChanges.ts` for the
  *  shape and why it is kept apart from the corpora.
@@ -57,74 +58,14 @@ export const libraryEntityOverlayAtom = atom(
 );
 
 /* ── Undo ───────────────────────────────────────────────────────────────
-   Undo is the INVERSE of the one operation it names, never a snapshot of the
-   whole overlay: writing an old overlay back also erased every upload,
-   created entity and saved edit that landed after it. A delete records the
-   ids IT removed (not ones already deleted), and undoing it takes exactly
-   those back out of `deleted` — whatever else has changed since stays.
-
-   ONE level: the next undoable operation replaces this one, and the older
-   notification's Undo goes disabled, saying why. */
-export type UndoOp =
-  | { ref: string; kind: "undelete"; corpus: Corpus; ids: string[] }
-  /** Entities just created (Batch entry, the relationship picker's New
-   *  entity): undo takes them back out, until one is edited, linked or
-   *  published. */
-  | {
-      ref: string;
-      kind: "uncreate";
-      corpus: Corpus;
-      ids: string[];
-      /** Each entity's patch as its creation left it (a saved draft's attached
-       *  PDF writes `preview`). A patch that differs is a later edit. Absent:
-       *  the creation wrote none. */
-      baseline?: Record<string, Partial<Entity> | undefined>;
-      /** A Batch entry run (`atoms/batchEntry.ts`): undoing it also takes
-       *  back the thesaurus values the run added and returns its rows to the
-       *  draft. */
-      batch?: string;
-      /** References the creating flow itself wrote (the picker's link from
-       *  the record it was opened on): they do not count as linking the
-       *  entity, and undo takes them out with it. */
-      ownRefIds?: string[];
-      /** Entities the run updated rather than created (an import's `id`
-       *  column), with the entities their relationship fields connected to
-       *  as the run wrote them. Undo keeps them and their values but takes
-       *  out their connections to the entities it removes; a connection to
-       *  one of those made later, anywhere else, holds the Undo back. */
-      links?: Record<string, string[]>;
-    }
-  | {
-      ref: string;
-      kind: "restore";
-      corpus: Corpus;
-      /** Per entity: what its record and patch were before the change, and
-       *  the record the change wrote — undo restores an entity only while that
-       *  record is still the one there, so a later edit is never clobbered. */
-      entries: {
-        id: string;
-        record?: EntityRecord;
-        patch?: Partial<Entity>;
-        /** The record and patch objects as STORED after the write. */
-        wrote: EntityRecord;
-        wrotePatch?: Partial<Entity>;
-      }[];
-    }
-  | {
-      ref: string;
-      kind: "share";
-      corpus: Corpus;
-      /** Per entity: its patch and member list before, and what the change
-       *  wrote — each restored only while it is still the one there. */
-      entries: {
-        id: string;
-        patch?: Partial<Entity>;
-        wrotePatch?: Partial<Entity>;
-        members?: AccessMember[];
-        wroteMembers?: AccessMember[];
-      }[];
-    };
-export const undoOpAtom = atom<UndoOp | null>(null);
+   A stack of inverse operations keyed by ref; the rules and the conflict
+   check are in `utils/undoStack.ts`. */
+export type { UndoOp };
+/** The undoable operations, newest last. Each notification's Undo names one
+ *  by ref; it stays live until used or until a later write touches its
+ *  entities. */
+export const undoStackAtom = atom<UndoOp[]>([]);
+const pushUndoAtom = atom(null, (_get, set, op: UndoOp) => set(undoStackAtom, (prev) => pushUndo(prev, op)));
 /** The refs whose undo has run, so a notification's dimmed Undo can say
  *  "Already undone" and not "replaced". */
 export const undoneRefsAtom = atom<string[]>([]);
@@ -142,66 +83,37 @@ export const deleteWithUndoAtom = atom(
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
     set(deleteEntitiesAtom, { corpus, ids });
-    set(undoOpAtom, { ref, kind: "undelete", corpus, ids: removed });
+    set(pushUndoAtom, { ref, kind: "undelete", corpus, ids: removed });
     return ref;
   },
 );
 
-/** A reference the flow that created the current undo's entities wrote
- *  itself (see `ownRefIds`). Ignored when `ref` is no longer the current
- *  undo. */
+/** A reference the flow that created an undo's entities wrote itself (see
+ *  `ownRefIds`). Ignored once `ref` is off the stack. */
 export const claimRefForUndoAtom = atom(null, (get, set, { ref, refId }: { ref: string; refId: string }) => {
-  const op = get(undoOpAtom);
-  if (op?.ref !== ref || op.kind !== "uncreate") return;
-  set(undoOpAtom, { ...op, ownRefIds: [...(op.ownRefIds ?? []), refId] });
+  const op = undoOpOf(get(undoStackAtom), ref);
+  if (op?.kind !== "uncreate") return;
+  set(undoStackAtom, (prev) => prev.map((o) => (o === op ? { ...op, ownRefIds: [...(op.ownRefIds ?? []), refId] } : o)));
 });
 
-/** How many of the current undo's entities a LATER write has touched — a
- *  single-entity Save, Share or publish writes no undo of its own, so it does
- *  not replace this one, but undoing over it would silently revert it. While
- *  this is above 0 the Undo is refused, and its button says why. Identity is
- *  the test: every write stores new record / patch / member objects. */
-export const undoConflictsAtom = atom((get) => {
-  const op = get(undoOpAtom);
-  if (!op || op.kind === "undelete") return 0;
-  if (op.kind === "uncreate") {
-    // Edited or published since (a patch now exists that the creation didn't
-    // write), or linked: a reference now has it at either end, and taking
-    // the entity out would leave that reference pointing at nothing.
-    const o = get(overlayValueAtom)[op.corpus];
-    const ids = new Set(op.ids);
-    const linked = new Set<string>();
-    const own = new Set(op.ownRefIds ?? []);
-    for (const r of get(referencesAtom)) {
-      if (own.has(r.id)) continue;
-      if (ids.has(r.sourceEntityId)) linked.add(r.sourceEntityId);
-      if (ids.has(r.targetEntityId)) linked.add(r.targetEntityId);
-    }
-    // A relationship field of an entity outside the run that connects to
-    // one of its entities, other than the connections the run itself wrote.
-    for (const [id, rec] of Object.entries(o.records)) {
-      if (ids.has(id)) continue;
-      const wrote = new Set(op.links?.[id] ?? []);
-      for (const to of connectionsOf(rec)) if (ids.has(to) && !wrote.has(to)) linked.add(to);
-    }
-    return op.ids.filter((id) => o.patched[id] !== op.baseline?.[id] || linked.has(id)).length;
-  }
-  const o = get(overlayValueAtom)[op.corpus];
-  if (op.kind === "restore")
-    return op.entries.filter((e) => o.records[e.id] !== e.wrote || o.patched[e.id] !== e.wrotePatch).length;
-  const access = get(entityAccessAtom);
-  return op.entries.filter(
-    (e) =>
-      (e.wrotePatch && o.patched[e.id] !== e.wrotePatch) || (e.wroteMembers && access[e.id] !== e.wroteMembers),
-  ).length;
-});
-
-/** Every entity a record's relationship fields connect to, in any language. */
-function connectionsOf(rec: EntityRecord): string[] {
-  const out = new Set<string>();
-  for (const fields of Object.values(rec.metadata ?? {})) for (const f of fields ?? []) if (f.type === "relationship") for (const id of f.connectedEntityIds) out.add(id);
-  return [...out];
+/** One Undo's state, for its button: its op while on the stack, how many of
+ *  its entities a later write touched (`undoConflicts`; above 0 the Undo is
+ *  refused), and whether it has run. Make one per ref and keep it
+ *  (`useMemo`): each call is a new atom. */
+export function undoStatusAtom(ref: string | undefined) {
+  return atom((get) => {
+    const op = undoOpOf(get(undoStackAtom), ref);
+    const undone = !!ref && get(undoneRefsAtom).includes(ref);
+    if (!op) return { op, conflicts: 0, undone };
+    const conflicts = undoConflicts(op, {
+      layer: get(overlayValueAtom)[op.corpus],
+      references: op.kind === "uncreate" ? get(referencesAtom) : [],
+      access: op.kind === "share" ? get(entityAccessAtom) : {},
+    });
+    return { op, conflicts, undone };
+  });
 }
+
 /** The record with its relationship fields' connections to `gone` taken out. */
 function withoutConnections(rec: EntityRecord, gone: ReadonlySet<string>): EntityRecord {
   const metadata = Object.fromEntries(
@@ -213,12 +125,12 @@ function withoutConnections(rec: EntityRecord, gone: ReadonlySet<string>): Entit
   return { ...rec, metadata };
 }
 
-/** Undo the operation `ref` names — only while it is still the latest, and
- *  only while nothing written since touches the same entities. */
+/** Undo the operation `ref` names, while it is on the stack and nothing
+ *  written since touches the same entities. Newer operations stay. */
 export const undoAtom = atom(null, (get, set, ref: string): boolean => {
-  const op = get(undoOpAtom);
-  if (!op || op.ref !== ref) return false;
-  if (get(undoConflictsAtom) > 0) return false;
+  const status = get(undoStatusAtom(ref));
+  const op = status.op;
+  if (!op || status.conflicts > 0) return false;
   set(undoneRefsAtom, (prev) => [...prev, ref]);
   if (op.kind === "share") {
     const current = get(overlayValueAtom)[op.corpus].patched;
@@ -290,7 +202,7 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
       }),
     );
   }
-  set(undoOpAtom, null);
+  set(undoStackAtom, (prev) => dropUndo(prev, ref));
   return true;
 });
 
@@ -449,7 +361,7 @@ export const applyShareAtom = atom(
       }));
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
-    set(undoOpAtom, { ref, kind: "share", corpus, entries });
+    set(pushUndoAtom, { ref, kind: "share", corpus, entries });
     return ref;
   },
 );
@@ -545,13 +457,13 @@ export const writeBulkChunkAtom = atom(
   },
 );
 
-/** Record the exact inverse of a change as THE undo. Returns its ref. */
+/** Record the exact inverse of a change as an undo. Returns its ref. */
 export const recordRestoreUndoAtom = atom(
   null,
   (_get, set, { corpus, entries }: { corpus: Corpus; entries: RestoreEntry[] }): string => {
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
-    set(undoOpAtom, { ref, kind: "restore", corpus, entries });
+    set(pushUndoAtom, { ref, kind: "restore", corpus, entries });
     return ref;
   },
 );
@@ -1053,7 +965,7 @@ export const commitDraftAtom = atom(
  *  is a title (in every language) and the template's fields with the row's
  *  values. The entities join the library the way a saved draft does, and the
  *  template leads the corpus's recents. Returns the new ids and the undo ref
- *  their notification's Undo names (one level, like every other undo). */
+ *  their notification's Undo names. */
 export const createBatchAtom = atom(
   null,
   (
@@ -1095,7 +1007,7 @@ export const createBatchAtom = atom(
     const ids = entries.map((e) => e.entity.id);
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
-    set(undoOpAtom, { ref, kind: "uncreate", corpus, ids });
+    set(pushUndoAtom, { ref, kind: "uncreate", corpus, ids });
     leadRecents(set, corpus, typeId);
     return { ids, ref };
   },
@@ -1137,12 +1049,11 @@ export const createEntityAtom = atom(
     set(createEntitiesAtom, { corpus, entries: [{ entity, record }] });
     leadRecents(set, corpus, typeId);
     // Inside a Batch entry run the run's Undo owns it (`recordCreatedUndoAtom`
-    // joins on the batch): an Undo of its own would replace the run's, and a
-    // second run would no longer find the first to join.
+    // joins on the batch): one run, one Undo.
     if (batch) return { id, ref: "" };
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
-    set(undoOpAtom, { ref, kind: "uncreate", corpus, ids: [id] });
+    set(pushUndoAtom, { ref, kind: "uncreate", corpus, ids: [id] });
     return { id, ref };
   },
 );
@@ -1168,11 +1079,13 @@ export const recordCreatedUndoAtom = atom(
     const { patched, records } = get(overlayValueAtom)[corpus];
     const baseline = Object.fromEntries(ids.map((id) => [id, patched[id]]));
     const links = Object.fromEntries(updated.map((id) => [id, records[id] ? connectionsOf(records[id]) : []]));
-    // A second run of the same batch joins the first: one Undo for both,
-    // each entity against the baseline its own run left.
-    const was = get(undoOpAtom);
-    const joins = batch && was?.kind === "uncreate" && was.batch === batch && was.corpus === corpus ? was : null;
-    set(undoOpAtom, {
+    // A second run of the same batch joins the first while the first's Undo
+    // is on the stack: one Undo for both (under the new ref, on top), each
+    // entity against the baseline its own run left.
+    const was = batch ? get(undoStackAtom).find((o) => o.kind === "uncreate" && o.batch === batch && o.corpus === corpus) : undefined;
+    const joins = was?.kind === "uncreate" ? was : null;
+    if (joins) set(undoStackAtom, (prev) => dropUndo(prev, joins.ref));
+    set(pushUndoAtom, {
       ref,
       kind: "uncreate",
       corpus,

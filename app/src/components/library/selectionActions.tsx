@@ -165,7 +165,7 @@ export function SelectionDialogs({ corpus, notInView }: { corpus: Corpus; notInV
         id: `n-${ref}`,
         kind: "success",
         title: `${ids.length.toLocaleString()} ${ids.length === 1 ? "entity" : "entities"} deleted.`,
-        detail: "Undo restores them until your next delete or bulk change.",
+        detail: "Undo restores them.",
         time: Date.now(),
         read: false,
         action: { label: "Undo", kind: "undo", ref },
@@ -181,8 +181,8 @@ export function SelectionDialogs({ corpus, notInView }: { corpus: Corpus; notInV
         title={`Delete ${n.toLocaleString()} ${n === 1 ? "entity" : "entities"}?`}
         message={
           notInView > 0
-            ? `${notInView.toLocaleString()} of them are hidden by the current filters. Undo\u00a0restores them until your next delete or bulk change.`
-            : "Undo restores them until your next delete or bulk change."
+            ? `${notInView.toLocaleString()} of them are hidden by the current filters. Undo\u00a0restores\u00a0them.`
+            : "Undo restores them."
         }
         confirmLabel="Delete"
         variant="danger"

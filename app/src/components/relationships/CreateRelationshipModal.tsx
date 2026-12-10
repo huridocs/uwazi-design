@@ -127,7 +127,7 @@ export function CreateRelationshipModal() {
         id: `n-create-${Date.now()}`,
         kind: "success",
         title: `Created “${title}” as ${typeName}.`,
-        detail: "Undo removes it until it is edited, linked or published.",
+        detail: "Undo removes it until it is edited, linked, published or deleted.",
         time: Date.now(),
         read: false,
         action: { label: "Undo", kind: "undo" as const, ref },

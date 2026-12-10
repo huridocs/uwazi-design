@@ -7,6 +7,7 @@ import { entityCorpusOf } from "../data/entities";
 import { getEntityProfile } from "../data/entityProfiles";
 import { overlayRecord } from "../data/entityChanges";
 import { validateValue, type ValidationIssue, type ValueKind } from "./validation";
+import { foldLabel } from "./titleMatch";
 
 /** The rules every way of creating an entity shares: the single form, Batch
  *  entry's grid, Upload, Import and the relationship picker's "New entity".
@@ -86,9 +87,8 @@ export function fieldIssue(
 /* ── Thesauri ───────────────────────────────────────────────────────────── */
 
 /** Case- and accent-blind, trimmed: how a typed or pasted label is matched
- *  against a thesaurus. */
-export const foldLabel = (s: string) =>
-  s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+ *  against a thesaurus (and a title, `utils/titleMatch.ts`). */
+export { foldLabel };
 
 /** The thesaurus value a label names, or null when the thesaurus does not
  *  hold it. */
