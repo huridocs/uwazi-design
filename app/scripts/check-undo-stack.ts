@@ -4,7 +4,7 @@
 // an older Undo never reverts a newer change.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UNDO_DEPTH, dropUndo, nameAddUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp, type UndoWorld } from "../src/utils/undoStack.ts";
+import { UNDO_DEPTH, dropUndo, nameAddUndo, pushUndo, shareHolds, undoConflicts, undoOpOf, unshare, type UndoOp, type UndoWorld } from "../src/utils/undoStack.ts";
 import type { CorpusOverlay, EntityRecord } from "../src/data/entityChanges.ts";
 
 const rec = (id: string, links: string[] = []): EntityRecord =>
@@ -109,4 +109,32 @@ test("an 'Add several' is one undo for the links and the creations", () => {
   // A created one is edited: the whole add's Undo is refused.
   assert.equal(undoConflicts(got, world(layer({ ...l, patched: { n2: { title: "Renamed" } } }))), 1);
   assert.equal(undoOpOf(dropUndo(stack, "add"), "earlier")?.ref, "earlier", "undoing it leaves the earlier one");
+});
+
+test("a creation's Undo is refused once the entity is edited, even when the edit's patch reads empty (Sample)", () => {
+  const created = rec("x");
+  const op: UndoOp = { ref: "c", kind: "uncreate", corpus: "mock", ids: ["x"], stored: { x: created } };
+  assert.equal(undoConflicts(op, world(layer({ records: { x: created } }))), 0);
+  // A List cell or a form Save on the Sample: a new record and the patch {}.
+  const edited = rec("x");
+  const afterEdit = layer({ records: { x: edited }, patched: { x: {} } });
+  assert.equal(undoConflicts(op, world(afterEdit)), 1);
+  // Undoing the edit puts the stored record back (and a new {} patch): the
+  // creation's Undo is live again.
+  assert.equal(undoConflicts(op, world(layer({ records: { x: created }, patched: { x: {} } }))), 0);
+});
+
+test("a share's Undo and its apply read published alone, by value", () => {
+  const wrote = { published: true };
+  const op: UndoOp = { ref: "s", kind: "share", corpus: "mock", entries: [{ id: "x", patch: undefined, wrotePatch: wrote }] };
+  // A later Sample edit merges {} into the patch: a new object, same value.
+  const merged = { ...wrote };
+  assert.equal(undoConflicts(op, world(layer({ patched: { x: merged } }))), 0);
+  assert.equal(shareHolds(merged, wrote), true);
+  // The apply puts published back and keeps what the later write added.
+  assert.deepEqual(unshare({ published: true, title: "Later" }, undefined), { title: "Later" });
+  assert.deepEqual(unshare({ published: true }, { published: false }), { published: false });
+  // Published changed again since: refused, on both sides.
+  assert.equal(undoConflicts(op, world(layer({ patched: { x: { published: false } } }))), 1);
+  assert.equal(shareHolds({ published: false }, wrote), false);
 });

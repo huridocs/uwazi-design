@@ -33,7 +33,7 @@ import type { Language } from "./language";
 import { templateMirror } from "../data/templates/mirror";
 import { generatedId } from "../utils/templateProjection";
 import type { MetadataField } from "../data/metadata";
-import { connectionsOf, dropUndo, nameAddUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp } from "../utils/undoStack";
+import { connectionsOf, dropUndo, nameAddUndo, pushUndo, shareHolds, undoConflicts, undoOpOf, unshare, type UndoOp } from "../utils/undoStack";
 
 /** The session's changes to the library — see `data/entityChanges.ts` for the
  *  shape and why it is kept apart from the corpora.
@@ -65,7 +65,16 @@ export type { UndoOp };
  *  by ref; it stays live until used or until a later write touches its
  *  entities. */
 export const undoStackAtom = atom<UndoOp[]>([]);
-const pushUndoAtom = atom(null, (_get, set, op: UndoOp) => set(undoStackAtom, (prev) => pushUndo(prev, op)));
+/** Push an op. A creation's op keeps the record each of its entities has now
+ *  (`stored`; a joined run keeps what its earlier entities were stored with),
+ *  so a later edit holds its Undo back whatever patch that edit wrote. */
+const pushUndoAtom = atom(null, (get, set, op: UndoOp) => {
+  const next =
+    op.kind === "uncreate"
+      ? { ...op, stored: { ...Object.fromEntries(op.ids.map((id) => [id, get(overlayValueAtom)[op.corpus].records[id]])), ...op.stored } }
+      : op;
+  set(undoStackAtom, (prev) => pushUndo(prev, next));
+});
 /** The refs whose undo has run, so a notification's dimmed Undo can say
  *  "Already undone" and not "replaced". */
 export const undoneRefsAtom = atom<string[]>([]);
@@ -134,12 +143,12 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
   set(undoneRefsAtom, (prev) => [...prev, ref]);
   if (op.kind === "share") {
     const current = get(overlayValueAtom)[op.corpus].patched;
-    const patchBack = op.entries.filter((e) => e.wrotePatch && current[e.id] === e.wrotePatch);
+    const patchBack = op.entries.filter((e) => e.wrotePatch && shareHolds(current[e.id], e.wrotePatch));
     if (patchBack.length)
       set(libraryEntityOverlayAtom, (prev) =>
         updateCorpus(prev, op.corpus, (o) => ({
           ...o,
-          patched: { ...o.patched, ...Object.fromEntries(patchBack.map((e) => [e.id, { ...(e.patch ?? {}) }])) },
+          patched: { ...o.patched, ...Object.fromEntries(patchBack.map((e) => [e.id, unshare(o.patched[e.id], e.patch)])) },
         })),
       );
     set(entityAccessAtom, (prev) => {
@@ -1170,6 +1179,7 @@ export const recordCreatedUndoAtom = atom(
       corpus,
       ids: joins ? [...joins.ids, ...ids] : ids,
       baseline: joins ? { ...joins.baseline, ...baseline } : baseline,
+      ...(joins?.stored ? { stored: joins.stored } : {}),
       ...(batch ? { batch } : {}),
       ...(updated.length || joins?.links ? { links: { ...joins?.links, ...links } } : {}),
     });

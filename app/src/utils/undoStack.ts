@@ -34,6 +34,11 @@ export type UndoOp =
        *  PDF writes `preview`). A patch that differs is a later edit. Absent:
        *  the creation wrote none. */
       baseline?: Record<string, Partial<Entity> | undefined>;
+      /** Each entity's record as its creation stored it (filled when the op
+       *  is pushed). Any later write stores a new record, even one whose
+       *  patch reads the same (a Sample edit writes `{}`), so a record that
+       *  is no longer this one is a later edit. */
+      stored?: Record<string, EntityRecord | undefined>;
       /** A Batch entry run (`atoms/batchEntry.ts`): undoing it also takes
        *  back the thesaurus values the run added and returns its rows to the
        *  draft. */
@@ -155,16 +160,37 @@ export function undoConflicts(op: UndoOp, { layer: o, references, access }: Undo
       const wrote = new Set(op.links?.[id] ?? []);
       for (const to of connectionsOf(rec)) if (ids.has(to) && !wrote.has(to)) linked.add(to);
     }
-    return op.ids.filter((id) => deleted.has(id) || !samePatch(o.patched[id], op.baseline?.[id]) || linked.has(id)).length;
+    return op.ids.filter(
+      (id) =>
+        deleted.has(id) ||
+        !samePatch(o.patched[id], op.baseline?.[id]) ||
+        (op.stored && id in op.stored && o.records[id] !== op.stored[id]) ||
+        linked.has(id),
+    ).length;
   }
   if (op.kind === "restore")
     return op.entries.filter((e) => deleted.has(e.id) || o.records[e.id] !== e.wrote || !samePatch(o.patched[e.id], e.wrotePatch)).length;
   return op.entries.filter(
     (e) =>
       deleted.has(e.id) ||
-      (e.wrotePatch && !samePatch(o.patched[e.id], e.wrotePatch)) ||
+      (e.wrotePatch && !shareHolds(o.patched[e.id], e.wrotePatch)) ||
       (e.wroteMembers && access[e.id] !== e.wroteMembers),
   ).length;
+}
+
+/** A share writes `published` and nothing else, and a later write may merge
+ *  other keys into the same patch (a Sample edit merges `{}`). Its Undo holds
+ *  while `published` is still what it wrote; it puts back that key alone
+ *  (`unshare`). The conflict check and the apply use this one test. */
+export const shareHolds = (current: Partial<Entity> | undefined, wrote: Partial<Entity>) => current?.published === wrote.published;
+
+/** The patch with a share undone: `published` as it was before, every other
+ *  key as it is now. */
+export function unshare(current: Partial<Entity> | undefined, before: Partial<Entity> | undefined): Partial<Entity> {
+  const next = { ...(current ?? {}) };
+  if (before && "published" in before) next.published = before.published;
+  else delete next.published;
+  return next;
 }
 
 /** The ONE undo of a picker's "Add several": the entities it created (each
