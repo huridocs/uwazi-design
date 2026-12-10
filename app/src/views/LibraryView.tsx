@@ -2808,6 +2808,7 @@ export function LibraryView() {
         open={!!selectedId}
         bare
         defaultSnap={viewMode === "network" || viewMode === "sync" ? "half" : "full"}
+        nonModalHalf={viewMode === "network" || viewMode === "sync"}
         ariaLabel="Entity"
         onClose={() =>
           guard(() => {

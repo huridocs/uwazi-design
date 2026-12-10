@@ -52,9 +52,20 @@ function opener(): HTMLElement | null {
  *    (the trigger button), so keyboard users aren't dropped at the body.
  *
  *  Attach the ref to the overlay's PANEL (not the scrim). Works for overlays
- *  that stay mounted while hidden (slide-overs) and ones that unmount. */
-export function useFocusTrap<T extends HTMLElement>(active: boolean, contentKey?: unknown) {
+ *  that stay mounted while hidden (slide-overs) and ones that unmount.
+ *
+ *  `opts.trap: false` is a panel that is not modal (a phone sheet at half
+ *  height over a canvas): it still takes the initial focus and gives it back
+ *  on close, but Tab leaves it for the page. It can change while `active`
+ *  without the focus moving. */
+export function useFocusTrap<T extends HTMLElement>(
+  active: boolean,
+  contentKey?: unknown,
+  opts: { trap?: boolean } = {},
+) {
   const ref = useRef<T | null>(null);
+  const holdRef = useRef(true);
+  holdRef.current = opts.trap !== false;
 
   /* The element to give focus back to, captured in the RENDER where `active`
      turns true — before React commits. Any later is too late: an `autoFocus`
@@ -132,7 +143,7 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean, contentKey?
     trappingRef.current = true;
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || !holdRef.current) return;
       // Read the panel at the key, not at activation: a dialog that becomes a
       // stacked sheet remounts its panel in a portal while the trap stays up.
       const container = ref.current;

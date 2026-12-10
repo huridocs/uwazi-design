@@ -111,7 +111,14 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   anchor's edges draw over the receded nodes. On phones a tap opens the entity in the Library's
   sheet at half height and it stays the canvas's selection (the open entity, as on desktop; Sync
   too); a connected entity opened from the sheet stacks over it and does not move the
-  selection. Like the map, the canvas fills its pane
+  selection. At half height that sheet is not modal (`MobileBottomSheet nonModalHalf`, only over
+  Network and Sync): no scrim, the canvas and the lanes above it pan and take taps, a tap on
+  another node or lane swaps the sheet's record, a tap on empty canvas closes it, and Tab is
+  not held in it (`useFocusTrap` with `trap: false`; the dialog drops `aria-modal` and keeps its
+  label). Escape and × close it and the focus goes back to what opened it. Dragged to full
+  height, or with another sheet stacked on it, it is modal again, with the scrim and the trap.
+  It takes its height in the render that opens it: the canvas selects on pointer-up, and one
+  frame of scrim took the browser's follow-up click and closed the sheet. Like the map, the canvas fills its pane
   (a `bleed-flush` lane with `data-gutter-bleed`, no frame); its controls sit on the 12px gutter
   and Fit keeps the top and bottom bars clear. The tooltip is anchored to its target
   (above, else below, right, left), never to the pointer. Edges answer hover and click with their

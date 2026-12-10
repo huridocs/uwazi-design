@@ -23,6 +23,11 @@ interface MobileBottomSheetProps {
   ariaLabel?: string;
   /** A bar under the body, above the safe area (a settings sheet's Done). */
   footer?: ReactNode;
+  /** At half height the sheet is not modal: no scrim, the page above it takes
+   *  taps and drags, and Tab is not held in the sheet (a record over the
+   *  Network or Sync canvas, which stays the thing being read). At full
+   *  height, or under another layer, it is modal as any sheet. */
+  nonModalHalf?: boolean;
 }
 
 const SNAP_HALF_VH = 60;
@@ -58,6 +63,7 @@ export function MobileBottomSheet({
   bare = false,
   ariaLabel,
   footer,
+  nonModalHalf = false,
 }: MobileBottomSheetProps) {
   /* Its place on the phone's sheet stack (atoms/sheetStack). The first layer
      keeps its own height; while something is stacked on it, it rises so its top
@@ -70,10 +76,27 @@ export function MobileBottomSheet({
      while it is open above the sheets their Escape is its. */
   const { isTopNow } = useOverlayLayer(open);
   const [snap, setSnap] = useState<"half" | "full">(defaultSnap);
+  /* A sheet that opens, or whose default changes while open (the Library's
+     view changed under it), takes its default height in the same render, not
+     an effect later: a sheet that is passive at half must never draw one
+     frame of scrim. A touch tap that opens it on pointer-up (the Network
+     canvas) is followed by the browser's click at the same point, and that
+     click landed on the scrim and closed the sheet again. */
+  const [snapFor, setSnapFor] = useState({ open, defaultSnap });
+  if (snapFor.open !== open || snapFor.defaultSnap !== defaultSnap) {
+    setSnapFor({ open, defaultSnap });
+    if (open) setSnap(defaultSnap);
+  }
+  /* Not modal: the first layer at half height, with nothing stacked on it,
+     where the caller asked for it. The scrim is gone, the page behind is
+     live, and the dialog drops `aria-modal`. */
+  const passive = nonModalHalf && live && snap === "half" && layer.index <= 0;
   /* The sheet is `role="dialog"` + `aria-modal`, so it traps focus while open
      and gives it back to whatever opened it (the navbar hamburger, a split
-     view's sheet trigger). The same ref drives the drag transform below. */
-  const sheetRef = useFocusTrap<HTMLDivElement>(open);
+     view's sheet trigger). A passive sheet takes and returns the focus the
+     same way but does not hold Tab. The same ref drives the drag transform
+     below. */
+  const sheetRef = useFocusTrap<HTMLDivElement>(open, undefined, { trap: !passive });
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(0);
   const titleId = useId();
@@ -94,11 +117,6 @@ export function MobileBottomSheet({
   useLayoutEffect(() => {
     if (open && bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [open, title]);
-
-  // Reset snap point when reopened
-  useEffect(() => {
-    if (open) setSnap(defaultSnap);
-  }, [open, defaultSnap]);
 
   // Body scroll lock
   useEffect(() => {
@@ -208,8 +226,8 @@ export function MobileBottomSheet({
           backgroundColor: "color-mix(in srgb, var(--text-primary) 30%, transparent)",
           // One scrim for the stack: the first layer's. The ones above it are
           // clear, but still take the tap that closes their own layer.
-          opacity: open && layer.index <= 0 ? 1 : 0,
-          pointerEvents: open ? "auto" : "none",
+          opacity: open && layer.index <= 0 && !passive ? 1 : 0,
+          pointerEvents: open && !passive ? "auto" : "none",
           zIndex: sheetZ(Math.max(0, layer.index)),
         }}
         onClick={onClose}
@@ -220,7 +238,8 @@ export function MobileBottomSheet({
       <div
         ref={sheetRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={passive ? undefined : "true"}
+        data-modal={passive ? "false" : "true"}
         aria-labelledby={title && !bare ? titleId : undefined}
         aria-label={bare ? ariaLabel : undefined}
         data-component="MobileBottomSheet"
