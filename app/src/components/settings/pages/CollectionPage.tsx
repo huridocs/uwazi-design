@@ -79,13 +79,13 @@ const err = (message: string | undefined): ValidationIssue | null => (message ? 
 
 /** What the log lists for a change, by field. */
 const FIELD_LABEL: Partial<Record<keyof CollectionSettings, string>> = {
-  name: "Collection Name",
+  name: "Collection name",
   description: "Description",
-  favicon: "Custom Favicon",
-  defaultView: "Default View",
+  favicon: "Custom favicon",
+  defaultView: "Default view",
   dateFormat: "Default date format",
   landing: "Custom landing page",
-  publicInstance: "Public instance",
+  publicInstance: "Public collection",
   hideRestrictedRelationships: "Hide restricted relationships from public",
   cookiePolicy: "Show cookie policy",
   globalJs: "Global JS",
@@ -93,10 +93,10 @@ const FIELD_LABEL: Partial<Record<keyof CollectionSettings, string>> = {
   matomo: "Matomo",
   senderEmail: "Sending email",
   contactEmail: "Contact form email",
-  publicFormSubmitUrl: "Public Form submit URL",
-  mapProvider: "Map Provider",
+  publicFormSubmitUrl: "Public form submit URL",
+  mapProvider: "Map provider",
   mapApiKey: "Map API key",
-  mapLayers: "Map Layers",
+  mapLayers: "Map layers",
   mapStartingPoint: "Map starting point",
 };
 
@@ -189,11 +189,9 @@ const FAVICON_HELP = (
 
 const GLOBAL_JS_HELP = (
   <>
-    <p>With great power comes great responsibility!</p>
     <p>
-      This area allows you to append custom Javascript to the page. This opens up a new universe of possibilities.
-      <br />
-      It could also very easily break the app. Only write code here if you know exactly what you are doing.
+      Adds your own JavaScript to every page of the collection. A mistake in it can stop pages from working, so only
+      add code you have tested.
     </p>
   </>
 );
@@ -381,7 +379,7 @@ export function CollectionPage() {
       component="CollectionPage"
       title="Collection"
       // The whole width of the content area (Juan, 2026-10): each section's
-      // heading takes a column beside its fields, which keep a 46rem measure.
+      // heading takes a column beside its fields, which keep the 40rem measure.
       wide
       dirty={dirty}
       onSave={save}
@@ -408,7 +406,7 @@ export function CollectionPage() {
       <div className="@container flex flex-col gap-6 min-w-0">
       <SettingsSection title="General" aside>
         <SettingsFieldRow>
-          <SettingsField label="Collection Name" issue={err(errors.name)}>
+          <SettingsField label="Collection name" issue={err(errors.name)}>
             <TextInput
               id={INPUT_ID.name}
               value={draft.name}
@@ -434,13 +432,13 @@ export function CollectionPage() {
           />
         </SettingsField>
         <SettingsFieldRow>
-          <SettingsField label="Default View">
+          <SettingsField label="Default view">
             <Select
               id="default-view"
               value={draft.defaultView}
               onChange={(v) => update({ defaultView: v as DefaultLibraryView })}
               options={DEFAULT_VIEWS.map((v) => ({ value: v, label: VIEW_LABEL[v] }))}
-              sheetTitle="Default View"
+              sheetTitle="Default view"
             />
           </SettingsField>
           <SettingsField label="Default date format">
@@ -455,8 +453,8 @@ export function CollectionPage() {
         </SettingsFieldRow>
         <div className="flex flex-col gap-2">
           <ToggleRow
-            label="Public instance"
-            help="Check to make this instance public (non-logged in users can see public documents and entities)"
+            label="Public collection"
+            help="Visitors who are not logged in can see the collection's public entities and documents."
             checked={draft.publicInstance}
             onChange={(v) => update({ publicInstance: v })}
           />
@@ -562,7 +560,7 @@ export function CollectionPage() {
           </SettingsField>
         </SettingsFieldRow>
         <SettingsField
-          label="Public Form submit URL"
+          label="Public form submit URL"
           description="If you have configured a public form and would like a different Uwazi collection to receive the submissions, enter its URL here."
         >
           <TextInput
@@ -577,7 +575,7 @@ export function CollectionPage() {
 
       <SettingsSection title="Map" aside>
         <SettingsFieldRow>
-          <SettingsField label="Map Provider">
+          <SettingsField label="Map provider">
             <Select
               id="map-provider"
               value={draft.mapProvider}
@@ -586,7 +584,7 @@ export function CollectionPage() {
                 { value: "mapbox", label: "Mapbox" },
                 { value: "google", label: "Google" },
               ]}
-              sheetTitle="Map Provider"
+              sheetTitle="Map provider"
             />
           </SettingsField>
           <SettingsField
@@ -604,7 +602,7 @@ export function CollectionPage() {
           </SettingsField>
         </SettingsFieldRow>
         <SettingsField
-          label="Map Layers"
+          label="Map layers"
           group
           hint={draft.mapLayers.length === 1 ? "Map layers cannot be empty" : undefined}
           description="Here you can configure the map layers that will be available in the maps."

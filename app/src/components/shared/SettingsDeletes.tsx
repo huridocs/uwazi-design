@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useMemo, useState } from "react";
+import { atom, useAtomValue, useSetAtom } from "jotai";
 import { ConfirmDelete } from "./ConfirmDelete";
 import { Select } from "./Select";
 import { useSettingsNotify } from "../../hooks/useSettingsNotify";
@@ -39,43 +39,59 @@ import type {
  *  list is its own state passes `onDelete` to drop the row; a page on a store
  *  needs nothing. Each mounts only while open, so its selector runs only then. */
 
-export function ThesaurusDelete({ thesaurus, onCancel }: { thesaurus: SettingsThesaurus | null; onCancel: () => void }) {
-  return thesaurus ? <ThesaurusDeleteOpen thesaurus={thesaurus} onCancel={onCancel} /> : null;
+/** Several deletes' impacts as one: with more than one record, each line and
+ *  each refusal names the record it is about. */
+function mergeImpacts(items: { name: string; impact: { lines: string[]; block: string | null } }[]) {
+  const named = (name: string, text: string) => (items.length > 1 ? `${name}: ${text}` : text);
+  const blocks = items.flatMap((i) => (i.impact.block ? [named(i.name, i.impact.block)] : []));
+  return {
+    lines: items.flatMap((i) => i.impact.lines.map((l) => named(i.name, l))),
+    block: blocks.length ? blocks.join(" ") : null,
+  };
 }
 
-function ThesaurusDeleteOpen({ thesaurus, onCancel }: { thesaurus: SettingsThesaurus; onCancel: () => void }) {
-  const usage = useAtomValue(thesaurusUsageAtom(thesaurus.id));
+export function ThesaurusDelete({
+  thesauri,
+  onCancel,
+  onDone = onCancel,
+}: {
+  thesauri: SettingsThesaurus[];
+  onCancel: () => void;
+  onDone?: () => void;
+}) {
+  return thesauri.length ? <ThesaurusDeleteOpen thesauri={thesauri} onCancel={onCancel} onDone={onDone} /> : null;
+}
+
+function ThesaurusDeleteOpen({ thesauri, onCancel, onDone }: { thesauri: SettingsThesaurus[]; onCancel: () => void; onDone: () => void }) {
+  const usages = useAtomValue(
+    useMemo(() => atom((get) => thesauri.map((t) => get(thesaurusUsageAtom(t.id)))), [thesauri]),
+  );
   const corpus = useAtomValue(dataSourceAtom);
   const deleteThesaurus = useSetAtom(deleteThesaurusAtom);
   const { record } = useSettingsNotify();
-  const values = thesaurus.itemCount;
+  const values = thesauri.reduce((n, t) => n + t.itemCount, 0);
+  const valueWord = `${values.toLocaleString()} ${values === 1 ? "value" : "values"}`;
+  const one = thesauri.length === 1 ? thesauri[0] : null;
   return (
     <ConfirmDelete
       open
-      title="Delete thesaurus"
-      message={`Delete the ${thesaurus.name} thesaurus and its ${values.toLocaleString()} ${values === 1 ? "value" : "values"}? No template uses it.`}
-      impact={usage}
+      title={one ? "Delete thesaurus" : "Delete thesauri"}
+      message={
+        one
+          ? `Delete the ${one.name} thesaurus and its ${valueWord}? No template uses it.`
+          : `Delete ${thesauri.length} thesauri (${thesauri.map((t) => t.name).join(", ")}) and their ${valueWord}? No template uses them.`
+      }
+      impact={mergeImpacts(thesauri.map((t, i) => ({ name: t.name, impact: usages[i] })))}
       onCancel={onCancel}
       onConfirm={() => {
-        deleteThesaurus({ corpus, id: thesaurus.id });
-        record({ method: "DELETE", domain: "thesaurus", noun: "thesaurus", id: thesaurus.id, name: thesaurus.name });
-        onCancel();
+        thesauri.forEach((t, i) => {
+          deleteThesaurus({ corpus, id: t.id });
+          record({ method: "DELETE", domain: "thesaurus", noun: "thesaurus", id: t.id, name: t.name, notify: i === 0 });
+        });
+        onDone();
       }}
     />
   );
-}
-
-export function RelationTypeDelete({
-  type,
-  onCancel,
-  onDeleted,
-}: {
-  type: RelationTypeDef | null;
-  onCancel: () => void;
-  /** After the delete, what it removed. */
-  onDeleted?: (deletion: RelationTypeDeletion, movedTo: string | null) => void;
-}) {
-  return type ? <RelationTypeDeleteOpen type={type} onCancel={onCancel} onDeleted={onDeleted} /> : null;
 }
 
 function RelationTypeDeleteOpen({
@@ -259,6 +275,67 @@ function LanguageDeleteOpen({
  *  and what happens to it (it stays and leads to a missing page; Uwazi does
  *  not touch the menu). The pages go from the store, each logged; one Beacon
  *  card says it. */
+/** The Relationship types list's delete, for its ticked rows. One type goes
+ *  through the single dialog, which can move its references; with several,
+ *  a type whose references would have to move is refused, because the move
+ *  asks for one target type. */
+export function RelationTypesDelete({
+  types,
+  onCancel,
+  onDone,
+}: {
+  types: RelationTypeDef[];
+  onCancel: () => void;
+  onDone: () => void;
+}) {
+  if (!types.length) return null;
+  if (types.length === 1) return <RelationTypeDeleteOpen type={types[0]} onCancel={onCancel} onDeleted={onDone} />;
+  return <RelationTypesDeleteOpen types={types} onCancel={onCancel} onDone={onDone} />;
+}
+
+function RelationTypesDeleteOpen({ types, onCancel, onDone }: { types: RelationTypeDef[]; onCancel: () => void; onDone: () => void }) {
+  const usages = useAtomValue(
+    useMemo(() => atom((get) => types.map((t) => get(relationTypeUsageAtom(t.id)))), [types]),
+  );
+  const remove = useSetAtom(deleteRelationTypeAtom);
+  const prepareUndo = useRelationTypeUndo();
+  const { record } = useSettingsNotify();
+  const impact = mergeImpacts(
+    types.map((t, i) => ({
+      name: t.label,
+      impact: usages[i].reassignable
+        ? { ...usages[i], block: "its references must move to another type first. Delete it on its own to choose that type." }
+        : usages[i],
+    })),
+  );
+  return (
+    <ConfirmDelete
+      open
+      title="Delete relationship types"
+      message={`Delete ${types.length} relationship types (${types.map((t) => t.label).join(", ")})? No references or relationship fields use them.`}
+      impact={impact}
+      onCancel={onCancel}
+      onConfirm={() => {
+        types.forEach((t) => {
+          const deletion = remove({ id: t.id, to: null });
+          if (!deletion) return;
+          // One notification per type, each with its own Undo.
+          record({
+            method: "DELETE",
+            domain: "relationType",
+            noun: "relationship type",
+            id: t.id,
+            name: t.label,
+            detail: "Undo puts the type back.",
+            action: prepareUndo(deletion),
+          });
+        });
+        onDone();
+      }}
+    />
+  );
+}
+
 export function PagesDelete({ pages, onCancel, onDone }: { pages: SitePage[]; onCancel: () => void; onDone: () => void }) {
   return pages.length ? <PagesDeleteOpen pages={pages} onCancel={onCancel} onDone={onDone} /> : null;
 }

@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { useAtomValue } from "jotai";
-import { Spline } from "lucide-react";
+import { Spline, Trash2 } from "lucide-react";
 import { SettingsListPage, useSettingsSearch } from "../SettingsListPage";
 import { SettingsEmptyState } from "../SettingsEmptyState";
 import { SettingsTable, type Column } from "../SettingsTable";
-import { RowActions } from "../RowActions";
 import { RelationTypeEditor } from "./RelationTypeEditor";
 import {
-  RelationTypeDelete,
+  RelationTypesDelete,
   RelationTypeReferenceCount,
   RelationTypeTemplates,
 } from "../../shared/SettingsDeletes";
@@ -19,7 +18,9 @@ import { settingsRelationTypesAtom } from "../../../atoms/relationTypes";
  *  editor's relationship fields read too. */
 export function RelationTypesPage() {
   const types = useAtomValue(settingsRelationTypesAtom);
-  const [confirm, setConfirm] = useState<RelationTypeDef | null>(null);
+  // Delete is for ticked rows, from the selection bar, as every Settings list.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState<RelationTypeDef[]>([]);
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const search = useSettingsSearch(types, (r) => r.label);
 
@@ -51,14 +52,8 @@ export function RelationTypesPage() {
         </span>
       ),
     },
-    {
-      id: "actions",
-      header: "",
-      width: "4rem",
-      align: "right",
-      cell: (r) => <RowActions label={r.label} onDelete={() => setConfirm(r)} />,
-    },
   ];
+  const ticked = types.filter((t) => selected.has(t.id));
 
   return (
     <SettingsListPage
@@ -67,8 +62,21 @@ export function RelationTypesPage() {
       intro="The labels available when connecting entities."
       search={{ value: search.query, onChange: search.setQuery, label: "Search relationship types" }}
       lead={{ label: "Add relationship type", onClick: () => setEditing("new") }}
+      selection={{
+        count: ticked.length,
+        total: types.length,
+        onClear: () => setSelected(new Set()),
+        actions: [{ id: "delete", label: "Delete", icon: <Trash2 size={13} />, danger: true, onClick: () => setDeleting(ticked) }],
+      }}
       overlays={
-        <RelationTypeDelete type={confirm} onCancel={() => setConfirm(null)} />
+        <RelationTypesDelete
+          types={deleting}
+          onCancel={() => setDeleting([])}
+          onDone={() => {
+            setDeleting([]);
+            setSelected(new Set());
+          }}
+        />
       }
     >
       <SettingsTable
@@ -76,6 +84,7 @@ export function RelationTypesPage() {
         columns={columns}
         data={search.rows}
         getRowId={(r) => r.id}
+        selection={{ selected, onChange: setSelected, label: (r) => r.label }}
         onRowClick={(r) => setEditing(r.id)}
         rowAriaLabel={(r) => `Edit ${r.label}`}
         emptyState={

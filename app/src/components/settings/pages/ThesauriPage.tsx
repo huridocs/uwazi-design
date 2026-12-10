@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { useAtom, useAtomValue } from "jotai";
 import { openThesaurusRequestAtom } from "../../../atoms/devSwitches";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Trash2 } from "lucide-react";
 import { SettingsListPage, useSettingsSearch } from "../SettingsListPage";
 import { SettingsEmptyState } from "../SettingsEmptyState";
 import { SettingsTable, type Column } from "../SettingsTable";
-import { RowActions } from "../RowActions";
 import { ThesaurusDelete } from "../../shared/SettingsDeletes";
 import { ThesaurusEditor } from "./ThesaurusEditor";
 import type { SettingsThesaurus } from "../../../data/settings";
@@ -18,7 +17,9 @@ export function ThesauriPage() {
   // created from the edit form is listed here, and this page's own changes
   // reach the form.
   const thesauri = useAtomValue(thesauriAtom(dataSource));
-  const [confirm, setConfirm] = useState<SettingsThesaurus | null>(null);
+  // Delete is for ticked rows, from the selection bar, as every Settings list.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState<SettingsThesaurus[]>([]);
   const [editing, setEditing] = useState<SettingsThesaurus | "new" | null>(null);
   // A request to open an editor by id (the Dev panel, SD-6), taken once.
   const [request, setRequest] = useAtom(openThesaurusRequestAtom);
@@ -48,14 +49,8 @@ export function ThesauriPage() {
       width: "8rem",
       cell: (t) => <span className="text-xs text-ink-tertiary tabular-nums">{t.itemCount}</span>,
     },
-    {
-      id: "actions",
-      header: "",
-      width: "4rem",
-      align: "right",
-      cell: (t) => <RowActions label={t.name} onDelete={() => setConfirm(t)} />,
-    },
   ];
+  const ticked = thesauri.filter((t) => selected.has(t.id));
 
   return (
     <SettingsListPage
@@ -64,13 +59,29 @@ export function ThesauriPage() {
       intro="Controlled vocabularies you can attach to template properties."
       search={{ value: search.query, onChange: search.setQuery, label: "Search thesauri" }}
       lead={{ label: "Add thesaurus", onClick: () => setEditing("new") }}
-      overlays={<ThesaurusDelete thesaurus={confirm} onCancel={() => setConfirm(null)} />}
+      selection={{
+        count: ticked.length,
+        total: thesauri.length,
+        onClear: () => setSelected(new Set()),
+        actions: [{ id: "delete", label: "Delete", icon: <Trash2 size={13} />, danger: true, onClick: () => setDeleting(ticked) }],
+      }}
+      overlays={
+        <ThesaurusDelete
+          thesauri={deleting}
+          onCancel={() => setDeleting([])}
+          onDone={() => {
+            setDeleting([]);
+            setSelected(new Set());
+          }}
+        />
+      }
     >
       <SettingsTable
         corpusScoped
         columns={columns}
         data={search.rows}
         getRowId={(t) => t.id}
+        selection={{ selected, onChange: setSelected, label: (t) => t.name }}
         onRowClick={(t) => setEditing(t)}
         rowAriaLabel={(t) => `Edit ${t.name}`}
         emptyState={

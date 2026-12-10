@@ -61,17 +61,16 @@ const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, 
  *  up; on a phone a row wraps (name, then type and flags). */
 const COLUMNS = "1.25rem 1.25rem minmax(0,1.1fr) 8.5rem minmax(0,1.4fr) 4.25rem 3.5rem 3.5rem 4.5rem";
 
-/** Read-only option pills, only those that apply, in Uwazi's order. */
+/** Read-only option pills, only those that apply, in Uwazi's order. Required,
+ *  Use as filter and Show in cards are the row's own columns, so no pill
+ *  repeats them. */
 function optionPills(
   p: PropertyDef,
   names: { relation: (id?: string) => string; thesaurus: (id?: string) => string; template: (id?: string) => string },
 ): string[] {
   const out: string[] = [];
-  if (p.showInCard) out.push("Show in cards");
   if (p.noLabel) out.push("No label");
-  if (p.filter) out.push("Use as filter");
   if (p.prioritySorting) out.push("Priority sorting");
-  if (p.required) out.push("Required");
   if (p.defaultfilter) out.push("Default filter");
   if (p.generatedId) out.push("Generated ID");
   if (p.fullWidth) out.push("Full width");

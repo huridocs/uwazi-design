@@ -54,7 +54,7 @@ export function SettingsSection({
   action?: ReactNode;
   /** On a full-width form (no measure), from a wide container the heading and
    *  description take a column of their own beside the fields, which keep
-   *  a 46rem measure; stacked below that. Needs an `@container` ancestor. */
+   *  the 40rem measure; stacked below that. Needs an `@container` ancestor. */
   aside?: boolean;
   children: ReactNode;
 }) {
@@ -65,7 +65,7 @@ export function SettingsSection({
         data-component="SettingsSection"
         data-layout="aside"
         aria-labelledby={title ? headingId : undefined}
-        className="grid grid-cols-1 gap-3 @4xl:grid-cols-[minmax(12rem,17rem)_minmax(0,46rem)] @4xl:gap-x-12 min-w-0 pt-6 border-t border-border-soft first:pt-0 first:border-t-0"
+        className="grid grid-cols-1 gap-3 @4xl:grid-cols-[minmax(12rem,17rem)_minmax(0,40rem)] @4xl:gap-x-12 min-w-0 pt-6 border-t border-border-soft first:pt-0 first:border-t-0"
       >
         <div data-part="heading" className="min-w-0 flex flex-col items-start gap-2">
           {title && (

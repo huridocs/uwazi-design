@@ -88,7 +88,7 @@ const goLibrary = async (p) => {
 };
 const makePublic = async (p) => {
   await openSystemSettings(p, "Collection");
-  await p.getByText("Public instance", { exact: true }).click();
+  await p.getByText("Public collection", { exact: true }).click();
   await p.getByRole("button", { name: "Save", exact: true }).click();
   await p.waitForTimeout(300);
 };

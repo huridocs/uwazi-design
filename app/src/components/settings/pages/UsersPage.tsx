@@ -1,8 +1,7 @@
 import { AlertBanner } from "../../shared/AlertBanner";
 import { useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import { KeyRound, Lock, Mail, Shield, Trash2, UserPlus, Users } from "lucide-react";
-import { Hint } from "../../shared/Hint";
+import { KeyRound, Mail, Shield, Trash2, UserPlus, Users } from "lucide-react";
 import { SettingsListPage, useSettingsSearch } from "../SettingsListPage";
 import { SettingsEmptyState } from "../SettingsEmptyState";
 import { SettingsTable, type Column } from "../SettingsTable";
@@ -102,17 +101,10 @@ export function UsersPage() {
             {u.username.slice(0, 2)}
           </span>
           <div className="min-w-0">
-            <p className={`flex items-center gap-1.5 font-medium truncate ${u.locked ? "text-seal-label" : "text-ink"}`}>
+            {/* A locked account says so in words, in Protection; the padlock
+                is the Library's mark for a restricted record. */}
+            <p className="flex items-center gap-1.5 font-medium truncate text-ink">
               <span className="truncate">{u.username}</span>
-              {u.locked && (
-                <Hint text="Account locked">
-                  {(hint) => (
-                    <span {...hint} tabIndex={0} aria-label="Account locked" className="relative inline-flex shrink-0 rounded-sm focus-visible:outline-2 focus-visible:outline-carbon">
-                      <Lock size={12} aria-hidden />
-                    </span>
-                  )}
-                </Hint>
-              )}
               {u.id === me?.id && <span className="text-xs font-normal text-ink-tertiary">(you)</span>}
             </p>
             <p className="text-xs text-ink-tertiary truncate">{u.email}</p>
@@ -148,17 +140,22 @@ export function UsersPage() {
     },
     {
       id: "2fa",
-      // Uwazi's Protection column: a pill that reads the account's 2FA flag.
+      // Uwazi's Protection column: a pill that reads the account's 2FA flag,
+      // and a Locked badge for an account locked after failed log-ins.
       header: "Protection",
       width: "8.5rem",
-      cell: (u) =>
-        u.using2fa ? (
-          <span className="text-meta font-semibold px-2 py-0.5 rounded-md w-fit whitespace-nowrap bg-success-light text-success-label">
-            Password + 2fa
-          </span>
-        ) : (
-          <span className="text-meta font-semibold px-2 py-0.5 rounded-md w-fit bg-warm text-ink-secondary">Password</span>
-        ),
+      cell: (u) => (
+        <div className="flex flex-wrap gap-1">
+          {u.using2fa ? (
+            <span className="text-meta font-semibold px-2 py-0.5 rounded-md w-fit whitespace-nowrap bg-success-light text-success-label">
+              Password + 2FA
+            </span>
+          ) : (
+            <span className="text-meta font-semibold px-2 py-0.5 rounded-md w-fit bg-warm text-ink-secondary">Password</span>
+          )}
+          {u.locked && <span className="text-meta font-semibold px-2 py-0.5 rounded-md w-fit bg-warning-light text-warning-label">Locked</span>}
+        </div>
+      ),
     },
     {
       id: "actions",
@@ -273,19 +270,19 @@ export function UsersPage() {
             >
               <Mail size={13} aria-hidden /> Sent emails
             </button>
-            <div className="w-36">
-              <Select
-                value={roleFilter}
-                onChange={(v) => setRoleFilter(v as UserRole | "")}
-                ariaLabel="Filter by role"
-                options={[
-                  { value: "", label: "All roles" },
-                  { value: "admin", label: "Admin" },
-                  { value: "editor", label: "Editor" },
-                  { value: "collaborator", label: "Collaborator" },
-                ]}
-              />
-            </div>
+            {/* No fixed-width box: the Select draws its own width, so the
+                toolbar's end meets the table's end edge. */}
+            <Select
+              value={roleFilter}
+              onChange={(v) => setRoleFilter(v as UserRole | "")}
+              ariaLabel="Filter by role"
+              options={[
+                { value: "", label: "All roles" },
+                { value: "admin", label: "Admin" },
+                { value: "editor", label: "Editor" },
+                { value: "collaborator", label: "Collaborator" },
+              ]}
+            />
           </>
         )
       }

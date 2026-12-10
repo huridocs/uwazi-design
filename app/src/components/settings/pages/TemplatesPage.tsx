@@ -100,6 +100,13 @@ export function TemplatesPage() {
     filters.rows,
     ticked.map((r) => r.template.id),
   );
+  // A ticked template Uwazi will not delete refuses the delete in the dialog,
+  // which names the rule and offers only OK.
+  const refused = ticked.flatMap((r) => {
+    const why = deleteBlock(r);
+    return why ? [ticked.length > 1 ? `${r.template.name}: ${why}` : why] : [];
+  });
+  const block = [...refused, ...(cascade.block ? [cascade.block] : [])].join(" ") || null;
 
   if (editing)
     return (
@@ -245,7 +252,7 @@ export function TemplatesPage() {
               ...(cascade.filters.length ? [`Removed from Filters: ${cascade.filters.join(", ")}.`] : []),
               ...(cascade.properties.length || cascade.filters.length ? [] : ["Nothing else changes."]),
             ],
-            block: cascade.block,
+            block,
           }}
           onConfirm={confirmDelete}
           onCancel={() => setConfirm(false)}
@@ -264,16 +271,8 @@ export function TemplatesPage() {
         onSort={onSort}
         selection={{
           selected,
-          onChange: (next) => {
-            // A row that cannot be deleted is never part of the selection.
-            const ok = new Set([...next].filter((id) => {
-              const r = rows.find((x) => x.template.id === id);
-              return r && !deleteBlock(r);
-            }));
-            setSelected(ok);
-          },
+          onChange: setSelected,
           label: (r) => r.template.name,
-          disabledReason: deleteBlock,
         }}
         emptyState={
           <SettingsEmptyState

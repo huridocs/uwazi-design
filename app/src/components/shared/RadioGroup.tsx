@@ -44,9 +44,10 @@ export function RadioGroup({
             key={opt.id}
             data-part="option"
             data-disabled={opt.disabled || undefined}
-            className={`flex items-start gap-2.5 rounded-lg border bg-paper px-3 py-2.5 transition-colors ${
+            // Selected is parchment, as every selected state; no ink border.
+            className={`flex items-start gap-2.5 rounded-lg border border-border px-3 py-2.5 transition-colors ${
               opt.disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
-            } ${checked ? "border-ink" : opt.disabled ? "border-border" : "border-border hover:bg-warm"} ${
+            } ${checked ? "bg-parchment" : opt.disabled ? "bg-paper" : "bg-paper hover:bg-warm"} ${
               inline ? "flex-1 min-w-[8rem]" : ""
             }`}
           >

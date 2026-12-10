@@ -9,7 +9,7 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   The one 2FA code is `MOCK_2FA_CODE` (246810), for setup and for the login's second step.
 - `sessionStateAtom` (`atoms/users.ts`) is signed in or out. The prototype opens signed in as
   `signedInUserIdAtom`. Log out (`logOutAtom`) goes to the Library: a public collection (Settings ›
-  Collection, Public instance) shows it to the anonymous visitor with Log in in the navbar and no
+  Collection, Public collection) shows it to the anonymous visitor with Log in in the navbar and no
   Settings or Tools (`settingsAccessAtom` allows nothing); a private one (the default) shows only the
   login screen (`App`). `endSessionAtom` (Dev panel › End session) is an ended session: the login
   screen with a note, then back to the last work view (`returnToAtom`, a prototype addition).
