@@ -1,4 +1,5 @@
 import { atom, type Getter, type Setter } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { libraryPaneSideAtom } from "./paneSide";
 import { lockedEntityIds } from "../utils/listCellEdit";
 
@@ -69,7 +70,14 @@ export const dirtyFormsListAtom = atom((get): readonly (DirtyForm & { pane: Side
  *  form's Save writes every scalar field it holds, so a List cell edited
  *  meanwhile would be overwritten in silence. Their cells are read-only
  *  ("Being edited in the form") until the form closes. */
-export const formEntityIdsAtom = atom((get): ReadonlySet<string> => lockedEntityIds(get(dirtyFormsAtom)));
+export const formEntityIdsAtom = selectAtom(
+  dirtyFormsAtom,
+  (forms): ReadonlySet<string> => lockedEntityIds(forms),
+  // The same set while the ids are the same: a draft re-registers on every
+  // keystroke of its title (the discard message names it), and a new set
+  // each time re-rendered the whole List under the modal.
+  (a, b) => a.size === b.size && [...a].every((id) => b.has(id)),
+);
 
 /** The first dirty form, if any — what the guard would be protecting. Also
  *  drives the beforeunload listener in `UnsavedChangesGuard`. */

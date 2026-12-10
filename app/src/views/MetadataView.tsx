@@ -54,7 +54,7 @@ import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
 import { draftPrefillAtom, resolveFills, withFills, type ResolvedFill } from "../atoms/draftPrefill";
 import { previewEntityIdAtom } from "../atoms/entityPreview";
-import { fillHeld } from "../utils/filterPrefill";
+import { fillHeld, withoutFill } from "../utils/filterPrefill";
 import { sameTitles } from "../utils/titleMatch";
 import { draftKnownTitleAtom, draftSavedChildrenAtom, draftMarksAtom, draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
@@ -560,12 +560,9 @@ function EntityEditBody({
           Object.fromEntries(
             LANGUAGES.map((l) => [
               l,
-              prev[l].map((x) => {
-                if (x.id !== fill.property) return x;
-                const out: MetadataField = { ...x, value: "", ...(x.type === "multiselect" ? { values: [] } : {}) };
-                delete out.valueIds;
-                return out;
-              }),
+              // Only the filter's value: a multiselect keeps what the reader
+              // added beside it.
+              prev[l].map((x) => (x.id === fill.property ? withoutFill(x, fill, fill.labels?.[l] ?? fill.text) : x)),
             ]),
           ) as Record<Language, MetadataField[]>,
       );

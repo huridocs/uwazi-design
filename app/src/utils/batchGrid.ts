@@ -9,6 +9,7 @@ import type { ThesaurusValue } from "../data/settings";
 import type { PropertyDef } from "../data/templates/types";
 import { templateMirror } from "../data/templates/mirror";
 import { templateFields } from "./createEntity";
+import { formatDate } from "./dateFormat";
 import { foldLabel, requiredNames } from "./createRules";
 import { geoParts, linkParts, rangeParts, scalarCellMessage, typedFromText } from "./cellValues";
 import { entityCardLine } from "./entityFields";
@@ -561,7 +562,7 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
       const notes = homonymNotes(
         twin.twins!.map((t) => {
           const e = L.entity(t.id);
-          return { id: t.id, detail: e ? entityCardLine(e, L.language) : undefined, createdAt: t.createdAt };
+          return { id: t.id, detail: e ? entityCardLine(e, L.language) : undefined, createdAt: t.createdAt ? formatDate(t.createdAt) : undefined };
         }),
       );
       return {
@@ -569,7 +570,7 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         blocks: true,
         missing: false,
         message: twinsMessage(twin.twins!.length, target, twin.text),
-        actions: twin.twins!.slice(0, 4).map((t) => ({
+        actions: twin.twins!.map((t) => ({
           kind: "pick" as const,
           label: twinLabel(target, notes.get(t.id)),
           to: twin.text,

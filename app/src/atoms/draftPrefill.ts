@@ -174,3 +174,31 @@ export const startDraftFromLibraryAtom = atom(null, (get, set, { typeId, corpus 
   set(draftPrefillAtom, fillsSomewhere ? { id, corpus, picks, dismissed: [] } : null);
   return id;
 });
+
+/** "Save and create another": the next draft of the same template, with the
+ *  pinned values carried and, when the draft just saved was filled from the
+ *  Library's filters, the same fills (less the ones dismissed, and less a
+ *  pinned field, which keeps the value carried). The chips line stays, so
+ *  the form does not move. */
+export const startNextDraftAtom = atom(
+  null,
+  (
+    get,
+    set,
+    { from, typeId, corpus, carry, only }: { from: string; typeId: string; corpus: Corpus; carry: Partial<Record<Language, MetadataField[]>>; only: ReadonlySet<string> },
+  ): string => {
+    const prefill = get(draftPrefillAtom);
+    const held = prefill?.id === from ? prefill : null;
+    const fills = held ? resolveFills(get, corpus, typeId, get(languageAtom), held.picks) : [];
+    const skip = new Set([...only, ...(held?.dismissed ?? [])]);
+    const id = set(startDraftAtom, {
+      typeId,
+      corpus,
+      carry,
+      only,
+      ...(fills.length ? { fill: (fields: Record<Language, MetadataField[]>) => withFills(fields, fills, corpus, typeId, skip) } : {}),
+    });
+    set(draftPrefillAtom, held ? { ...held, id } : null);
+    return id;
+  },
+);

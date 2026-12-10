@@ -3,7 +3,7 @@
 // entity (src/utils/filterPrefill.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fillHeld, filterFills, pickUsable, type FacetPick, type PrefillLookups, type PrefillProperty } from "../src/utils/filterPrefill.ts";
+import { fillHeld, filterFills, pickUsable, withoutFill, type FacetPick, type PrefillLookups, type PrefillProperty } from "../src/utils/filterPrefill.ts";
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 
@@ -113,4 +113,15 @@ test("the chip shows while the field still holds the value", () => {
   const rel = { property: "rel-people", kind: "relationship" as const, entityId: "p1", text: "María Elena Almeida" };
   assert.equal(fillHeld(rel, undefined, ["p1", "p2"]), true);
   assert.equal(fillHeld(rel, undefined, ["p2"]), false);
+});
+
+test("a multiselect chip's × takes out the filter's value only", () => {
+  const fill = { property: "descriptores", kind: "multiselect" as const, valueId: "t1", text: "Tortura" };
+  const field = { type: "multiselect", value: "Tortura, Desaparición forzada", values: ["Tortura", "Desaparición forzada"], valueIds: ["t1", "d2"] };
+  assert.deepEqual(withoutFill(field, fill, "Tortura"), { type: "multiselect", value: "Desaparición forzada", values: ["Desaparición forzada"], valueIds: ["d2"] });
+  // No ids: by the label in the field's language.
+  const byLabel = { type: "multiselect", value: "Torture, Other", values: ["Torture", "Other"] };
+  assert.deepEqual(withoutFill(byLabel, fill, "Torture"), { type: "multiselect", value: "Other", values: ["Other"] });
+  // A select empties.
+  assert.deepEqual(withoutFill({ type: "select", value: "Honduras", valueIds: ["h"] }, { ...fill, kind: "select" }, "Honduras"), { type: "select", value: "" });
 });

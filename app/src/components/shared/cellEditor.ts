@@ -6,4 +6,6 @@
 export const CELL_FRAME = "has-[:focus]:ring-2 has-[:focus]:ring-inset has-[:focus]:ring-carbon/40";
 /** The frame of a cell whose value is refused: the ring is seal. */
 export const CELL_FRAME_INVALID = "ring-2 ring-inset ring-seal-label";
-export const CELL_INPUT = "min-w-0 flex-1 h-8 bg-transparent border-0 focus:outline-none placeholder:text-ink-muted";
+/** The input; its height is the host's (`h-8` in the grid, the row's in the
+ *  List). */
+export const CELL_INPUT = "min-w-0 flex-1 bg-transparent border-0 focus:outline-none placeholder:text-ink-muted";

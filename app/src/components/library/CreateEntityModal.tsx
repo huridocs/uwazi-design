@@ -16,7 +16,6 @@ import {
   recordCreatedUndoAtom,
   undoAtom,
   undoStatusAtom,
-  startDraftAtom,
   type DraftParent,
 } from "../../atoms/entityChanges";
 import { closeEntityInEveryPane, ENTITY_VIEW_ATOMS, rightPaneStore } from "../../atoms/librarySplit";
@@ -25,6 +24,7 @@ import { libraryPaneSideAtom } from "../../atoms/paneSide";
 import { filtersDrawerBase, overlayEntityBase, overlayStackBase } from "../../atoms/rightPane";
 import { focusedEntityIdAtom, focusEntityForPreviewAtom } from "../../atoms/focusedEntity";
 import { fillTargetAtom } from "../../atoms/fillTarget";
+import { startNextDraftAtom } from "../../atoms/draftPrefill";
 import { dirtyFormsListAtom, draftsDiscardedAtom } from "../../atoms/dirtyGuard";
 import { useRegisterDirtyForm } from "../../hooks/useDirtyGuard";
 import { attachUploadsAtom, cancelUploadsOfAtom } from "../../atoms/fileUploads";
@@ -151,7 +151,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
   const store = useStore();
   const commitDraft = useSetAtom(commitDraftAtom);
   const attachUploads = useSetAtom(attachUploadsAtom);
-  const startDraft = useSetAtom(startDraftAtom);
+  const startNextDraft = useSetAtom(startNextDraftAtom);
   const closeChild = useSetAtom(closeChildDraftAtom);
   const discardStack = useSetAtom(discardDraftStackAtom);
   const requestCancel = useSetAtom(draftCancelRequestAtom);
@@ -420,7 +420,7 @@ function Layers({ root }: { root: ReturnType<typeof useStore> }) {
         ? `The next one is open, with ${pinned.size} pinned ${pinned.size === 1 ? "value" : "values"}.`
         : "The next one is open.",
     );
-    startDraft({ typeId, corpus, carry: result.fieldsByLang, only: pinned });
+    startNextDraft({ from: draftId, typeId, corpus, carry: result.fieldsByLang, only: pinned });
   };
 
   const said = lastSaved?.parentId === draftId ? lastSaved : null;

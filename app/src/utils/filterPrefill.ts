@@ -96,3 +96,26 @@ export function fillHeld(
   if (field.valueIds?.length) return field.valueIds.includes(fill.valueId);
   return fill.kind === "multiselect" ? !!field.values?.includes(fill.text) : field.value === fill.text;
 }
+
+/** The field with a fill's value taken out (its chip's ×). A select empties;
+ *  a multiselect drops that one value, by id or else by its label in the
+ *  field's language, and keeps the values the reader added. */
+export function withoutFill<F extends { type: string; value: string; valueIds?: string[]; values?: string[] }>(
+  field: F,
+  fill: FilterFill & { kind: "select" | "multiselect" },
+  label: string,
+): F {
+  if (field.type !== "multiselect") {
+    const out = { ...field, value: "" };
+    delete out.valueIds;
+    return out;
+  }
+  const values = field.values ?? [];
+  const ids = field.valueIds;
+  const at = ids?.length ? ids.indexOf(fill.valueId) : values.indexOf(label);
+  if (at < 0) return field;
+  const nextValues = values.filter((_, i) => i !== at);
+  const out = { ...field, values: nextValues, value: nextValues.join(", ") };
+  if (ids?.length) out.valueIds = ids.filter((_, i) => i !== at);
+  return out;
+}

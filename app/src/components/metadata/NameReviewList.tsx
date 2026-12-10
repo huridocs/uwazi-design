@@ -7,6 +7,7 @@ import { templateMirror } from "../../data/templates/mirror";
 import { EntityPill } from "../shared/EntityPill";
 import { BAR_GHOST, COMMIT_FILL } from "../shared/warmButton";
 import { entityCardLine } from "../../utils/entityFields";
+import { formatDate } from "../../utils/dateFormat";
 import {
   asNewLabel,
   closeMessage,
@@ -167,7 +168,7 @@ export function NameReviewList({
           const nameId = `${baseId}-${i}`;
           const notes =
             s.kind === "twins"
-              ? homonymNotes(s.twins.map((t) => ({ id: t.id, detail: entityCardLine(t.entity, language) || undefined, createdAt: t.entity.createdAt })))
+              ? homonymNotes(s.twins.map((t) => ({ id: t.id, detail: entityCardLine(t.entity, language) || undefined, createdAt: t.entity.createdAt ? formatDate(t.entity.createdAt) : undefined })))
               : null;
           return (
             <li key={`${row.text}-${i}`} data-part="name" data-state={s.kind} className="flex items-start gap-2 px-3 py-2 border-t border-border/40 first:border-t-0">
@@ -197,7 +198,7 @@ export function NameReviewList({
                 )}
                 <div className="flex flex-wrap gap-1">
                   {s.kind === "twins" &&
-                    s.twins.slice(0, 4).map((t) => (
+                    s.twins.map((t) => (
                       <button key={t.id} type="button" data-part="pick" aria-describedby={nameId} onClick={() => choose(i, { kind: "use", id: t.id })} className={action}>
                         {twinLabel(typeName, notes!.get(t.id))}
                       </button>

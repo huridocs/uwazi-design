@@ -200,6 +200,12 @@ export function parseNameList(text: string): string[] {
  *  "María;" is one name, searched as one. */
 export const isNameList = (text: string) => NAME_LIST_SEPARATOR.test(text) && parseNameList(text).length > 1;
 
+/** A list in a search box, unless a ";" is its only separator and the whole
+ *  text is an entity's title (`isTitle`: the same title or the same words):
+ *  "Pérez; hermanos" is then that title, searched and created as one. */
+export const isNameListIn = (text: string, isTitle: (text: string) => boolean) =>
+  isNameList(text) && !(!/[\r\n]/.test(text) && isTitle(text));
+
 /** Pasted text for a one-line search box: its line breaks become "; ", so
  *  the list survives (an `<input>` drops line breaks). */
 export const flattenPastedList = (text: string) => text.replace(/\s*(?:\r?\n|\r)+\s*/g, "; ").replace(/^;\s*|;\s*$/g, "");

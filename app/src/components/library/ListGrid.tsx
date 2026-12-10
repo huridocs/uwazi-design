@@ -222,12 +222,15 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, ..
       if (!inside && (lastGrid !== self.current || (t && t !== document.body))) return;
       // The newest change still on the undo stack (a Beacon Undo may have
       // taken some already).
-      let last = undoRefs.current.pop();
-      while (last && !store.get(undoStatusAtom(last.ref)).op) last = undoRefs.current.pop();
+      // A refused one stays the latest: the next Cmd/Ctrl+Z says so again
+      // rather than undoing an older change.
+      while (undoRefs.current.length && !store.get(undoStatusAtom(undoRefs.current[undoRefs.current.length - 1].ref)).op) undoRefs.current.pop();
+      const last = undoRefs.current[undoRefs.current.length - 1];
       if (!last) return;
       ev.preventDefault();
       const title = getEntity(last.rowId)?.title ?? "the entity";
       if (store.set(undoAtom, last.ref)) {
+        undoRefs.current.pop();
         setLine({ text: `${last.label} restored on ${title}`, error: false });
         const index = rowIndex(last.rowId);
         if (index >= 0) pendingFocus.current = { rowId: last.rowId, colId: last.colId, index };
@@ -354,7 +357,11 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, ..
               })()
             : [];
         return (
-          <CellEditor
+          <>
+            <span aria-hidden className="invisible flex min-w-0">
+              {col.cell(row, i)}
+            </span>
+            <CellEditor
             key={`${row.id}:${col.id}`}
             initial={editing.seed ?? editing.before}
             label={`${labels[col.id] ?? col.id}, ${row.title}`}
@@ -365,6 +372,7 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, ..
             onKey={onEditorKey}
             onBlur={onEditorBlur}
           />
+          </>
         );
       }
       const content = col.cell(row, i);
@@ -411,7 +419,8 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, ..
               "aria-invalid": here && editing?.message ? true : undefined,
               title: isLocked ? LOCKED_HINT : undefined,
               "data-editable": kind && !isLocked ? "" : undefined,
-              className: "group/cell focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40",
+              // The cell being edited takes the row's height, for the editor.
+              className: `${here ? "self-stretch" : ""} group/cell focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40`,
               onDoubleClick: kind
                 ? (ev) => {
                     ev.stopPropagation();
@@ -499,7 +508,9 @@ function CellEditor({
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
   return (
-    <div className={`relative z-[2] flex items-center w-full h-8 rounded-sm bg-paper ${invalid ? CELL_FRAME_INVALID : CELL_FRAME}`}>
+    // Over the cell, at the row's own height: the cell keeps its value
+    // (hidden) under it, so no row moves while a cell is edited.
+    <div className={`absolute inset-0 z-[2] flex items-center rounded-sm bg-paper ${invalid ? CELL_FRAME_INVALID : CELL_FRAME}`}>
       <input
         ref={ref}
         data-part="cell-editor"
@@ -512,7 +523,7 @@ function CellEditor({
         onKeyDown={(e) => onKey(e, text)}
         onBlur={() => onBlur(text)}
         onClick={(e) => e.stopPropagation()}
-        className={`${CELL_INPUT} px-2 text-sm text-ink`}
+        className={`${CELL_INPUT} h-full px-2 text-sm text-ink`}
       />
       {listId && (
         <datalist id={listId}>

@@ -78,6 +78,9 @@ const pushUndoAtom = atom(null, (get, set, op: UndoOp) => {
 /** The refs whose undo has run, so a notification's dimmed Undo can say
  *  "Already undone" and not "replaced". */
 export const undoneRefsAtom = atom<string[]>([]);
+/** The refs a later run of the same batch took over (`recordCreatedUndoAtom`):
+ *  off the stack, but not by age, so their Undo names the newer one. */
+export const joinedRefsAtom = atom<string[]>([]);
 let unlinkNonce = 0;
 
 let undoSeq = 0;
@@ -113,13 +116,14 @@ export function undoStatusAtom(ref: string | undefined) {
   return atom((get) => {
     const op = undoOpOf(get(undoStackAtom), ref);
     const undone = !!ref && get(undoneRefsAtom).includes(ref);
-    if (!op) return { op, conflicts: 0, undone };
+    const joined = !!ref && get(joinedRefsAtom).includes(ref);
+    if (!op) return { op, conflicts: 0, undone, joined };
     const conflicts = undoConflicts(op, {
       layer: get(overlayValueAtom)[op.corpus],
       references: op.kind === "uncreate" ? get(referencesAtom) : [],
       access: op.kind === "share" ? get(entityAccessAtom) : {},
     });
-    return { op, conflicts, undone };
+    return { op, conflicts, undone, joined };
   });
 }
 
@@ -1139,6 +1143,10 @@ export const addNamesAtom = atom(
       created.push(id);
       return id;
     });
+    // Nothing created: the field's own × takes each one back out, and an
+    // Undo that only unlinks would outlive the form that holds the field
+    // (saved or closed, it would report success and change nothing).
+    if (!created.length) return { ids, created, ref: "" };
     undoSeq += 1;
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
     set(pushUndoAtom, nameAddUndo({ ref, corpus, created, linked: ids, editor, baseline: get(overlayValueAtom)[corpus].patched }));
@@ -1172,7 +1180,10 @@ export const recordCreatedUndoAtom = atom(
     // entity against the baseline its own run left.
     const was = batch ? get(undoStackAtom).find((o) => o.kind === "uncreate" && o.batch === batch && o.corpus === corpus) : undefined;
     const joins = was?.kind === "uncreate" ? was : null;
-    if (joins) set(undoStackAtom, (prev) => dropUndo(prev, joins.ref));
+    if (joins) {
+      set(undoStackAtom, (prev) => dropUndo(prev, joins.ref));
+      set(joinedRefsAtom, (prev) => [...prev, joins.ref]);
+    }
     set(pushUndoAtom, {
       ref,
       kind: "uncreate",

@@ -139,8 +139,10 @@ Part 5 (the Create menu, the modal and the grid).
   the template matches the text (`RelationshipFieldEditor`'s `onCreate`); it opens a child draft
   with that title.
   - Add several: text holding a line break or ";" between two names is a list
-    (`isNameList`, `parseNameList`: bullets and numbers dropped, names that fold alike kept once;
-    a pasted list's line breaks become "; " because an input drops them). The picker's only row
+    (`isNameListIn`, `parseNameList`: bullets and numbers dropped, names that fold alike kept
+    once; a pasted list's line breaks become "; " because an input drops them). A ";" alone does
+    not make a list when the whole text is the title, or the same words, of an entity of the
+    target template. The picker's only row
     is then "Add 5 names…" (Enter opens it too), and it opens `NameReviewList` in the picker's
     place. Each name is resolved with `resolveTitle`, the resolver Batch entry's relationship
     cells use, and printed in the grid's wording (`twinsMessage`, `closeMessage`, `twinLabel`,
@@ -218,10 +220,13 @@ Part 5 (the Create menu, the modal and the grid).
     does not change. Upload of one file does not read the filters.
   - The line "Filled from your filters:" ("From filters:" on a phone) sits at the top of the form
     with one chip per field that still holds what the filter put there (field label, value, ×).
-    × empties the field and moves the focus to the next chip, else Title. A template change fills
+    × takes out the filter's value (a select empties; a multiselect keeps the values the reader
+    added, `withoutFill`) and moves the focus to the next chip, else Title. A template change fills
     the new template's empty fields, except those whose chip was removed. The line is there, at
     a fixed `h-7`, for the whole draft when the filters fill a field of any of the collection's
-    templates, and not at all otherwise, so a template change never moves the form.
+    templates, and not at all otherwise, so a template change never moves the form. "Save and
+    create another" (`startNextDraftAtom`) fills the next draft the same way, less the chips
+    removed and the pinned fields, and keeps the line.
   - Already in the library: in the Title's message line, after three folded characters, the
     entities of the same template whose title is the same folded or the same words in another
     order (`sameTitles`, tiers 0 and 1): "Already in the library: <title> · Open", and "+N more"
@@ -364,6 +369,8 @@ Part 5 (the Create menu, the modal and the grid).
   reverts a newer change: a later write to the same entity refuses it until that write is undone
   too. `undoStatusAtom(ref)` gives a button its op, its conflict count and whether it ran.
   An Add several's Undo works until the form that holds the field is saved: the saved record then
-  links the created entities, which counts as linking them.
+  links the created entities, which counts as linking them. An Add several that created nothing
+  records no Undo; each entity leaves the field with its ×. A creation's op keeps the record each
+  entity was stored with (`stored`), so any later edit refuses it, whatever patch that edit wrote.
 - Every entity search box over titles (the picker, the Relationships tab's dialog, Connect to,
   Copy from, Bert's add menu) ranks through `searchTitles` / `rankByTitle`.

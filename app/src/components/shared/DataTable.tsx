@@ -184,7 +184,8 @@ export function DataTable<T>({
         <table
           role={grid ? "grid" : "table"}
           aria-rowcount={grid ? grid.rowCount + 1 : undefined}
-          aria-colcount={grid ? columns.length : undefined}
+          // The row's own action cell (the preview button) is the first.
+          aria-colcount={grid ? columns.length + (onRowClick ? 1 : 0) : undefined}
           className="block w-full"
         >
           <thead role="rowgroup" data-part="header" className={`block ${host ? "sticky z-[2]" : ""}`} style={host ? { top: stickyTop } : undefined}>
@@ -208,7 +209,7 @@ export function DataTable<T>({
                     scope="col"
                     data-part="column-header"
                     data-column={col.id}
-                    aria-colindex={grid ? ci + 1 : undefined}
+                    aria-colindex={grid ? ci + 1 + (onRowClick ? 1 : 0) : undefined}
                     aria-sort={
                       sortable
                         ? active
@@ -307,7 +308,7 @@ export function DataTable<T>({
                         so their controls stay clickable; clicks on cell content
                         bubble to the row's plain onClick. */}
                     {clickable && (
-                      <td role={grid ? "gridcell" : "cell"} className="absolute inset-0">
+                      <td role={grid ? "gridcell" : "cell"} aria-colindex={grid ? 1 : undefined} className="absolute inset-0">
                         <button
                           type="button"
                           aria-pressed={selected}
@@ -329,7 +330,7 @@ export function DataTable<T>({
                           key={col.id}
                           {...cellExtra}
                           role={grid ? "gridcell" : "cell"}
-                          aria-colindex={grid ? ci + 1 : undefined}
+                          aria-colindex={grid ? ci + 1 + (onRowClick ? 1 : 0) : undefined}
                           data-part="cell"
                           data-column={col.id}
                           className={`relative flex items-center min-w-0 text-ink ${alignClass[col.align ?? "left"]} ${col.align === "right" && ci < columns.length - 1 ? "pe-3" : ""} ${

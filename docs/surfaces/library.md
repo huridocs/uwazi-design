@@ -270,7 +270,9 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     select value in every language. It is one undo (`restore`) with the Beacon line "Case
     number changed on Case 11.137" and Undo. Cmd/Ctrl+Z undoes the List's latest change while
     the focus is not in a text box and no dialog is open; a later write to the entity refuses
-    it, as every restore undo.
+    it, as every restore undo, and a refused one stays the latest (the next Cmd/Ctrl+Z says so
+    again, never undoing an older change). The editor sits over the cell at the row's height,
+    so no row moves while a cell is edited.
   - The line under the table (`role="status"`, fixed height, sticky at the inline start) says
     "Case number saved", "… restored", a refused value's problem, or that the row is locked.
   - The open-form lock: while an entity's edit form or draft is open (`DirtyForm.entityId`,

@@ -9,6 +9,7 @@ import {
   homonymNotes,
   homonymText,
   isNameList,
+  isNameListIn,
   nearLabels,
   parseNameList,
   rankByTitle,
@@ -123,4 +124,14 @@ test("sameTitles: the same title folded or reordered, after three characters", (
   assert.deepEqual(ids("Ca"), [], "under three characters nothing is looked for");
   assert.deepEqual(ids("Tablada"), []);
   assert.deepEqual(ids("  "), []);
+});
+
+test("a ';' alone is not a list when the whole text is a title", () => {
+  const titles = ["Pérez; hermanos", "Ana Ruiz"];
+  const isTitle = (t: string) => sameTitles(t, titles, (x) => x).length > 0;
+  assert.equal(isNameListIn("Pérez; hermanos", isTitle), false);
+  assert.equal(isNameListIn("hermanos; Pérez", isTitle), false);
+  assert.equal(isNameListIn("Ana Ruiz; Luis Gómez", isTitle), true);
+  // A line break always makes a list.
+  assert.equal(isNameListIn("Pérez\nhermanos", isTitle), true);
 });

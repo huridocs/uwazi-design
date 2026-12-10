@@ -484,7 +484,7 @@ function BatchLogRows({ detail }: { detail: BatchLogDetail }) {
       : !current
         ? `Ended: only the last ${UNDO_DEPTH} changes can be undone.`
         : conflicts > 0
-          ? `Ended: ${conflicts.toLocaleString()} of its entities ${conflicts === 1 ? "was" : "were"} edited, linked, published or deleted.`
+          ? `Not available while ${conflicts.toLocaleString()} of its entities ${conflicts === 1 ? "stays" : "stay"} edited, linked, published or deleted. Undoing those changes makes it available again.`
           : "Available until an entity in the batch is edited, linked, published or deleted.";
   const rows: [string, string][] = [
     ["Source", detail.source],

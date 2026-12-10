@@ -182,7 +182,7 @@ export const BatchGridRow = memo(function BatchGridRow({ row, n, grid, check, fo
             onKeyDown={(e) => api.key(row.key, c.id, e)}
             onPaste={(e) => api.paste(row.key, c.id, e)}
             title={isLocked ? "Same for all rows: edit the first row" : undefined}
-            className={`${CELL_INPUT} ${lead ? "pe-2" : "px-2"} text-xs ${isLocked ? "text-ink-tertiary" : "text-ink"}`}
+            className={`${CELL_INPUT} h-8 ${lead ? "pe-2" : "px-2"} text-xs ${isLocked ? "text-ink-tertiary" : "text-ink"}`}
           />
         </div>
       </td>

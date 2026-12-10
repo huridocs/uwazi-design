@@ -645,7 +645,7 @@ function UploadsAction({ action }: { action: NotificationAction }) {
 }
 
 function UndoAction({ action }: { action: NotificationAction }) {
-  const { op, conflicts, undone } = useAtomValue(useMemo(() => undoStatusAtom(action.ref), [action.ref]));
+  const { op, conflicts, undone, joined } = useAtomValue(useMemo(() => undoStatusAtom(action.ref), [action.ref]));
   const undoEntities = useSetAtom(undoAtom);
   const settingsOp = useAtomValue(settingsUndoAtom);
   const undoSettings = useSetAtom(requestSettingsUndoAtom);
@@ -674,7 +674,9 @@ function UndoAction({ action }: { action: NotificationAction }) {
     ? "The editor closed or a later removal replaced this undo"
     : undone
       ? "Already undone"
-      : !current
+      : joined
+        ? "A later run of this batch joined it: the newer notification's Undo takes both back"
+        : !current
       ? `Only the last ${UNDO_DEPTH} changes can be undone`
       : op?.kind === "uncreate"
         ? `${conflicts.toLocaleString()} of these entities ${conflicts === 1 ? "was" : "were"} edited, linked, published or deleted since`

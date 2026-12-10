@@ -5,7 +5,8 @@ import { languageAtom } from "../../atoms/language";
 import { corpusEntitiesAtom } from "../../atoms/dataSource";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../../data/entities";
 import { entityCardLine } from "../../utils/entityFields";
-import { flattenPastedList, foldLabel, homonymNotes, homonymText, isNameList, parseNameList, rankByTitle, titleKey } from "../../utils/titleMatch";
+import { formatDate } from "../../utils/dateFormat";
+import { flattenPastedList, foldLabel, homonymNotes, homonymText, isNameListIn, parseNameList, rankByTitle, sameTitles, titleKey } from "../../utils/titleMatch";
 import { entityMetadataAtom, makeEntityPropReader } from "../../atoms/entityMetadata";
 import { EntityPill } from "../shared/EntityPill";
 import { InheritedValueTag, MissingValue } from "./InheritedValue";
@@ -88,7 +89,10 @@ export function RelationshipFieldEditor({
   const typed = query.trim();
   // A line break or ";" between two names makes the text a list: the lead
   // row becomes "Add N names…", reviewed before anything is created.
-  const listNames = useMemo(() => (isNameList(query) ? parseNameList(query) : null), [query]);
+  const listNames = useMemo(
+    () => (isNameListIn(query, (t) => sameTitles(t, keyedTargets, (k) => k.title).length > 0) ? parseNameList(query) : null),
+    [query, keyedTargets],
+  );
   // Matched as Batch entry matches (`utils/titleMatch.ts`): accents and case
   // folded, words in any order, the exact title first. Empty: every one.
   const matched = useMemo(() => (listNames ? [] : typed ? rankByTitle(typed, keyedTargets, (t) => t) : keyedTargets), [listNames, typed, keyedTargets]);
@@ -106,7 +110,7 @@ export function RelationshipFieldEditor({
       else byFold.set(fold, [e]);
     }
     for (const group of byFold.values()) {
-      const lines = group.map((e) => ({ id: e.id, detail: entityCardLine(e, lang) || undefined, createdAt: e.createdAt }));
+      const lines = group.map((e) => ({ id: e.id, detail: entityCardLine(e, lang) || undefined, createdAt: e.createdAt ? formatDate(e.createdAt) : undefined }));
       if (group.length === 1) out.set(group[0].id, lines[0].detail ?? "");
       else for (const [id, note] of homonymNotes(lines)) out.set(id, homonymText(note));
     }
@@ -159,12 +163,14 @@ export function RelationshipFieldEditor({
         id: `n-add-several-${Date.now()}`,
         kind: "success",
         title: `Added ${ids.length} to ${fieldTitle}${made ? `; ${made} created` : ""}.`,
-        detail: made
-          ? `Undo takes them out of ${fieldTitle} and removes the ${made} created, until one of those is edited, linked, published or deleted.`
-          : `Undo takes them out of ${fieldTitle}.`,
+        ...(made
+          ? {
+              detail: `Undo takes them out of ${fieldTitle} and removes the ${made} created, until one of those is edited, linked, published or deleted.`,
+              action: { label: "Undo", kind: "undo" as const, ref },
+            }
+          : { detail: `Each one leaves ${fieldTitle} with its ×.` }),
         time: Date.now(),
         read: false,
-        action: { label: "Undo", kind: "undo" as const, ref },
       },
       ...prev,
     ]);
