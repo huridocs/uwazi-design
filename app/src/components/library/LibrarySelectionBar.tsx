@@ -99,14 +99,14 @@ export function LibrarySelectionBar({
   // Where the selection sits, for the menu's top and the accessible names.
   const lines =
     n === 0
-      ? ["Click records to add them."]
+      ? ["Click entities to add them."]
       : [
           onPage === n ? `All ${fmt(n)} ${where}` : onPage > 0 ? `${fmt(onPage)} ${where}` : "",
           offPage > 0 ? `${fmt(offPage)} ${elsewhere}` : "",
           hidden === n ? `All ${fmt(n)} hidden by filters` : hidden > 0 ? `${fmt(hidden)} hidden by filters` : "",
         ].filter(Boolean);
   // The bar's one line under the count: only what needs saying.
-  const note = n === 0 ? "Click records to add them" : hidden > 0 ? `${fmt(hidden)} hidden by filters` : "";
+  const note = n === 0 ? "Click entities to add them" : hidden > 0 ? `${fmt(hidden)} hidden by filters` : "";
   const name = `${fmt(n)} selected${n > 0 ? `: ${lines.join(", ")}` : ""}. Selection menu`;
 
   const showList = () => {
@@ -117,7 +117,7 @@ export function LibrarySelectionBar({
   const pageCount = fmt(loadedIds.length);
   const scopes: ScopeItem[] = [
     ...(!selectMode
-      ? [{ label: "Cherrypick", icon: <MousePointerClick size={14} />, help: `Click records to add them. ${MOD_KEY} + click works anytime.`, onClick: () => enterSelectMode() }]
+      ? [{ label: "Cherrypick", icon: <MousePointerClick size={14} />, help: `Click entities to add them. ${MOD_KEY} + click works anytime.`, onClick: () => enterSelectMode() }]
       : []),
     ...(loadedIds.length > 0
       ? [
@@ -127,7 +127,7 @@ export function LibrarySelectionBar({
         ]
       : []),
     ...(hidden > 0 ? [{ label: `Drop ${fmt(hidden)} hidden by filters`, icon: <SquareMinus size={14} />, onClick: () => deselect(hiddenIds) }] : []),
-    ...(n > 0 && !isMobile ? [{ label: "Show the selected records", icon: <PanelRight size={14} />, onClick: showList }] : []),
+    ...(n > 0 && !isMobile ? [{ label: "Show the selected entities", icon: <PanelRight size={14} />, onClick: showList }] : []),
     { label: n === 0 ? "Stop selecting" : "Clear selection", onClick: () => clear(), apart: true },
   ];
   const actions = useSelectionActions({ order: filteredIds, corpus, isMobile, visibleIds: filteredIds });

@@ -119,7 +119,7 @@ export function SelectionScopeMenu({
     );
   } else {
     trigger = (
-      <Hint text="Cherrypick records or select this page" describe={false} muted={!iconOnly}>
+      <Hint text="Cherrypick entities or select this page" describe={false} muted={!iconOnly}>
         {(hint) => (
           <button
             {...hint}

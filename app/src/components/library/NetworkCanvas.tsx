@@ -2075,8 +2075,8 @@ export function NetworkCanvas({
               >
                 Group around {titleOf(c.top)}:{" "}
                 {m >= 0
-                  ? `${m.toLocaleString()} of ${c.members.length.toLocaleString()} records match`
-                  : `${c.members.length.toLocaleString()} records`}
+                  ? `${m.toLocaleString()} of ${c.members.length.toLocaleString()} entities match`
+                  : `${c.members.length.toLocaleString()} entities`}
                 . Press Enter to centre it.
               </button>
             </li>
@@ -2118,12 +2118,12 @@ export function NetworkCanvas({
   }, [matchOrder, graph]);
   const chip = !strength
     ? overview && placement.isolated > 0 && rel < LOD_TO
-      ? `${placement.isolated.toLocaleString()} ${placement.isolated === 1 ? "record has" : "records have"} no relationships`
+      ? `${placement.isolated.toLocaleString()} ${placement.isolated === 1 ? "entity has" : "entities have"} no relationships`
       : null
     : matchOrder && matchOrder.length === 0
       ? hiddenMatches > 0
         ? `${hiddenMatches.toLocaleString()} ${hiddenMatches === 1 ? "match is" : "matches are"} hidden by Display options`
-        : "No records match"
+        : "No entities match"
       : isolatedMatches > 0 && lodOn && rel < LOD_TO
         ? `${isolatedMatches.toLocaleString()} ${isolatedMatches === 1 ? "match has" : "matches have"} no relationships`
         : null;
@@ -2184,7 +2184,7 @@ export function NetworkCanvas({
       }}
     >
       <p id={helpId} className="sr-only">
-        Arrow keys pan, plus and minus zoom, 0 fits, Escape clears the selection. Tab reaches the records in view.
+        Arrow keys pan, plus and minus zoom, 0 fits, Escape clears the selection. Tab reaches the entities in view.
       </p>
       <canvas
         ref={canvasRef}

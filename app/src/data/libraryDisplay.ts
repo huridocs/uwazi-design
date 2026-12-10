@@ -574,7 +574,7 @@ export const LIBRARY_DISPLAY: Record<LibraryViewMode, DisplaySection[]> = {
         id: "hubEdges",
         default: "faint",
         choices: [
-          { id: "faint", label: "Faint", detail: "Links to the best-connected records, drawn light" },
+          { id: "faint", label: "Faint", detail: "Links to the best-connected entities, drawn light" },
           { id: "full", label: "Full" },
           { id: "off", label: "Hidden" },
         ],

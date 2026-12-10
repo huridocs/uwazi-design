@@ -730,7 +730,7 @@ function PassagesBody({
           {notShown > 0 && (
             <>
               {notShown.toLocaleString()} further matching {notShown === 1 ? "page" : "pages"}{" "}
-              counted but not excerpted — open a record to read them all.
+              counted but not excerpted — open an entity to read them all.
             </>
           )}
           {notShown > 0 && titleOnly > 0 && <br />}

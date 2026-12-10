@@ -532,7 +532,7 @@ function RailTrack(props: TrackProps) {
       width={geom.W}
       axisEnd={geom.AXIS}
       labelW={geom.LABEL}
-      label="Timeline — records by period"
+      label="Timeline — entities by period"
       scope={props.scope}
       setScope={props.setScope}
       focusYear={props.focusYear}

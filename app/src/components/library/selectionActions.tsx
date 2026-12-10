@@ -149,7 +149,7 @@ export function useSelectionActions({
     { id: "delete", label: "Delete", icon: <Trash2 size={13} />, onClick: () => open("delete"), danger: true },
   ];
   // Select mode starts with nothing picked: every action waits for a record.
-  return n === 0 ? actions.map((a) => ({ ...a, disabledReason: "Select records first" })) : actions;
+  return n === 0 ? actions.map((a) => ({ ...a, disabledReason: "Select entities first" })) : actions;
 }
 
 /** The selection's dialogs, mounted once (by the footer bar, which is there
@@ -250,7 +250,7 @@ function HiddenScopeDialog() {
       size="sm"
       dismissOnScrim={false}
       onClose={close}
-      title="Include records hidden by the filters?"
+      title="Include entities hidden by the filters?"
       describedBy="hidden-scope-message"
       footer={
         <>
@@ -275,7 +275,7 @@ function HiddenScopeDialog() {
       }
     >
       <p id="hidden-scope-message" className="text-sm text-ink tabular-nums">
-        {`${hidden.toLocaleString()} of the ${n.toLocaleString()} selected records are hidden by the current filters. `}
+        {`${hidden.toLocaleString()} of the ${n.toLocaleString()} selected entities are hidden by the current filters. `}
         {inView > 0
           ? `${lead}all ${n.toLocaleString()}, or only the ${inView.toLocaleString()} in view?`
           : `${lead}all ${n.toLocaleString()} anyway?`}

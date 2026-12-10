@@ -1946,7 +1946,7 @@ export function LibraryView() {
                   items={[
                     {
                       label: "Cherrypick",
-                      help: `Click records to add them. ${MOD_KEY}\u00a0+ click works anytime.`,
+                      help: `Click entities to add them. ${MOD_KEY}\u00a0+ click works anytime.`,
                       onClick: () => enterSelectMode(),
                     },
                     ...(drawnIds.length > 0
@@ -2888,7 +2888,7 @@ function SplitExportButton({
 }) {
   const left = usePaneResultCount(results, "left");
   const right = usePaneResultCount(results, "right");
-  const records = (n: number) => `${n.toLocaleString()} ${n === 1 ? "record" : "records"}`;
+  const records = (n: number) => `${n.toLocaleString()} ${n === 1 ? "entity" : "entities"}`;
   const iconOnly = useFooterFold() >= 1;
   return (
     <Hint text="Export CSV" describe={false} muted={!iconOnly}>

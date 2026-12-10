@@ -727,7 +727,7 @@ export const EntityCard = memo(function EntityCard({
                         e.stopPropagation();
                         onFocusProperty(entity.id, key);
                       }}
-                      title={`${MARK_LABEL[m]} — open it in the record`}
+                      title={`${MARK_LABEL[m]} — open it in the entity`}
                       className="flex items-center rounded-sm cursor-pointer hover:text-ink transition-colors"
                     >
                       <Icon size={11} />
@@ -742,7 +742,7 @@ export const EntityCard = memo(function EntityCard({
           {beyond > 0 && (
             <span
               className="text-meta text-ink-tertiary tabular-nums"
-              title={`${beyond} more ${beyond === 1 ? "property" : "properties"} on the record`}
+              title={`${beyond} more ${beyond === 1 ? "property" : "properties"} on the entity`}
             >
               +{beyond}
             </span>
