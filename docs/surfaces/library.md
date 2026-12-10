@@ -288,8 +288,10 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   sheet; a connected entity opened from it stacks on top (`MobileOverlayStack`). Bulk edit is
   listed in the phone's Actions sheet, disabled ("Bulk edit needs a wider screen").
   - Where a cell edits (`listCellKind`): title, text, numeric, date, select and link in the cell
-    (a link as `label|url` or the address, `linkParts`, refused with Batch entry's message when
-    it is not a link, also on a record with no link yet, `checkedField`); multiselect (ticks with a search),
+    (a link as `label|url` or the address, split at the last "|", `utils/linkValue.ts`; an
+    address without its scheme is stored as https; refused with Batch entry's message when it
+    is not an http(s) link, also on a record with no link yet; a label edit that keeps the
+    stored address is not checked); multiselect (ticks with a search),
     relationship (the form's picker, `RelationshipFieldEditor compact`, on the connection) and
     markdown (a textarea) in a popover; every other property type, a select or multiselect
     bound to no thesaurus and a relationship to any template in the drawer's edit form ("Edit in
@@ -310,8 +312,11 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     one.
   - Cells print several values as "A, B +2" (a relationship: its first title "+4") and a
     paragraph's first line. A markdown property is a column, off by default in Display: its
-    cell prints the first line that holds text, without the markup (`markdownLine`). The
-    Sample's Court Case has two (Articles invoked, Bench).
+    cell prints the first line that holds text, without the markup or code fences
+    (`markdownLine`). Each row is printed by its own property's type, so a column a markdown
+    and a text property share by name prints each as its own. CEJIL reads it from the Spanish
+    record (its card lines leave paragraphs out). The Sample's Court Case has two (Articles
+    invoked, Bench); CEJIL's Causa has Resumen.
   - The table is a `grid` (`DataTable`'s `grid` prop: `aria-rowcount`/`colcount` for the whole
     list, row and column indexes). The row is one tab stop: its preview button. The select box
     is not a stop (`EntitySelectBox tabIndex -1`); Space on the row's button toggles the row while

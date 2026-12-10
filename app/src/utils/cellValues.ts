@@ -2,16 +2,14 @@ import type { MetadataField } from "../data/metadata";
 import { fieldIssue, valueKindOf } from "./createRules";
 import { parseDateValue } from "./dateValue";
 import { withGeo, withLink, withRanges } from "./typedValues";
+import { linkCellMessage, linkParts, linkValue } from "./linkValue";
 
 /** A value typed into a table cell, read as its property's type: the parsers
  *  and the one-value check that Batch entry's grid and the Library List's
  *  in-place cells share, so a cell reads a value the same way in both. */
 
-/** A link cell: a URL, or Uwazi's "label|url". */
-export function linkParts(v: string): { label: string; url: string } {
-  const at = v.indexOf("|");
-  return at < 0 ? { label: "", url: v.trim() } : { label: v.slice(0, at).trim(), url: v.slice(at + 1).trim() };
-}
+/** A link cell: a URL, or Uwazi's "label|url" (`utils/linkValue.ts`). */
+export { linkParts, linkValue };
 
 /** A geolocation cell: Uwazi's "lat|lon", or "lat, lon". Null when the text
  *  is not two numbers on the globe. */
@@ -46,7 +44,7 @@ export function typedFromText(f: MetadataField, raw: string): Partial<MetadataFi
     const d = parseDateValue(raw);
     return d ? { value: asRecordDate(d) } : { value: raw };
   }
-  if (f.type === "link") return withLink(linkParts(raw));
+  if (f.type === "link") return withLink(linkValue(raw));
   if (f.propertyType === "geolocation") {
     const geo = geoParts(raw);
     return geo ? withGeo(geo) : { value: raw };
@@ -64,13 +62,13 @@ export function typedFromText(f: MetadataField, raw: string): Partial<MetadataFi
 export function scalarCellMessage(f: MetadataField, v: string): string | null {
   if (f.propertyType === "geolocation") return geoParts(v) ? null : `“${v}” is not a location; use latitude|longitude (14.6349|-90.5069).`;
   if (f.propertyType === "daterange") return rangeParts(v) ? null : `“${v}” is not a date range; use dd/mm/yyyy:dd/mm/yyyy.`;
-  const issue = fieldIssue(f, f.type === "link" ? linkParts(v).url : v);
+  // A bare address reads as https, as it is stored (`linkValue`).
+  if (f.type === "link") return linkCellMessage(v);
+  const issue = fieldIssue(f, v);
   if (issue?.severity !== "error") return null;
   return valueKindOf(f) === "date"
     ? `“${v}” is not a date; use dd/mm/yyyy.`
     : valueKindOf(f) === "numeric"
       ? `“${v}” is not a number.`
-      : f.type === "link"
-        ? `“${v}” is not a link; use label|https://… or the address alone.`
-        : issue.message.charAt(0).toLowerCase() + issue.message.slice(1);
+      : issue.message.charAt(0).toLowerCase() + issue.message.slice(1);
 }

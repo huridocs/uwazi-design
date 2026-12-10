@@ -121,6 +121,8 @@ const requiredMessage = (o: { label: string; templateName: string }) => `${o.lab
  *  nothing). */
 export function markdownLine(md: string): string {
   for (const raw of md.split("\n")) {
+    // A code fence's own line holds no text.
+    if (/^\s*(```|~~~)/.test(raw)) continue;
     const line = raw
       .replace(/<[^>]+>/g, "")
       .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
@@ -133,18 +135,6 @@ export function markdownLine(md: string): string {
     if (line && !/^[-*_=]{3,}$/.test(line)) return line;
   }
   return "";
-}
-
-/** The field a typed value is checked against with Batch entry's checks
- *  (`scalarCellMessage`). A link cell on a record that holds no value yet
- *  has no field to read; a stand-in link field takes its place, so the link
- *  is checked there too. Other kinds without a field are not checked. */
-export function checkedField<F extends { type: string; label: string }>(
-  kind: ListCellKind,
-  field: F | undefined,
-  label: string,
-): F | { type: "link"; label: string } | undefined {
-  return field ?? (kind === "link" ? { type: "link", label } : undefined);
 }
 
 /** What committing `text` in a cell edited in place does. Markdown is text

@@ -72,7 +72,11 @@ export function changedFieldIds(before: AnyMetadataField[], after: AnyMetadataFi
   for (const f of after) {
     if (f.type === "relationship") continue;
     const old = was.get(f.id);
-    if (!old || old.value !== f.value || (old.values ?? []).join("\u0000") !== (f.values ?? []).join("\u0000"))
+    // A link's label is not in its value (the address): a new label alone
+    // is a change too. A field without `link` is its value, unlabelled.
+    const linkOf = (x?: MetadataField) => `${x?.link?.label ?? ""}\u0000${x?.link?.url ?? x?.value ?? ""}`;
+    const linkMoved = f.type === "link" && linkOf(old) !== linkOf(f);
+    if (!old || old.value !== f.value || (old.values ?? []).join("\u0000") !== (f.values ?? []).join("\u0000") || linkMoved)
       out.add(f.id);
   }
   return out;

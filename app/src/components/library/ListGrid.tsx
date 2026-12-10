@@ -27,7 +27,8 @@ import { getEntityProfile } from "../../data/entityProfiles";
 import type { MetadataField, RelationshipMetadataField } from "../../data/metadata";
 import { templateMirror } from "../../data/templates/mirror";
 import { gridLookups } from "../../utils/batchGrid";
-import { asRecordDate, linkParts, scalarCellMessage } from "../../utils/cellValues";
+import { asRecordDate, linkParts, linkValue, scalarCellMessage } from "../../utils/cellValues";
+import { linkCellMessage } from "../../utils/linkValue";
 import { hasValue, requiredNames } from "../../utils/createRules";
 import type { EditResult } from "../../utils/createEntity";
 import { parseDateValue } from "../../utils/dateValue";
@@ -39,7 +40,6 @@ import {
   otherLanguagesNote,
   POPOVER_KINDS,
   cellEditResult,
-  checkedField,
   cellValueOf,
   fillDownPlan,
   fillScope,
@@ -358,12 +358,15 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
           return d && !Number.isNaN(d.getTime()) ? asRecordDate(d) : null;
         },
         datePattern: datePatternLabel(activeDatePattern()),
-        // Batch entry's checks, links included.
-        issue: (t) => {
-          const f = checkedField(kind, field, label);
-          return f ? scalarCellMessage(f as MetadataField, t) : null;
-        },
-        link: linkParts,
+        // Batch entry's checks. A link is checked also on a record with no
+        // link yet; a label edit that keeps the stored address is not.
+        issue: (t) =>
+          kind === "link"
+            ? linkCellMessage(t, field?.value ? (field.link?.url ?? linkParts(field.value).url) : undefined)
+            : field
+              ? scalarCellMessage(field, t)
+              : null,
+        link: linkValue,
       }),
     );
   };

@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import {
   cellEditResult,
   cellValueOf,
-  checkedField,
   fillDownPlan,
   fillScope,
   fillSummary,
@@ -24,6 +23,7 @@ import {
   type CellParseInput,
   type ListCellKind,
 } from "../src/utils/listCellEdit.ts";
+import { linkCellMessage, linkParts, linkValue } from "../src/utils/linkValue.ts";
 import { undoConflicts, type UndoOp } from "../src/utils/undoStack.ts";
 import type { CorpusOverlay, EntityRecord } from "../src/data/entityChanges.ts";
 
@@ -306,25 +306,35 @@ test("Cmd/Ctrl+Z reaches only the collection shown", () => {
   assert.equal(latestFor(list, "nepal", alive), undefined);
 });
 
-test("a link cell is checked as Batch entry checks it, also on a record with no link yet", () => {
-  // The field to check: the record's own, else a link stand-in; other kinds
-  // without a field are not checked.
-  const held = { type: "link", label: "URL", value: "https://a.org" };
-  assert.equal(checkedField("link", held, "URL"), held);
-  assert.deepEqual(checkedField("link", undefined, "URL"), { type: "link", label: "URL" });
-  assert.equal(checkedField("text", undefined, "Notes"), undefined);
-  // What ListGrid passes as `issue` refuses a value that is not a link, with
-  // Batch entry's wording (scalarCellMessage, utils/cellValues.ts).
-  const notALink = (t: string) => {
-    const url = t.includes("|") ? t.slice(t.indexOf("|") + 1).trim() : t.trim();
-    return /^(https?:\/\/)?[^\s/]+\.[^\s]+$/.test(url) ? null : `“${t}” is not a link; use label|https://… or the address alone.`;
-  };
-  const o = { ...base, label: "URL", before: "", issue: notALink, link: (t: string) => ({ label: "", url: t }) };
-  assert.deepEqual(parseCell("link", "not a url at all", o), {
-    kind: "refused",
-    message: "“not a url at all” is not a link; use label|https://… or the address alone.",
-  });
-  assert.deepEqual(parseCell("link", "example.org", o), { kind: "link", label: "", url: "example.org" });
+test("a link cell: the check Batch entry and the List share (linkCellMessage)", () => {
+  // scalarCellMessage (Batch entry) and ListGrid's `issue` both return this.
+  const refused = (v: string) => `“${v}” is not a link; use label|https://… or the address alone.`;
+  for (const v of ["https://example.org", "http://a.org", "Site|https://a.org", "|https://a.org", "example.org", "Site|a.org", "www.oas.org/en/iachr?x=1"])
+    assert.equal(linkCellMessage(v), null, v);
+  for (const v of ["not a url at all", "Label|", "mailto:x@y.org", "javascript:alert(1)", "x@y.org", "localhost", "a.org b"])
+    assert.equal(linkCellMessage(v), refused(v), v);
+  // The address alone is stored with its scheme; one with a scheme as typed.
+  assert.deepEqual(linkValue("example.org"), { label: "", url: "https://example.org" });
+  assert.deepEqual(linkValue("Site|a.org/x"), { label: "Site", url: "https://a.org/x" });
+  assert.deepEqual(linkValue("CIDH|http://www.oas.org"), { label: "CIDH", url: "http://www.oas.org" });
+  // The address follows the last "|": a label may hold one.
+  assert.deepEqual(linkParts("A|B|https://a.org"), { label: "A|B", url: "https://a.org" });
+  // Through the List's commit, with the functions ListGrid passes.
+  const o = { ...base, label: "URL", before: "", issue: (t: string) => linkCellMessage(t), link: linkValue };
+  assert.deepEqual(parseCell("link", "not a url at all", o), { kind: "refused", message: refused("not a url at all") });
+  assert.deepEqual(parseCell("link", "example.org", o), { kind: "link", label: "", url: "https://example.org" });
+});
+
+test("a stored link's label edits in the cell, whatever its address", () => {
+  // A stored address without a scheme, and a label holding "|", as the List
+  // opens them (`label|url`): a commit that keeps the address is not checked.
+  const stored = "old-site/page";
+  assert.equal(linkCellMessage(`New label|${stored}`, stored), null);
+  assert.equal(linkCellMessage(`A|B|https://a.org`, "https://a.org"), null);
+  // A changed address is checked.
+  assert.equal(linkCellMessage(`New label|other`, stored), "“New label|other” is not a link; use label|https://… or the address alone.");
+  const o = { ...base, label: "URL", before: `Old|${stored}`, issue: (t: string) => linkCellMessage(t, stored), link: linkValue };
+  assert.deepEqual(parseCell("link", `New|${stored}`, o), { kind: "link", label: "New", url: stored });
 });
 
 test("a markdown column prints its first line as plain text and edits in its popover", () => {
@@ -334,6 +344,9 @@ test("a markdown column prints its first line as plain text and edits in its pop
   assert.equal(markdownLine("![seal](x.png)\n---\n1. First_name stays"), "First_name stays");
   assert.equal(markdownLine("<p>Plain <b>text</b></p>"), "Plain text");
   assert.equal(markdownLine("  \n "), "");
+  // A code fence's own line is skipped: the cell shows the code, not a backtick.
+  assert.equal(markdownLine("```js\nconst a = 1;\n```"), "const a = 1;");
+  assert.equal(markdownLine("~~~\n\nText"), "Text");
   // The popover commits the textarea: its line breaks stay.
   assert.deepEqual(parseCell("markdown", "Line one\n\nLine two\n", { ...base, before: "" }), { kind: "value", value: "Line one\n\nLine two" });
 });

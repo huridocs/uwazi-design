@@ -167,12 +167,19 @@ export function entityCardLine(entity: Entity, language: Language): string {
  *  undefined (spec §6.3: list columns are keyed by name, not by label). The
  *  corpus's formatted line where it has one, else the record's field. */
 export function entityPropertyValue(entity: Entity, name: string, language: Language): EntityScalarField | undefined {
-  if (entity.fields && entityCorpusOf(entity.id) !== "artworks") {
+  const corpus = entityCorpusOf(entity.id);
+  let lang = language;
+  if (entity.fields && corpus !== "artworks") {
     const f = entity.fields.find((x) => x.prop === name);
     if (f) return { id: name, key: f.key, kind: f.kind, label: f.label, value: f.value, values: f.values, more: f.more };
-    if (entity.fields.some((x) => x.prop)) return undefined;
+    // A paragraph is never a card line (CEJIL counts it as a footer mark), so
+    // a markdown column reads the record.
+    const markdown = templateMirror(corpus, entity.typeId)?.properties.some((p) => p.name === name && p.type === "markdown");
+    if (!markdown && entity.fields.some((x) => x.prop)) return undefined;
+    // CEJIL's lines and its List cells are the Spanish record.
+    if (markdown && corpus === "cejil") lang = "ES";
   }
-  const field = (getEntityProfile(entity.id).metadata[language] ?? []).find((f) => f.id === name);
+  const field = (getEntityProfile(entity.id).metadata[lang] ?? []).find((f) => f.id === name);
   return field ? (lineOf(field) ?? undefined) : undefined;
 }
 
@@ -222,8 +229,7 @@ export function propertyColumns(templates: TemplateDef[]): PropertyColumn[] {
       }
       if (seen) continue; // same name, another type: the first one keeps the column
       byName.set(p.name, {
-        // A markdown column keeps its own type: its cell prints plain text.
-        col: { name: p.name, label: p.label, sortable: !!p.prioritySorting, templates: [t.name], type: p.type === "markdown" ? "markdown" : family(p.type) },
+        col: { name: p.name, label: p.label, sortable: !!p.prioritySorting, templates: [t.name], type: family(p.type) },
         family: family(p.type),
       });
     }

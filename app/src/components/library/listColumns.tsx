@@ -69,7 +69,6 @@ const META_TRACK: Record<string, string> = {
   text: LIST_TRACK.long,
   link: LIST_TRACK.long,
   geolocation: LIST_TRACK.long,
-  markdown: LIST_TRACK.long,
 };
 
 /** A cut value names itself on hover: the native tooltip, set only when the
@@ -305,7 +304,9 @@ export function metaColumn(col: PropertyColumn, source: DataSource): ListColumnS
       const two = field.kind !== "relationship" && (field.values?.length ?? 0) > 1;
       const text = two
         ? field.values!.slice(0, 2).join(", ")
-        : col.type === "markdown"
+        : // Each row by its own property's type: a column shared by name
+          // can hold markdown in one template and text in another.
+          field.kind === "long"
           ? markdownLine(field.value)
           : field.value.split("\n")[0];
       const more = (field.more ?? 0) - (two ? 1 : 0);
