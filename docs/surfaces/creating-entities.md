@@ -202,11 +202,37 @@ Part 5 (the Create menu, the modal and the grid).
   - The first file proposes the title (`proposedTitle`: no extension, hyphens and underscores as
     spaces, first letter capitalised) and the Title label row shows "from filename" until the
     title is edited (`draftFilesAtom.titleFrom`). A typed title is never replaced.
+  - Filled from your filters: the Library's Create (`startDraftFromLibraryAtom`,
+    `atoms/draftPrefill.ts`; rules in `utils/filterPrefill.ts`) fills a field from a facet only
+    when exactly one value is ticked, Match is "any", the facet is in no OR or NOT group that
+    changes the result, the template has a property of the facet's name, and the value is in
+    that property's thesaurus (a relationship: the one entity of the field's target template
+    with that title). Several values, "all", "none", "missing", the date brush, the search, Status
+    and the Content card fill nothing. The fixed Countries facet is `country` on the Sample and
+    `pa_s` on CEJIL; Descriptors is CEJIL's `descriptores`. Connections the form does not edit
+    (every collection but the Sample) are not filled, so CEJIL's Country fills nothing. The
+    values are written into the draft through `startDraftAtom`'s `fill`; the Create menu's label
+    does not change. Upload of one file does not read the filters.
+  - The line "Filled from your filters:" ("From filters:" on a phone) sits at the top of the form
+    with one chip per field that still holds what the filter put there (field label, value, ×).
+    × empties the field and moves the focus to the next chip, else Title. A template change fills
+    the new template's empty fields, except those whose chip was removed. The line is there, at
+    a fixed `h-7`, for the whole draft when the filters fill a field of any of the collection's
+    templates, and not at all otherwise, so a template change never moves the form.
+  - Already in the library: in the Title's message line, after three folded characters, the
+    entities of the same template whose title is the same folded or the same words in another
+    order (`sameTitles`, tiers 0 and 1): "Already in the library: <title> · Open", and "+N more"
+    when there are several. Open shows it in the slide-over over the draft. It never blocks the
+    Save, and gives way to a validation message. A child draft opened from "New Person “x”
+    anyway" says nothing while its title is still that one (`draftKnownTitleAtom`).
   - The bar: Copy from, a fixed `w-[6.25rem]` slot reading "3 required left" (a button that moves
     to the next empty required field; empty at zero; seal after a blocked Save), Cancel, and
     `SplitCommit` ("Save ▾": Save, Save and create another). Save is ink (`COMMIT_FILL`), also on
     an existing entity's edit, and is not dimmed while values are missing. Inside the form
     Cmd/Ctrl+Enter saves and Cmd/Ctrl+Shift+Enter saves and creates another.
+  - While a property is pinned, the bar's status slot reads "2 values pinned for the next one"
+    (a phone: the pin and the count, the sentence read out). A host status (a child's "Created
+    … · Undo") takes the slot first.
   - A missing required value reads "Fecha is required by the Diligencia template."; the line
     above the bar counts only values that are not valid. A failed save's commit reads "Retry".
   - A single save sends "Created <title>" to the Beacon with Open and Undo (`Notification.actions`,

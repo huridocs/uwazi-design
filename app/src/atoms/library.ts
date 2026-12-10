@@ -1495,7 +1495,7 @@ export const libraryActiveFilterCountAtom = atom((get) => {
 });
 
 /** Does the facet under this key narrow? The atoms' answer, for groups. */
-function facetNarrows(get: Getter): (key: string) => boolean {
+export function facetNarrows(get: Getter): (key: string) => boolean {
   const match = get(libraryFacetMatchAtom);
   const ticked = (rec: Record<string, boolean> | undefined) => Object.values(rec ?? {}).some(Boolean);
   return (key) => {

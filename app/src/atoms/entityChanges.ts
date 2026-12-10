@@ -688,7 +688,9 @@ export const openChildDraftAtom = atom(
         dirty: boolean;
         marks?: DraftMarks;
       };
-      child: { typeId: string; title: string; corpus: Corpus };
+      /** `known`: the title was offered as "New … anyway", past entities it
+       *  matches, so the form does not point at them again. */
+      child: { typeId: string; title: string; corpus: Corpus; known?: boolean };
     },
   ): string | null => {
     let entry: DraftParent = parent;
@@ -723,12 +725,18 @@ export const openChildDraftAtom = atom(
     set(draftParentsAtom, (prev) => [...prev, entry]);
     set(draftFilesAtom, null);
     set(draftTitlesAtom, { id, titles: { EN: title, ES: title, FR: title, AR: title } });
+    set(draftKnownTitleAtom, child.known ? { id, title } : null);
     set(draftTouchedAtom, null);
     set(draftEntityIdAtom, id);
     set(draftVersionAtom, (v) => v + 1);
     return id;
   },
 );
+
+/** A child draft's title the reader chose to create past the entities it
+ *  matches ("New Person “x” anyway"): Create's "Already in the library" stays
+ *  quiet while the title is still that one. */
+export const draftKnownTitleAtom = atom<{ id: string; title: string } | null>(null);
 
 /** The top draft is gone (saved, or cancelled): its parent is the open form
  *  again. A draft parent returns to the mirror as it stood. `linked` is the
@@ -852,7 +860,8 @@ export function carryValues(
 
 /** Begin creating an entity of `typeId` in `corpus`: an empty record of that
  *  template, held as the draft. Returns its id for the caller to open.
- *  `carry` pre-fills it (see `carryValues`); `only` limits which ids carry. */
+ *  `carry` pre-fills it (see `carryValues`); `only` limits which ids carry.
+ *  `fill` writes what the Library's filters name (`atoms/draftPrefill.ts`). */
 export const startDraftAtom = atom(
   null,
   (
@@ -863,11 +872,13 @@ export const startDraftAtom = atom(
       corpus,
       carry,
       only,
+      fill,
     }: {
       typeId: string;
       corpus: Corpus;
       carry?: Partial<Record<Language, MetadataField[]>>;
       only?: ReadonlySet<string>;
+      fill?: (fields: Record<Language, MetadataField[]>) => Record<Language, MetadataField[]>;
     },
   ): string => {
     const id = newEntityId();
@@ -876,7 +887,8 @@ export const startDraftAtom = atom(
     const generated = templateMirror(corpus, typeId)?.commonProperties.some((p) => p.name === "title" && p.generatedId);
     const entity: Entity = { id, title: generated ? generatedId() : "", typeId, createdAt: today(), published: false };
     const empty = templateFields(typeId, corpus, { newEntity: true });
-    const fieldsByLang = carry ? carryValues(empty, carry, only) : empty;
+    const carried = carry ? carryValues(empty, carry, only) : empty;
+    const fieldsByLang = fill ? fill(carried) : carried;
     setDraftMirror({ entity, corpus, record: buildRecord({ id, typeId, fieldsByLang }) });
     set(draftOriginPaneAtom, get(libraryPaneSideAtom));
     set(draftEntityIdAtom, id);

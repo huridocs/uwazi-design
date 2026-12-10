@@ -9,6 +9,7 @@ import { settingsAccessAtom } from "../atoms/settings";
 import { appViewAtom } from "../atoms/navigation";
 import { dataSourceAtom, libraryEntitiesAtom, libraryTypesAtom, cejilReadyAtom, nepalReadyAtom, travesiaReadyAtom, vegasReadyAtom } from "../atoms/dataSource";
 import { draftFilesAtom, draftTitlesAtom, recentTemplatesAtom, startDraftAtom } from "../atoms/entityChanges";
+import { startDraftFromLibraryAtom } from "../atoms/draftPrefill";
 import { ImportFlow } from "../components/import-csv/ImportFlow";
 import { useRegisterCsvImport } from "../hooks/useRegisterCsvImport";
 import { CreateEntityDialog } from "../components/library/CreateEntityDialog";
@@ -524,12 +525,14 @@ export function LibraryView() {
    *  modal (`CreateEntityModal`, mounted by `App` while there is a draft).
    *  The modal is over the Library, so whatever the drawer holds stays. */
   const recentTemplates = useAtomValue(recentTemplatesAtom);
+  const startDraftFromLibrary = useSetAtom(startDraftFromLibraryAtom);
   const handleCreate = (typeId: string) => {
     setCreateOpen(false);
     // From the phone's Actions sheet the template list is a layer on it: the
     // choice closes both.
     setPhoneActionsOpen(false);
-    startDraft({ typeId, corpus: dataSource });
+    // The fields the Library's filters name start filled (`atoms/draftPrefill.ts`).
+    startDraftFromLibrary({ typeId, corpus: dataSource });
   };
   /** Upload (the menu's picker, a drop on the pane, a dropped folder): no
    *  entity is created here. One file opens the new entity's form with the

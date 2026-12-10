@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
-import { Search, ClipboardCopy, ChevronDown, Pin, Sparkles } from "lucide-react";
+import { Search, ClipboardCopy, ChevronDown, Pin, Sparkles, X } from "lucide-react";
 import { AdaptiveSplitView } from "../components/layout/AdaptiveSplitView";
 import { MainTabs } from "../components/layout/MainTabs";
 import { DrawerTabs } from "../components/layout/DrawerTabs";
@@ -52,10 +52,14 @@ import type { Corpus } from "../data/entityChanges";
 import type { ThesaurusValue } from "../data/settings";
 import { focusedEntityIdAtom } from "../atoms/focusedEntity";
 import { breakpointAtom } from "../atoms/viewport";
-import { draftSavedChildrenAtom, draftMarksAtom, draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
+import { draftPrefillAtom, resolveFills, withFills, type ResolvedFill } from "../atoms/draftPrefill";
+import { previewEntityIdAtom } from "../atoms/entityPreview";
+import { fillHeld } from "../utils/filterPrefill";
+import { sameTitles } from "../utils/titleMatch";
+import { draftKnownTitleAtom, draftSavedChildrenAtom, draftMarksAtom, draftLiveTitleAtom, draftCancelRequestAtom, draftUnlinkRequestAtom, draftEntityIdAtom, draftFilesAtom, draftLinkRequestAtom, draftPinsAtom, draftTitlesAtom, draftTouchedAtom, openChildDraftAtom, pinKey, recentTemplatesAtom, retypeDraftAtom, saveEntityEditAtom } from "../atoms/entityChanges";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../data/entities";
 import { templateMirror } from "../data/templates/mirror";
-import { corpusTypes } from "../atoms/dataSource";
+import { corpusEntitiesAtom, corpusTypes } from "../atoms/dataSource";
 import { entityTypesAtom } from "../atoms/entities";
 import { typeLabelColor } from "../utils/typeColor";
 import { getEntityProfile } from "../data/entityProfiles";
@@ -449,7 +453,13 @@ function EntityEditBody({
     // The form mounts again over the new template's record: it takes its
     // marks with it, as it does across a child draft.
     store.set(draftMarksAtom, { id: focusedId, machineTitles, machineFields, freshLabels: [...freshLabels] });
-    retypeDraft({ id: focusedId, typeId, fieldsByLang: carried, title: titles[language] ?? "", titles });
+    // The Library's filters fill the new template's fields that are still
+    // empty, except those whose chip was removed.
+    const refilled =
+      prefillOn && prefill
+        ? withFills(carried, resolveFills(store.get, prefill.corpus, typeId, language, prefill.picks), prefill.corpus, typeId, new Set(prefill.dismissed))
+        : carried;
+    retypeDraft({ id: focusedId, typeId, fieldsByLang: refilled, title: titles[language] ?? "", titles });
   };
   const notify = useNotify();
 
@@ -516,6 +526,71 @@ function EntityEditBody({
   /** The connections a Save writes: every field of every connection, by id. */
   const connectionsByField = () =>
     Object.fromEntries(connectionDefs.flatMap((d) => connectionFieldIds(d.key).map((id) => [id, connectionIdsOf(d)])));
+
+  /* ── Filled from your filters (a draft from the Library's Create) ──
+     The fields the Library's filters named start filled
+     (`atoms/draftPrefill.ts`). One chip per field that still holds what the
+     filter put there; its × empties the field. A template change fills the
+     new template's fields (`changeTemplate`). */
+  const [prefill, setPrefill] = useAtom(draftPrefillAtom);
+  const prefillOn = !!draft && !draft.locked && prefill?.id === focusedId;
+  const fills = useMemo(
+    () => (prefillOn && prefill ? resolveFills(store.get, prefill.corpus, profile.typeId, language, prefill.picks) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the store is stable
+    [prefillOn, prefill?.picks, profile.typeId, language],
+  );
+  const connectionOfField = (property: string) => connectionDefs.find((d) => connectionFieldIds(d.key).includes(property));
+  const heldFills = fills.filter((f) => {
+    if (prefill?.dismissed.includes(f.property)) return false;
+    const d = f.kind === "relationship" ? connectionOfField(f.property) : undefined;
+    return fillHeld(f, fields.find((x) => x.id === f.property), d ? connectionIdsOf(d) : undefined);
+  });
+  const fillsRef = useRef<HTMLUListElement>(null);
+  const clearFill = (fill: ResolvedFill, at: number) => {
+    setPrefill((p) => (p && p.id === focusedId ? { ...p, dismissed: [...p.dismissed, fill.property] } : p));
+    if (fill.kind === "relationship") {
+      const d = connectionOfField(fill.property);
+      if (d) setConnections((prev) => ({ ...prev, [d.key]: (prev[d.key] ?? d.entityIds).filter((id) => id !== fill.entityId) }));
+    } else
+      setFieldsByLang(
+        (prev) =>
+          Object.fromEntries(
+            LANGUAGES.map((l) => [
+              l,
+              prev[l].map((x) => {
+                if (x.id !== fill.property) return x;
+                const out: MetadataField = { ...x, value: "", ...(x.type === "multiselect" ? { values: [] } : {}) };
+                delete out.valueIds;
+                return out;
+              }),
+            ]),
+          ) as Record<Language, MetadataField[]>,
+      );
+    // The chip that took its place, else the one before, else Title.
+    window.setTimeout(() => {
+      const left = fillsRef.current?.querySelectorAll<HTMLButtonElement>("button");
+      const next = left?.length ? left[Math.min(at, left.length - 1)] : document.getElementById(inputId("title"));
+      next?.focus({ preventScroll: true });
+    }, 0);
+  };
+
+  /* ── Already in the library (drafts) ── After three characters, the
+     entities of this template with the same title, folded or in another word
+     order (`sameTitles`). It never blocks the Save. Quiet for a child draft
+     whose title was offered as "New … anyway", while it is still that title. */
+  const setPreview = useSetAtom(previewEntityIdAtom);
+  const knownTitle = useAtomValue(draftKnownTitleAtom);
+  const sameTitleEntities = useAtomValue(corpusEntitiesAtom(entityCorpusOf(focusedId)));
+  const deferredTitle = useDeferredValue(title);
+  const sameTitled = useMemo(() => {
+    if (!draft) return [];
+    if (knownTitle?.id === focusedId && foldLabel(knownTitle.title) === foldLabel(deferredTitle)) return [];
+    return sameTitles(
+      deferredTitle,
+      sameTitleEntities.filter((e) => e.typeId === profile.typeId && e.id !== focusedId),
+      (e) => e.title,
+    );
+  }, [draft, knownTitle, focusedId, deferredTitle, sameTitleEntities, profile.typeId]);
 
   /* ── Validation ──────────────────────────────────────────────────────────
      Errors block save; warnings allow it. The rules are the ones every
@@ -1122,7 +1197,7 @@ function EntityEditBody({
      back as a value (`draftLinkRequestAtom`): the field takes the focus and,
      when the child was saved, the new entity. */
   const openChildDraft = useSetAtom(openChildDraftAtom);
-  const createInField = (d: (typeof connectionDefs)[number], typedTitle: string) => {
+  const createInField = (d: (typeof connectionDefs)[number], typedTitle: string, known = false) => {
     const total = 1 + checked.filter((f) => required.has(f.id)).length + requiredConnections.length;
     openChildDraft({
       parent: {
@@ -1137,7 +1212,7 @@ function EntityEditBody({
       held: draft
         ? { fieldsByLang, titles, connections: connectionsByField(), dirty, marks: { machineTitles, machineFields, freshLabels: [...freshLabels] } }
         : undefined,
-      child: { typeId: d.targetTypeId, title: typedTitle, corpus },
+      child: { typeId: d.targetTypeId, title: typedTitle, corpus, known },
     });
   };
   const [linkRequest, setLinkRequest] = useAtom(draftLinkRequestAtom);
@@ -1306,6 +1381,52 @@ function EntityEditBody({
         {/* A draft asks for its template first: it decides the fields. */}
         {draft && templateSection}
 
+        {/* What the Library's filters filled: one line at a fixed height, kept
+            across template changes, there only when the filters fill a field
+            of one of the collection's templates. */}
+        {prefillOn && (
+          <div
+            data-part="filled-from-filters"
+            aria-hidden={heldFills.length ? undefined : true}
+            className="h-7 flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar whitespace-nowrap"
+          >
+            {heldFills.length > 0 && (
+              <>
+                {/* A phone's line keeps the room for the chips. */}
+                <span id={`${idPrefix}filled-from-filters`} className="shrink-0 text-xs text-ink-tertiary">
+                  <span className="@[30rem]/form:hidden">From filters:</span>
+                  <span className="hidden @[30rem]/form:inline">Filled from your filters:</span>
+                </span>
+                <ul ref={fillsRef} aria-labelledby={`${idPrefix}filled-from-filters`} className="flex items-center gap-1.5">
+                  {heldFills.map((f, i) => {
+                    const text = f.kind === "relationship" ? f.text : (f.labels?.[language] ?? f.text);
+                    return (
+                      <li
+                        key={f.property}
+                        data-part="filter-fill"
+                        className="shrink-0 inline-flex items-center gap-1 h-6 ps-2 pe-0.5 rounded-md bg-vellum text-meta font-medium"
+                      >
+                        <span className="text-ink-tertiary">{f.label}</span>
+                        <span className="text-ink">{text}</span>
+                        <button
+                          type="button"
+                          onClick={() => clearFill(f, i)}
+                          aria-label={`Remove ${f.label} ${text}, filled from your filters`}
+                          title={`Empty ${f.label}`}
+                          className={`w-5 h-5 inline-flex items-center justify-center rounded-md text-ink-tertiary hover:text-ink hover:bg-warm transition-colors cursor-pointer
+                            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40 ${touch}`}
+                        >
+                          <X size={12} aria-hidden />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Title */}
         <EditSection
           outline="title"
@@ -1352,7 +1473,36 @@ function EntityEditBody({
               section below. It also holds the validation line (`messageSlot`),
               so the field reserves one line, not two. */}
           <MultiLanguageField
-            messageSlot={<FieldMessage id={msgId("title")} issue={issues.title} />}
+            messageSlot={
+              <>
+                <FieldMessage id={msgId("title")} issue={issues.title} />
+                {/* A draft's "Already in the library", in the line the
+                    message reserves: a title that is required and empty has
+                    nothing to match. */}
+                {draft && (
+                  <span role="status" data-part="same-title" className="flex items-center gap-1 min-w-0 text-meta leading-4 text-ink-tertiary">
+                    {!issues.title && sameTitled.length > 0 && (
+                      <>
+                        <span className="shrink-0">Already in the library:</span>
+                        <span className="min-w-0 truncate font-medium text-ink-secondary">{sameTitled[0].title}</span>
+                        <span aria-hidden className="shrink-0 text-ink-muted">·</span>
+                        <button
+                          type="button"
+                          data-part="open-same-title"
+                          onClick={() => setPreview(sameTitled[0].id)}
+                          aria-label={`Open ${sameTitled[0].title}`}
+                          className={`shrink-0 font-medium text-ink-secondary hover:text-ink hover:underline underline-offset-2 rounded-xs cursor-pointer
+                            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40 ${touch}`}
+                        >
+                          Open
+                        </button>
+                        {sameTitled.length > 1 && <span className="shrink-0 tabular-nums">+{(sameTitled.length - 1).toLocaleString()} more</span>}
+                      </>
+                    )}
+                  </span>
+                )}
+              </>
+            }
             hasMessage={!!issues.title}
             label={titleLabel}
             idPrefix={inputId("title")}
@@ -1488,7 +1638,7 @@ function EntityEditBody({
                   entityIds={connections[d.key] ?? d.entityIds}
                   inputId={inputId(d.key)}
                   describedBy={issues[d.key] ? msgId(d.key) : undefined}
-                  onCreate={(typed) => createInField(d, typed)}
+                  onCreate={(typed, anyway) => createInField(d, typed, anyway)}
                   onChange={(ids) => {
                     setConnections((prev) => ({ ...prev, [d.key]: ids }));
                     setIssues((prev) => (prev[d.key] ? { ...prev, [d.key]: connectionIssue(d, ids) } : prev));
@@ -1739,7 +1889,19 @@ function EntityEditBody({
           data-part="bar-status"
           className="me-auto flex-1 min-w-0 h-6 flex items-center gap-1.5 text-xs text-ink-tertiary whitespace-nowrap"
         >
-          {draft?.status}
+          {draft?.status ||
+            // The pins "Save and create another" carries, while there are any.
+            (draft?.onSaveAndNew && pinned.size > 0 && (
+              // A narrow bar (a phone) keeps the pin and the count; the sentence
+              // is still read out.
+              <span data-part="pins" className="inline-flex items-center gap-1 min-w-0 tabular-nums">
+                <Pin size={11} aria-hidden className="shrink-0 fill-current" />
+                <span className="truncate">
+                  {pinned.size}
+                  <span className="sr-only @[27rem]:not-sr-only">{` ${pinned.size === 1 ? "value" : "values"} pinned for the next\u00a0one`}</span>
+                </span>
+              </span>
+            ))}
         </div>
 
         {/* Always mounted at one width, so the buttons beside it never move.

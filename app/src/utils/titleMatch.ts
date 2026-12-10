@@ -220,3 +220,20 @@ const cachedKey = (title: string) => {
 export function searchTitles<T>(query: string, items: readonly T[], titleOf: (item: T) => string): T[] {
   return query.trim() ? rankByTitle(query, items, (x) => cachedKey(titleOf(x))) : [...items];
 }
+
+/** Typed characters (folded) before Create looks for the same title. */
+export const SAME_TITLE_MIN = 3;
+
+/** The items titled as `text` is: the same title folded (tier 0) or the same
+ *  words in another order (tier 1), exact ones first. Nothing under
+ *  `SAME_TITLE_MIN` folded characters. Create's "Already in the library". */
+export function sameTitles<T>(text: string, items: readonly T[], titleOf: (item: T) => string): T[] {
+  const q = titleKey(text);
+  if (q.fold.length < SAME_TITLE_MIN) return [];
+  const tiers: T[][] = [[], []];
+  for (const item of items) {
+    const tier = titleMatch(q, cachedKey(titleOf(item)));
+    if (tier === 0 || tier === 1) tiers[tier].push(item);
+  }
+  return tiers.flat();
+}

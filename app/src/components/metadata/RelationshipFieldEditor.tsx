@@ -47,8 +47,9 @@ export function RelationshipFieldEditor({
   /** "New <template> “typed title”": open a new entity's form with that
    *  title (the Create entity modal, as a layer over this form). The form
    *  adds the saved entity to the field. Absent: the entity is created at
-   *  once from the title alone. */
-  onCreate?: (title: string) => void;
+   *  once from the title alone. `anyway`: the text matches entities of the
+   *  template, and the reader chose to create past them. */
+  onCreate?: (title: string, anyway: boolean) => void;
 }) {
   const lang = useAtomValue(languageAtom);
   const focusedId = useAtomValue(focusedEntityIdAtom);
@@ -122,7 +123,7 @@ export function RelationshipFieldEditor({
     if (onCreate) {
       setQuery("");
       setAdding(false);
-      onCreate(typed);
+      onCreate(typed, anyway);
       return;
     }
     const { id, ref } = createEntity({

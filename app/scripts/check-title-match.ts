@@ -13,6 +13,7 @@ import {
   parseNameList,
   rankByTitle,
   resolveTitle,
+  sameTitles,
   searchTitles,
   titleKey,
   titleMatch,
@@ -106,4 +107,20 @@ test("a search box: everything while empty, ranked matches otherwise", () => {
   assert.equal(searchTitles("  ", items, (x) => x.title).length, 3);
   assert.deepEqual(searchTitles("maria elena almeida", items, (x) => x.title).map((x) => x.title), ["María Elena Almeida"]);
   assert.deepEqual(searchTitles("perez", items, (x) => x.title).map((x) => x.title), ["Juan Pérez"]);
+});
+
+test("sameTitles: the same title folded or reordered, after three characters", () => {
+  const items = [
+    { id: "a", title: "Caso La Tablada" },
+    { id: "b", title: "La Tablada, caso" },
+    { id: "c", title: "Caso La Tablada (Argentina)" },
+    { id: "d", title: "caso la tablada" },
+  ];
+  const ids = (q: string) => sameTitles(q, items, (x) => x.title).map((x) => x.id);
+  // Exact (folded) first, then the same words in another order; a longer
+  // title that holds the words is not the same title.
+  assert.deepEqual(ids("CASO LA TABLADA"), ["a", "d", "b"]);
+  assert.deepEqual(ids("Ca"), [], "under three characters nothing is looked for");
+  assert.deepEqual(ids("Tablada"), []);
+  assert.deepEqual(ids("  "), []);
 });
