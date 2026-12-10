@@ -262,8 +262,35 @@ export function valueForOptions(
   return v;
 }
 
+/** Which rows Cmd/Ctrl+D fills. With no selection, the cell above into
+ *  this one. With a selection, the selected rows on this page (the first
+ *  into the rest), and the line says how many selected rows on other pages
+ *  are left as they are. One selected row, or one on this page, is refused
+ *  with the reason: filling the focused row instead would not be what the
+ *  selection says. */
+export function fillScope(onPage: number, selected: number): { from: "above" } | { from: "selection"; offPage: number } | { refused: string } {
+  if (selected === 0) return { from: "above" };
+  if (selected === 1) return { refused: "Fill down needs two or more selected rows; 1 is selected. Clear the selection to fill from the row above." };
+  const offPage = selected - onPage;
+  if (onPage < 2)
+    return {
+      refused: `Fill down works on the selected rows on this page: ${onPage.toLocaleString()} ${onPage === 1 ? "is" : "are"} here and ${offPage.toLocaleString()} on other pages.`,
+    };
+  return { from: "selection", offPage };
+}
+
+/** Whether a target already holds the value a fill writes. */
+export function sameCellValue(a: CellValue, b: CellValue): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "value" && b.kind === "value") return a.valueId && b.valueId ? a.valueId === b.valueId : a.value === b.value;
+  if (a.kind === "link" && b.kind === "link") return a.label === b.label && a.url === b.url;
+  if (a.kind === "multi" && b.kind === "multi") return a.ids.length === b.ids.length && a.ids.every((id) => b.ids.includes(id));
+  if (a.kind === "connections" && b.kind === "connections") return a.ids.join("|") === b.ids.join("|");
+  return a.kind === "clear";
+}
+
 /** Why a row of a fill down is left as it is. */
-export type FillSkip = "no-property" | "read-only" | "locked" | "refused";
+export type FillSkip = "no-property" | "read-only" | "locked" | "other-target" | "refused";
 
 export interface FillTarget {
   id: string;
@@ -278,6 +305,11 @@ export interface FillTarget {
    *  select value its thesaurus does not hold). Absent: the source's value
    *  as is. */
   value?: CellValue | null;
+  /** The row's value now: a row that holds the value already is not
+   *  counted as set. */
+  current?: CellValue;
+  /** A relationship property: the template it links to. */
+  linksTo?: string;
 }
 
 /** What Cmd/Ctrl+D writes: the source value into each target that can take
@@ -288,33 +320,61 @@ export function fillDownPlan(
   sourceKind: ListCellKind,
   source: CellValue,
   targets: readonly FillTarget[],
-): { writes: { id: string; value: CellValue }[]; skipped: Record<FillSkip, number> } {
-  const skipped: Record<FillSkip, number> = { "no-property": 0, "read-only": 0, locked: 0, refused: 0 };
+  /** A relationship source: the template it links to. A row whose property
+   *  of that name links to another template is left as it is. */
+  sourceLinksTo?: string,
+): { writes: { id: string; value: CellValue }[]; skipped: Record<FillSkip, number>; held: number } {
+  const skipped: Record<FillSkip, number> = { "no-property": 0, "read-only": 0, locked: 0, "other-target": 0, refused: 0 };
   const writes: { id: string; value: CellValue }[] = [];
+  let held = 0;
   for (const t of targets) {
     if (!t.declared) skipped["no-property"]++;
     else if (t.locked) skipped.locked++;
     else if (t.kind !== sourceKind || t.kind === "title" || t.kind === "form" || source.kind === "clear") skipped["read-only"]++;
+    else if (sourceKind === "relationship" && sourceLinksTo !== undefined && t.linksTo !== sourceLinksTo) skipped["other-target"]++;
     else if (t.value === null) skipped.refused++;
-    else writes.push({ id: t.id, value: t.value ?? source });
+    else {
+      const value = t.value ?? source;
+      if (t.current && sameCellValue(t.current, value)) held++;
+      else writes.push({ id: t.id, value });
+    }
   }
-  return { writes, skipped };
+  return { writes, skipped, held };
 }
 
 const SKIP_TEXT: Record<FillSkip, (label: string) => string> = {
   "no-property": (label) => `no ${label} property`,
   "read-only": () => "read-only",
   locked: () => "being edited in the form",
+  "other-target": () => "it links to another template there",
   refused: () => "value not in their list",
 };
 
-/** The fill's one line: "Set Status on 10 of 12; 2 skipped: no Status
- *  property". */
-export function fillSummary(label: string, total: number, plan: ReturnType<typeof fillDownPlan>): string {
+/** The fill's one line: "Set Status on 7 of 12; 4 already held it; 1
+ *  skipped: no Status property". Counts only the rows it changes. With
+ *  `offPage`, the selected rows on other pages, which it leaves as they are:
+ *  "Set Status on 3 of 3 on this page; 9 selected on other pages are not
+ *  changed". */
+export function fillSummary(label: string, total: number, plan: ReturnType<typeof fillDownPlan>, offPage = 0): string {
   const parts = (Object.keys(plan.skipped) as FillSkip[])
     .filter((k) => plan.skipped[k] > 0)
     .map((k) => `${plan.skipped[k]} skipped: ${SKIP_TEXT[k](label)}`);
-  return [`Set ${label} on ${plan.writes.length} of ${total}`, ...parts].join("; ");
+  return [
+    `Set ${label} on ${plan.writes.length} of ${total}${offPage ? " on this page" : ""}`,
+    ...(plan.held ? [`${plan.held} already held it`] : []),
+    ...parts,
+    ...(offPage ? [`${offPage.toLocaleString()} selected on other pages ${offPage === 1 ? "is" : "are"} not changed`] : []),
+  ].join("; ");
+}
+
+/* ── Cmd/Ctrl+Z ─────────────────────────────────────────────────────────── */
+
+/** The newest change of this collection still undoable (`live`): a List
+ *  that stays mounted across a collection switch never undoes the other
+ *  collection's edit. A refused change stays live, so it stays the newest. */
+export function latestFor<T extends { corpus: string }>(list: readonly T[], corpus: string, live: (x: T) => boolean): T | undefined {
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].corpus === corpus && live(list[i])) return list[i];
+  return undefined;
 }
 
 /* ── Finishing incomplete rows ─────────────────────────────────────────── */

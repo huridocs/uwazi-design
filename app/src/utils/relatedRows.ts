@@ -11,6 +11,9 @@ import type { BatchRow, RelationPart } from "./batchGrid";
  *  the rows move between tabs.
  *
  *  - Retitling the row re-points the cells that name it: their text follows.
+ *    Retitled to another related row's title, the two merge into the first.
+ *    Retitled to an existing entity's title, the cells link to that entity
+ *    and the row goes (the grid says so).
  *  - Removing the row turns those cells to fix (`BatchRow.unmade`, "removed")
  *    until the reader uses an existing entity or adds the row back.
  *  - A cell that comes to name an existing entity (Use, a twin chosen) no
@@ -57,9 +60,19 @@ export interface RelatedSyncInput {
   make: (typeId: string, title: string) => BatchRow;
 }
 
+/** What a step did that the reader did not do directly: the grid says it. */
+export type RelatedSaid =
+  /** Two related rows came to one title and were merged into the first;
+   *  `conflicts`: cells both held, where the first row's value was kept. */
+  | { kind: "merged"; title: string; from: string; into: string; conflicts: number }
+  /** A related row's title now names an existing entity: the cells link to
+   *  it and the row went (or stayed as the reader's own row, `kept`). */
+  | { kind: "exists"; title: string; kept: boolean };
+
 export interface RelatedSync {
   rows: BatchRow[];
   tabs: string[];
+  said?: RelatedSaid[];
 }
 
 type Links = Record<string, Record<string, string>>;
@@ -104,6 +117,66 @@ export function syncRelatedRows({ rows, tabs, relationCols, parts, titles, fold,
     return next;
   });
   if (moved) return { rows: repointed, tabs };
+
+  // 1b. Two related rows of one template with one title merge into the
+  //     first: the cells naming the second link to the first, and the first
+  //     takes what the second holds where it holds nothing.
+  const firstOf = new Map<string, BatchRow>();
+  const into = new Map<string, string>();
+  const said: RelatedSaid[] = [];
+  for (const r of rows) {
+    const f = r.related ? fold(r.cells[TITLE] ?? "") : "";
+    if (!f) continue;
+    const k = `${r.typeId}|${f}`;
+    const first = firstOf.get(k);
+    if (!first) firstOf.set(k, r);
+    else into.set(r.key, first.key);
+  }
+  if (into.size) {
+    const merged = new Map<string, BatchRow>();
+    for (const r of rows) {
+      const to = into.get(r.key);
+      if (!to) continue;
+      const base = merged.get(to) ?? byKey.get(to)!;
+      let conflicts = 0;
+      const cells = { ...base.cells };
+      for (const [c, v] of Object.entries(r.cells)) {
+        if (c === TITLE || !v.trim()) continue;
+        if (!cells[c]?.trim()) cells[c] = v;
+        else if (cells[c].trim() !== v.trim()) conflicts++;
+      }
+      const next: BatchRow = { ...base, cells };
+      if (!next.doc && r.doc) next.doc = r.doc;
+      if (r.files?.length) next.files = [...(next.files ?? []), ...r.files];
+      merged.set(to, next);
+      said.push({ kind: "merged", title: (base.cells[TITLE] ?? "").trim(), from: r.key, into: to, conflicts });
+    }
+    const out = rows.flatMap((r) => {
+      if (into.has(r.key)) return [];
+      let next = merged.get(r.key) ?? r;
+      if (linkedKeys(next).some((k) => into.has(k))) {
+        next = {
+          ...next,
+          links: Object.fromEntries(Object.entries(next.links!).map(([c, m]) => [c, Object.fromEntries(Object.entries(m).map(([f, k]) => [f, into.get(k) ?? k]))])),
+        };
+        // A cell that named both rows names the one row once.
+        for (const [colId, m] of Object.entries(r.links ?? {})) {
+          if (!Object.values(m).some((k) => into.has(k))) continue;
+          const seen = new Set<string>();
+          const list = titles(next, colId).filter((x) => {
+            const f = fold(x);
+            if (seen.has(f)) return false;
+            seen.add(f);
+            return true;
+          });
+          if (list.length === titles(next, colId).length) continue;
+          next = { ...next, cells: { ...next.cells, [colId]: list.join("; ") }, ...(next.titles?.[colId] ? { titles: { ...next.titles, [colId]: list } } : {}) };
+        }
+      }
+      return [next];
+    });
+    return { rows: out, tabs, said };
+  }
 
   // 2. What every cell names.
   const named = new Set<string>();
@@ -162,11 +235,17 @@ export function syncRelatedRows({ rows, tabs, relationCols, parts, titles, fold,
     if (!nextTabs.includes(w.typeId)) nextTabs = [...nextTabs, w.typeId];
   }
 
-  // 4. Each row's links and marks; a related row nothing names goes.
+  // 4. Each row's links and marks; a related row nothing names goes. One
+  //    whose title a naming row still holds now names an existing entity.
   let changed = out.length !== rows.length || nextTabs !== tabs;
   out = out.flatMap((r) => {
     if (r.related && !named.has(r.key)) {
       changed = true;
+      const f = fold(r.cells[TITLE] ?? "");
+      const still = rows.some((n) =>
+        Object.entries(n.links ?? {}).some(([colId, m]) => Object.values(m).includes(r.key) && titles(n, colId).some((x) => fold(x) === f)),
+      );
+      if (f && still) said.push({ kind: "exists", title: (r.cells[TITLE] ?? "").trim(), kept: !titleOnly(r) });
       if (titleOnly(r)) return [];
       const kept = { ...r };
       delete kept.related;
@@ -195,7 +274,7 @@ export function syncRelatedRows({ rows, tabs, relationCols, parts, titles, fold,
     else delete next.unmade;
     return [next];
   });
-  return changed ? { rows: out, tabs: nextTabs } : null;
+  return changed ? { rows: out, tabs: nextTabs, ...(said.length ? { said } : {}) } : null;
 }
 
 /** Remove rows. A related row removed turns the cells that named it to fix:
@@ -248,4 +327,42 @@ export function relatedFirst<T extends { row: BatchRow }>(go: T[]): T[] {
   };
   for (const g of rel) visit(g, new Set());
   return [...ordered, ...go.filter((g) => !g.row.related)];
+}
+
+/** Which candidate rows a run creates. A row that names a batch row not in
+ *  the run waits for it (`waits`: the first such name); a related row that
+ *  no row of the run names waits too (it goes with a row that names it).
+ *  Repeated until nothing changes, so a chain holds as a whole. The grid's
+ *  Create and the phone sheet read the same plan. */
+export function planRun<T extends { row: BatchRow }, N extends { key: string }>(
+  candidates: readonly T[],
+  namesOf: (row: BatchRow) => readonly N[],
+): { go: T[]; held: { item: T; waits?: N }[] } {
+  const go = [...candidates];
+  const held: { item: T; waits?: N }[] = [];
+  const names = new Map(candidates.map((c) => [c.row.key, namesOf(c.row)]));
+  for (let changed = true; changed; ) {
+    changed = false;
+    const inRun = new Set(go.map((g) => g.row.key));
+    const named = new Set<string>();
+    for (const g of [...go]) {
+      const mine = names.get(g.row.key) ?? [];
+      const waits = mine.find((n) => !inRun.has(n.key));
+      if (!waits) {
+        for (const n of mine) named.add(n.key);
+        continue;
+      }
+      go.splice(go.indexOf(g), 1);
+      held.push({ item: g, waits });
+      changed = true;
+    }
+    if (changed) continue;
+    for (const g of [...go])
+      if (g.row.related && !named.has(g.row.key)) {
+        go.splice(go.indexOf(g), 1);
+        held.push({ item: g });
+        changed = true;
+      }
+  }
+  return { go, held };
 }

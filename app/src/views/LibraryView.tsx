@@ -483,7 +483,7 @@ export function LibraryView() {
    *  so the next click on a record refines it rather than replacing it. */
   const enterSelectMode = useSetAtom(enterSelectModeAtom);
   const startSelection = useCallback((ids: readonly string[]) => enterSelectMode(ids), [enterSelectMode]);
-  const [previewEntityId, setOverlayEntity] = useAtom(previewEntityIdAtom);
+  const setOverlayEntity = useSetAtom(previewEntityIdAtom);
   const focusForPreview = useSetAtom(focusEntityForPreviewAtom);
   const setScrollToPage = useSetAtom(scrollToPageAtom);
   const setPassageFile = useSetAtom(passageFileIdAtom);
@@ -2328,9 +2328,11 @@ export function LibraryView() {
             <LibraryNetworkView
               matches={filtered}
               filtering={filtered.length !== entities.length}
-              // A phone's tap opens the sheet, not the drawer: its entity is
-              // the canvas's selection, drawn over the sheet's top.
-              selectedId={isMobile ? previewEntityId : selectedId}
+              // A phone's tap opens the Library's sheet at half height, and
+              // the tapped entity stays the canvas's selection above it. A
+              // connected entity opened from the sheet stacks over it
+              // and does not move the selection.
+              selectedId={selectedId}
               onSelect={handleSelect}
               onClear={clearNetworkSelection}
               query={query}
@@ -2341,7 +2343,7 @@ export function LibraryView() {
           // Owns its scroll and its empty state: the clock and the readout
           // stay while the filters leave no recording.
           <div className="flex-1 min-h-0">
-            <LibrarySyncView entities={filtered} selectedId={isMobile ? previewEntityId : selectedId} onSelect={handleSelect} />
+            <LibrarySyncView entities={filtered} selectedId={selectedId} onSelect={handleSelect} />
           </div>
         ) : viewMode === "evidence" ? (
           // Owns its empty state: an empty set and a set without claims say
@@ -2790,14 +2792,17 @@ export function LibraryView() {
         `document.body`, so only state ownership depends on where it mounts. */}
     <ImageLightbox image={lightbox} onClose={() => setLightbox(null)} />
     {/* Phones have no drawer, so what the Library opens into it (a new draft,
-        a record opened from a card) opens as a full-height sheet. Dismissing goes
+        a record opened from a card) opens as a full-height sheet; over the
+        Network and Sync canvases it opens at half height, so the canvas and
+        its selection stay in view above it (the canvas does not pan to a node
+        the sheet covers). Dismissing goes
         through the dirty guard and discards an untouched draft, so no empty
         entity is left behind. */}
     {isMobile && (
       <MobileBottomSheet
         open={!!selectedId}
         bare
-        defaultSnap="full"
+        defaultSnap={viewMode === "network" || viewMode === "sync" ? "half" : "full"}
         ariaLabel="Entity"
         onClose={() =>
           guard(() => {

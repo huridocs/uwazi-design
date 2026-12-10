@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { selectAtom } from "jotai/utils";
 import { ChevronDown, FileText, Film, Image as ImageIcon, Music, Paperclip, Plus, X } from "lucide-react";
@@ -22,7 +22,8 @@ import { recentTemplatesAtom } from "../../../atoms/entityChanges";
 import { retryUploadsAtom, stageUploadsAtom, stagedStatesAtom } from "../../../atoms/fileUploads";
 import { thesauriAtom, thesaurusBindingsAtom } from "../../../atoms/thesauri";
 import { templateMirror } from "../../../data/templates/mirror";
-import { KIND_LABEL, TITLE, checkRow, gridLookups, plural, templateGrid, valueColumns, type BatchRow, type TemplateGrid } from "../../../utils/batchGrid";
+import { KIND_LABEL, TITLE, checkRow, gridLookups, plural, relationParts, templateGrid, valueColumns, type BatchColumn, type BatchRow, type RowCheck, type TemplateGrid } from "../../../utils/batchGrid";
+import { planRun } from "../../../utils/relatedRows";
 import { noStrayWords } from "../../../utils/typography";
 import { fileKindOf, proposedTitle } from "../../../utils/createEntity";
 import { pickFiles } from "../../../utils/pickFiles";
@@ -111,8 +112,12 @@ function ListSheet({
   const [pick, setPick] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const typeName = useMemo(() => (id: string) => types.find((t) => t.id === id)?.name ?? "entity", [types]);
+  // The draft's rows, read when asked: a relationship cell naming a row of
+  // the batch links to it, as in the grid.
+  const rowsRef = useRef(draft.rows);
+  rowsRef.current = draft.rows;
   const L = useMemo(
-    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: store.get(stagedStatesAtom), typeName }),
+    () => gridLookups({ corpus, language, thesauri, bindings, entities, staged: store.get(stagedStatesAtom), typeName, rows: () => rowsRef.current }),
     [corpus, language, thesauri, bindings, entities, shape, typeName, store], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const rows = draft.rows.filter(listedRow);
@@ -120,19 +125,32 @@ function ListSheet({
   const grids = new Map<string, TemplateGrid>(groups.map((t) => [t, templateGrid(corpus, t, language)]));
   const checks = new Map(rows.map((r) => [r.key, checkRow(r, grids.get(r.typeId)!, (c) => r.cells[c] ?? "", L)]));
   const count = (k: string) => [...checks.values()].filter((c) => c.status?.kind === k).length;
-  const go = count("ready") + count("incomplete");
   const fix = count("fix") + count("refused");
+  // The run's own plan (`planRun`): a listed row waits for a related row it
+  // names that cannot be created here; a related row goes with the listed
+  // rows that name it.
+  const gridOf = (t: string) => grids.get(t) ?? templateGrid(corpus, t, language);
+  const creatable = (c?: RowCheck) => c?.status?.kind === "ready" || (c?.status?.kind === "incomplete" && (!c.status.choice || draft.includeIncomplete));
+  const relatedRows = draft.rows.filter((r) => r.related && rowHasContent(r));
+  const plan = planRun(
+    [...rows.filter((r) => creatable(checks.get(r.key))), ...relatedRows.filter((r) => creatable(checkRow(r, gridOf(r.typeId), (c) => r.cells[c] ?? "", L)))].map((row) => ({ row })),
+    (row) =>
+      gridOf(row.typeId)
+        .columns.filter((c): c is BatchColumn & { kind: "relation" } => c.kind === "relation")
+        .flatMap((c) => relationParts(row, c, row.cells[c.id] ?? "", L).flatMap((p) => (p.rowKey ? [{ key: p.rowKey }] : []))),
+  );
+  const waits = new Set(plan.held.filter((h) => listedRow(h.item.row)).map((h) => h.item.row.key));
+  const go = plan.go.filter((g) => listedRow(g.row)).length;
+  // The chips' counts: a row that waits is counted as waiting, not ready.
+  const shown = (k: string) => rows.filter((r) => !waits.has(r.key) && checks.get(r.key)?.status?.kind === k).length;
+  const ready = shown("ready");
+  const incomplete = shown("incomplete");
   const uploaded = rows.filter((r) => r.doc && staged.get(r.doc.key)?.state === "uploaded").length;
   // Rows the grid made on a wider screen: kept, not shown, not created here.
   const waiting = draft.rows.filter((r) => !listedRow(r) && rowHasContent(r));
-  // The grid's related rows (`utils/relatedRows.ts`): one a listed row names
-  // and that is ready is created with it; the rest wait.
-  const namedHere = new Set(rows.flatMap((r) => Object.values(r.links ?? {}).flatMap((m) => Object.values(m))));
-  const relatedGo = waiting.filter((r) => {
-    if (!r.related || !namedHere.has(r.key)) return false;
-    const k = checkRow(r, templateGrid(corpus, r.typeId, language), (c) => r.cells[c] ?? "", L).status?.kind;
-    return k === "ready" || k === "incomplete";
-  });
+  // The grid's related rows (`utils/relatedRows.ts`) the plan creates with
+  // the listed rows; the rest wait.
+  const relatedGo = plan.go.filter((g) => g.row.related).map((g) => g.row);
   const related = waiting.filter((r) => r.related && !relatedGo.includes(r)).length;
   const typed = waiting.filter((r) => r.origin === "typed" && !r.related).length;
   const imported = waiting.length - typed - related - relatedGo.length;
@@ -211,7 +229,14 @@ function ListSheet({
           <div data-part="list-footer" className="px-4 pt-2 pb-3">
             <p role="status" className={`pb-2 text-xs tabular-nums ${error ? "text-seal-label" : "text-ink-tertiary"}`}>
               {error ??
-                [plural(rows.length, "file"), count("ready") ? `${count("ready")} ready` : "", count("incomplete") ? `${count("incomplete")} incomplete` : "", fix ? `${fix} to fix` : "", `${uploaded} uploaded`]
+                [
+                  plural(rows.length, "file"),
+                  ready ? `${ready} ready` : "",
+                  incomplete ? `${incomplete} incomplete` : "",
+                  waits.size ? `${waits.size} ${waits.size === 1 ? "waits" : "wait"}` : "",
+                  fix ? `${fix} to fix` : "",
+                  `${uploaded} uploaded`,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
             </p>
@@ -296,6 +321,8 @@ function ListSheet({
                             <button type="button" onClick={() => store.set(retryUploadsAtom, [f!.key])} className="min-h-11 px-2 text-xs font-medium text-ink-secondary rounded-md cursor-pointer">
                               Retry
                             </button>
+                          ) : waits.has(r.key) ? (
+                            <RowStatusChip tone="quiet" label="Waits" title="It names a new related entity that needs a wider screen to fix" />
                           ) : st?.kind === "ready" ? (
                             <RowStatusChip tone="ready" label="Ready" />
                           ) : st?.kind === "incomplete" ? (

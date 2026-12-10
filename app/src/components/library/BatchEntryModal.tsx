@@ -23,7 +23,7 @@ import { retryUploadsAtom, stageUploadsAtom, stagedStatesAtom, type StagedState 
 import { thesauriAtom, thesaurusBindingsAtom } from "../../atoms/thesauri";
 import { fileKindOf, proposedTitle } from "../../utils/createEntity";
 import { foldLabel } from "../../utils/createRules";
-import { cellsNaming, removeBatchRows, syncRelatedRows } from "../../utils/relatedRows";
+import { cellsNaming, removeBatchRows, syncRelatedRows, type RelatedSaid } from "../../utils/relatedRows";
 import { dragHasFiles, droppedFiles, pickFiles, type PickedFile } from "../../utils/pickFiles";
 import {
   DOC,
@@ -93,8 +93,15 @@ interface Notice {
   text: string;
   /** With "Show them". */
   batchId?: string;
+  /** Shown over the focused cell's own line until the reader's next move:
+   *  what the grid did to the rows on its own (a merge, a link to an entity
+   *  that exists). */
+  over?: boolean;
 }
 
+/** The row a merged row went into, when the sync merged it. */
+const mergedInto = (said: RelatedSaid[] | undefined, key: string) =>
+  said?.find((x): x is Extract<RelatedSaid, { kind: "merged" }> => x.kind === "merged" && x.from === key)?.into;
 const hasContent = (r: BatchRow) => !!r.doc || !!r.files?.length || Object.values(r.cells).some((v) => v.trim());
 const refOf = (key: string, f: File): BatchFileRef => ({ key, name: f.name, size: f.size, kind: fileKindOf(f.name, f.type) });
 const lowerFirst = (l: string) => l.charAt(0).toLowerCase() + l.slice(1);
@@ -174,7 +181,8 @@ function BatchGrid({
   const [paste, setPaste] = useState<PasteDraft | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [failed, setFailed] = useState(false);
-  const [lastRun, setLastRun] = useState<number | null>(null);
+  /** The last run's counts: entities created from rows, and related ones. */
+  const [lastRun, setLastRun] = useState<{ created: number; related: number } | null>(null);
   const [drag, setDrag] = useState<{ count: number; row: string | null } | null>(null);
   const [menu, setMenu] = useState<"move" | "values" | null>(null);
   /** The cell being typed in ("row:col"): related rows follow its titles
@@ -360,7 +368,34 @@ function BatchGrid({
       max: BATCH_MAX_ROWS,
       make: (typeId, title) => newBatchRow(typeId, { cells: { [TITLE]: title } }),
     });
-    if (next) setDraft((prev) => (prev && prev.rows === draft.rows ? { ...prev, rows: next.rows, tabs: next.tabs } : prev));
+    if (!next) return;
+    setDraft((prev) => (prev && prev.rows === draft.rows ? { ...prev, rows: next.rows, tabs: next.tabs } : prev));
+    if (next.said?.length)
+      setNotice({
+        tone: "info",
+        over: true,
+        text: next.said
+          .map((x) =>
+            x.kind === "merged"
+              ? `Two new related rows were titled ${x.title}: they are one row now.${x.conflicts ? ` Where both held a value, the first row's was kept (${plural(x.conflicts, "cell")}).` : ""}`
+              : `${x.title} exists: the cells now link to it.${x.kept ? " Its row stays, as a row of your own." : ""}`,
+          )
+          .join(" "),
+      });
+    // The focused row went (merged, or its title names an entity that
+    // exists): the focus stays in the grid, on the row now in its place.
+    const gone = focus && !next.rows.some((r) => r.key === focus.key) ? focus : null;
+    if (gone) {
+      const was = draft.rows.filter((r) => r.typeId === draft.active);
+      const now = next.rows.filter((r) => r.typeId === draft.active);
+      const at = Math.min(Math.max(0, was.findIndex((r) => r.key === gone.key)), now.length - 1);
+      const to = mergedInto(next.said, gone.key) ?? now[at]?.key;
+      if (to) {
+        // The focus the grid moves keeps the notice.
+        if (next.said?.length) holdNotice.current = true;
+        requestAnimationFrame(() => focusCell(to, gone.col));
+      }
+    }
   }, [draft.rows, draft.tabs, checks, typing, restoring]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── Rows drawn ── Past `VIRTUAL_FROM` rows only those in view (and
@@ -721,7 +756,7 @@ function BatchGrid({
         // A run's result stays through the focus the run itself moves; the
         // reader's next move gives the line back to the cell.
         if (holdNotice.current) holdNotice.current = false;
-        else setNotice((n) => (n?.tone === "info" ? n : null));
+        else setNotice((n) => (n?.tone === "info" ? (n.over ? { ...n, over: false } : n) : null));
         setFocus({ key: k, col: c });
         focusValue.current = v;
         focusSnap.current = latest.current.snapNow();
@@ -879,12 +914,12 @@ function BatchGrid({
       store.set(batchOpenAtom, false);
       return;
     }
-    setLastRun(res.created);
+    setLastRun({ created: res.created, related: res.related });
     holdNotice.current = true;
     setNotice({ tone: "ok", text: res.line, batchId: res.batchId });
   };
   // After a run, focus goes to the first cell left to fix.
-  const ranRef = useRef<number | null>(null);
+  const ranRef = useRef<{ created: number; related: number } | null>(null);
   useEffect(() => {
     if (lastRun === null || ranRef.current === lastRun) return;
     ranRef.current = lastRun;
@@ -943,7 +978,9 @@ function BatchGrid({
     : view === "map"
       ? "place the pasted columns"
       : lastRun !== null
-        ? `${plural(filled, "row")} left to fix`
+        ? totals.fix
+          ? `${plural(totals.fix, "row")} left to fix`
+          : `${plural(filled, "row")} not created`
         : draft.source.kind === "files"
           ? `from ${plural(draft.source.files ?? 0, "dropped file")}`
           : draft.source.kind === "import"
@@ -1059,7 +1096,7 @@ function BatchGrid({
             {restoring
               ? ""
               : lastRun !== null
-                ? `Undo for the ${lastRun.toLocaleString()} created is in Notifications.`
+                ? `Undo for the ${plural(lastRun.created, "entity", "entities")}${lastRun.related ? ` and ${plural(lastRun.related, "related entity", "related entities")}` : ""} created is in Notifications.`
                 : filled
                   ? "Recorded as one batch, with Undo."
                   : "Nothing is created until you press Create."}
@@ -1405,6 +1442,8 @@ Nothing is created until you press Create; values to fix can be corrected in the
                 </button>
               )}
             </>
+          ) : notice?.over ? (
+            <span className="min-w-0 truncate text-ink">{notice.text}</span>
           ) : focusRow && focusColumn && (focusInfo?.message || focusCheck?.status?.kind === "refused") ? (
             <>
               <span className="min-w-0 truncate text-ink">

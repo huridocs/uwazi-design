@@ -6,7 +6,7 @@
 // run writes related rows first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cellsNaming, relatedFirst, relatedRowFor, removeBatchRows, syncRelatedRows, type RowTarget } from "../src/utils/relatedRows.ts";
+import { cellsNaming, planRun, relatedFirst, relatedRowFor, removeBatchRows, syncRelatedRows, type RelatedSaid, type RowTarget } from "../src/utils/relatedRows.ts";
 import { foldLabel } from "../src/utils/titleMatch.ts";
 import type { BatchRow, RelationPart } from "../src/utils/batchGrid.ts";
 
@@ -52,13 +52,16 @@ function partsFor(rows: BatchRow[]) {
   };
 }
 
-/** Sync until the rows agree, as the grid's effect does. */
+/** Sync until the rows agree, as the grid's effect does; `said` collects
+ *  what the steps reported. */
 function settle(rows: BatchRow[], tabs = ["case"], max = 1000) {
+  const said: RelatedSaid[] = [];
   for (let i = 0; i < 10; i++) {
     const next = syncRelatedRows({ rows, tabs, relationCols: cols, parts: partsFor(rows), titles: titlesOf, fold: foldLabel, max, make });
-    if (!next) return { rows, tabs };
+    if (!next) return { rows, tabs, said };
     rows = next.rows;
     tabs = next.tabs;
+    said.push(...(next.said ?? []));
   }
   throw new Error("related rows did not settle");
 }
@@ -213,4 +216,78 @@ test("Create writes related rows first, one a related row names before it", () =
     { row: row("y", "person", { title: "Y" }, { related: true, links: { rel: { x: "x" } } }) },
   ];
   assert.equal(relatedFirst(loop).length, 2);
+});
+
+test("two related rows retitled to one title merge into the first", () => {
+  let { rows } = settle([row("c1", "case", { title: "Case 1", [COL]: "Ana" }), row("c2", "case", { title: "Case 2", [COL]: "Bo" })]);
+  const ana = related(rows).find((r) => r.cells.title === "Ana")!;
+  const bo = related(rows).find((r) => r.cells.title === "Bo")!;
+  // Bo holds a value Ana lacks, and one both hold differently.
+  rows = rows.map((r) =>
+    r.key === bo.key ? { ...r, cells: { ...r.cells, title: "ANA", born: "1970", note: "from Bo" } } : r.key === ana.key ? { ...r, cells: { ...r.cells, note: "from Ana" } } : r,
+  );
+  let said: RelatedSaid[];
+  ({ rows, said } = settle(rows, ["case", "person"]));
+  assert.deepEqual(
+    related(rows).map((r) => r.key),
+    [ana.key],
+  );
+  const merged = rows.find((r) => r.key === ana.key)!;
+  assert.equal(merged.cells.born, "1970");
+  assert.equal(merged.cells.note, "from Ana");
+  // Both cases link to the one row.
+  assert.equal(rows.find((r) => r.key === "c1")!.links![COL].ana, ana.key);
+  assert.equal(rows.find((r) => r.key === "c2")!.links![COL].ana, ana.key);
+  // c1 named both: it names the one row once.
+  ({ rows } = settle([row("c1", "case", { title: "Case 1", [COL]: "Ana; Bo" })]));
+  const bo2 = related(rows).find((r) => r.cells.title === "Bo")!;
+  rows = rows.map((r) => (r.key === bo2.key ? { ...r, cells: { ...r.cells, title: "ana" } } : r));
+  ({ rows } = settle(rows, ["case", "person"]));
+  assert.equal(rows.find((r) => r.key === "c1")!.cells[COL], "Ana");
+  assert.equal(related(rows).length, 1);
+  assert.deepEqual(said, [{ kind: "merged", title: "Ana", from: bo.key, into: ana.key, conflicts: 1 }]);
+});
+
+test("a related row retitled to an existing entity's title: the cells link to it, the row goes, and the grid is told", () => {
+  let { rows } = settle([row("c1", "case", { title: "Case 1", [COL]: "Ana" })]);
+  const ana = related(rows)[0];
+  rows = rows.map((r) => (r.key === ana.key ? { ...r, cells: { title: "Carla" } } : r));
+  let said: RelatedSaid[];
+  ({ rows, said } = settle(rows, ["case", "person"]));
+  assert.equal(related(rows).length, 0);
+  assert.equal(rows.find((r) => r.key === "c1")!.cells[COL], "Carla");
+  assert.deepEqual(said, [{ kind: "exists", title: "Carla", kept: false }]);
+  // A cell retyped to name nothing new is not reported.
+  ({ rows } = settle([row("c1", "case", { title: "Case 1", [COL]: "Ana" })]));
+  rows = rows.map((r) => (r.key === "c1" ? { ...r, cells: { ...r.cells, [COL]: "" } } : r));
+  assert.deepEqual(settle(rows, ["case", "person"]).said, []);
+});
+
+test("a run's plan: a row waits for a row it names that is not in the run, a related row goes with a row that names it", () => {
+  const r = (key: string, more: Partial<BatchRow> = {}) => ({ row: row(key, "case", { title: key }, more) });
+  // c1 names related p1; c2 names related p2, which is not creatable (left out);
+  // p3 is related and nobody in the run names it.
+  const items = [r("p1", { related: true }), r("p3", { related: true }), r("c1"), r("c2"), r("c3")];
+  const names: Record<string, string[]> = { c1: ["p1"], c2: ["p2"], c3: ["c2"] };
+  const plan = planRun(items, (x) => (names[x.key] ?? []).map((key) => ({ key })));
+  assert.deepEqual(
+    plan.go.map((g) => g.row.key),
+    ["p1", "c1"],
+  );
+  // c2 waits for p2; c3 for c2, which waits (a chain holds as a whole); p3 goes with nobody.
+  assert.deepEqual(
+    plan.held.map((h) => [h.item.row.key, h.waits?.key ?? null]),
+    [
+      ["c2", "p2"],
+      ["c3", "c2"],
+      ["p3", null],
+    ],
+  );
+  // Once p1's only namer waits, p1 waits too.
+  const p = planRun([r("p1", { related: true }), r("c1")], (x) => (x.key === "c1" ? [{ key: "p1" }, { key: "zz" }] : []));
+  assert.deepEqual(p.go, []);
+  assert.deepEqual(
+    p.held.map((h) => h.item.row.key),
+    ["c1", "p1"],
+  );
 });

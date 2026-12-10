@@ -275,6 +275,11 @@ Part 5 (the Create menu, the modal and the grid).
     Its Title line names the rows that name it. Each naming row keeps a link per title to the
     row's key (`BatchRow.links`), so the link holds while the row is retitled or rows move.
     - Retitling the row rewrites the naming cells to the new title (and accepts it as new).
+      Retitled to another related row's title (folded), the two merge into the first: the
+      naming cells link to it and name it once, and it takes the second's values where it has
+      none (its own kept where both hold one). Retitled to an existing entity's title, the cells
+      link to that entity and the row goes. Both say so on the line, over the focused cell's own
+      message until the reader's next move; the focus stays in the grid, on the row in its place.
     - Removing it turns the naming cells to fix ("its new row was removed", `BatchRow.unmade`)
       with "Add its row back" and "Use …"; Undo brings the row back. The line says how many
       cells are to fix now.
@@ -319,7 +324,11 @@ Part 5 (the Create menu, the modal and the grid).
     its tab); "new thesaurus values" opens the list of what Create will also add. The footer's "Also create the
     N incomplete rows" is ticked by default and shown only for rows from files or an import.
   - Create makes what can be made and removes those rows; rows to fix stay and the line reads "13
-    entities created as Diligencia and Documento. 3 rows are left to fix." with Show them. With
+    entities created as Diligencia and Documento. 3 rows are left to fix." with Show them. Rows
+    kept for another reason (held behind a row that is not created, incomplete rows not
+    included) are counted apart: "1 other row stays in the grid." The subtitle counts the same
+    rows to fix, else "N rows not created"; the footer reads "Undo for the 13 entities and 2
+    related entities created is in Notifications." With
     none left the dialog closes. A run that fails creates nothing and the commit reads "Try
     again"; a row the server refuses stays as Not created (`window.__batch` in dev sets
     `batchFailAtom` and `batchRefuseAtom`; there is no server to refuse anything).
@@ -337,7 +346,8 @@ Part 5 (the Create menu, the modal and the grid).
     discards every staged item and file.
   - A run is one batch record (`batchRecordsAtom`): every entity's `intake.batch.id`, one
     notification ("13 entities created", or "13 created, 2 incomplete" with Show incomplete when
-    the run made incomplete ones; what else was created, rows left; Show them and Undo;
+    the run made incomplete ones; both counts, the Activity log's summary and Show incomplete
+    read one set, every entity created, related ones included; what else was created, rows left; Show them and Undo;
     `Notification.note` states Undo's scope) and one Activity log entry whose detail lists
     Source, Entities, Also created, Files, Undo's state and a "Rows not created" table. A later
     run of the same draft joins the record while its Undo is on the stack. Show them
@@ -385,7 +395,10 @@ Part 5 (the Create menu, the modal and the grid).
     Upload or import joins becomes a grid draft. The sheet edits titles only, so it makes no
     related rows; ones the grid made go with the listed rows that name them ("Also creates 1 new
     related entity that these rows name."), and the rest are counted as waiting for a wider
-    screen. A run creates a related row only with a row that names it.
+    screen. A run creates a related row only with a row that names it. The sheet reads the run's
+    own plan (`planRun`), with "Also create the incomplete rows" as the grid set it: a listed row
+    that names a related row the run cannot create shows Waits, not Ready, and is not in the
+    Create count.
 - Every path creates through the entity store: the relationship picker's New entity uses
   `createEntityAtom` (template record, intake, recents, Undo) in the Relationships tab's dialog,
   which creates from a title alone. The edit form's relationship field (`RelationshipFieldEditor`)

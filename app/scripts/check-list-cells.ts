@@ -8,7 +8,9 @@ import {
   cellEditResult,
   cellValueOf,
   fillDownPlan,
+  fillScope,
   fillSummary,
+  latestFor,
   incompleteColumns,
   listCellKind,
   lockedEntityIds,
@@ -204,7 +206,7 @@ test("fill down: one value into the rows that can take it, and a count of the re
     { id: "a", value: source },
     { id: "b", value: { kind: "value", value: "open", valueId: "x8" } },
   ]);
-  assert.deepEqual(plan.skipped, { "no-property": 2, "read-only": 0, locked: 1, refused: 1 });
+  assert.deepEqual(plan.skipped, { "no-property": 2, "read-only": 0, locked: 1, "other-target": 0, refused: 1 });
   assert.equal(
     fillSummary("Status", 6, plan),
     "Set Status on 2 of 6; 2 skipped: no Status property; 1 skipped: being edited in the form; 1 skipped: value not in their list",
@@ -221,6 +223,85 @@ test("fill down writes values only: no titles, no form-only types, never a clear
   // Another kind under the same name (a text column where one template has a date).
   assert.equal(fillDownPlan("text", v, [t("date")]).skipped["read-only"], 1);
   assert.equal(fillDownPlan("text", v, [t("text")]).writes.length, 1);
+});
+
+test("fill down with a selection: this page's selected rows, the rest said; one selected row is refused", () => {
+  // No selection: the row above into this one.
+  assert.deepEqual(fillScope(0, 0), { from: "above" });
+  // 3 selected here, 12 in all: fills the 3, says 9 are left.
+  assert.deepEqual(fillScope(3, 12), { from: "selection", offPage: 9 });
+  assert.deepEqual(fillScope(5, 5), { from: "selection", offPage: 0 });
+  // One selected row: refused with the reason, not filled from above.
+  const one = fillScope(1, 1);
+  assert.ok("refused" in one && /needs two or more selected rows; 1 is selected/.test(one.refused));
+  // One of the selected rows on this page, the rest elsewhere: nothing to fill here.
+  const elsewhere = fillScope(1, 10);
+  assert.ok("refused" in elsewhere && /1 is here and 9 on other pages/.test(elsewhere.refused));
+  const none = fillScope(0, 4);
+  assert.ok("refused" in none && /0 are here and 4 on other pages/.test(none.refused));
+  const v = { kind: "value" as const, value: "Open" };
+  const plan = fillDownPlan("text", v, [{ id: "a", kind: "text", declared: true, locked: false }]);
+  assert.equal(fillSummary("Status", 2, plan, 9), "Set Status on 1 of 2 on this page; 9 selected on other pages are not changed");
+  assert.equal(fillSummary("Status", 2, plan, 1), "Set Status on 1 of 2 on this page; 1 selected on other pages is not changed");
+});
+
+test("fill down counts only the rows it changes", () => {
+  const v = { kind: "value" as const, value: "Open" };
+  const plan = fillDownPlan("text", v, [
+    { id: "a", kind: "text", declared: true, locked: false, current: { kind: "value", value: "Open" } },
+    { id: "b", kind: "text", declared: true, locked: false, current: { kind: "value", value: "Closed" } },
+    { id: "c", kind: "text", declared: true, locked: false, current: { kind: "clear" } },
+    { id: "d", kind: null, declared: false, locked: false },
+  ]);
+  assert.deepEqual(
+    plan.writes.map((w) => w.id),
+    ["b", "c"],
+  );
+  assert.equal(plan.held, 1);
+  assert.equal(fillSummary("Status", 4, plan), "Set Status on 2 of 4; 1 already held it; 1 skipped: no Status property");
+  // A select by id; a multiselect in any order.
+  const sel = fillDownPlan("select", { kind: "value", value: "Open", valueId: "s1" }, [{ id: "a", kind: "select", declared: true, locked: false, current: { kind: "value", value: "open", valueId: "s1" } }]);
+  assert.equal(sel.writes.length, 0);
+  assert.equal(sel.held, 1);
+  const multi = fillDownPlan("multiselect", { kind: "multi", ids: ["x", "y"], labels: ["X", "Y"] }, [
+    { id: "a", kind: "multiselect", declared: true, locked: false, current: { kind: "multi", ids: ["y", "x"], labels: ["Y", "X"] } },
+  ]);
+  assert.equal(multi.held, 1);
+});
+
+test("fill down of a relationship: only rows whose property links to the same template", () => {
+  const v = { kind: "connections" as const, ids: ["p1"] };
+  const t = (id: string, linksTo: string) => ({ id, kind: "relationship" as const, declared: true, locked: false, linksTo });
+  const plan = fillDownPlan("relationship", v, [t("a", "person"), t("b", "organization"), t("c", "person")], "person");
+  assert.deepEqual(
+    plan.writes.map((w) => w.id),
+    ["a", "c"],
+  );
+  assert.equal(plan.skipped["other-target"], 1);
+  assert.equal(fillSummary("Victims", 3, plan), "Set Victims on 2 of 3; 1 skipped: it links to another template there");
+  // A property that links to any template takes only rows that link to any.
+  assert.deepEqual(
+    fillDownPlan("relationship", v, [t("a", ""), t("b", "person")], "").writes.map((w) => w.id),
+    ["a"],
+  );
+});
+
+test("Cmd/Ctrl+Z reaches only the collection shown", () => {
+  const list = [
+    { ref: "r1", corpus: "mock" },
+    { ref: "r2", corpus: "cejil" },
+    { ref: "r3", corpus: "mock" },
+    { ref: "r4", corpus: "cejil" },
+  ];
+  const live = new Set(["r1", "r2", "r3", "r4"]);
+  const alive = (x: { ref: string }) => live.has(x.ref);
+  assert.equal(latestFor(list, "mock", alive)?.ref, "r3");
+  assert.equal(latestFor(list, "cejil", alive)?.ref, "r4");
+  // The newest of the collection already undone (a Beacon Undo): the one before.
+  live.delete("r3");
+  assert.equal(latestFor(list, "mock", alive)?.ref, "r1");
+  // A collection with no change: nothing, never the other one's.
+  assert.equal(latestFor(list, "nepal", alive), undefined);
 });
 
 test("finishing incomplete rows: the columns of the missing required properties", () => {

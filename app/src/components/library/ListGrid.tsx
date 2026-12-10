@@ -6,6 +6,7 @@ import { DataTable, type Column, type DataTableProps } from "../shared/DataTable
 import { CELL_FRAME, CELL_FRAME_INVALID, CELL_INPUT } from "../shared/cellEditor";
 import { COMMIT_FILL } from "../shared/warmButton";
 import { RelationshipFieldEditor } from "../metadata/RelationshipFieldEditor";
+import { dataSourceAtom } from "../../atoms/dataSource";
 import { formEntityIdsAtom } from "../../atoms/dirtyGuard";
 import { saveCellEditsAtom, undoAtom, undoStatusAtom } from "../../atoms/entityChanges";
 import { notificationsAtom } from "../../atoms/notifications";
@@ -40,7 +41,9 @@ import {
   cellEditResult,
   cellValueOf,
   fillDownPlan,
+  fillScope,
   fillSummary,
+  latestFor,
   listCellKind,
   metaColumnName,
   parseCell,
@@ -109,7 +112,7 @@ interface Editing {
 /** Every List's cell changes, newest last, by the grid that made them: a
  *  Cmd/Ctrl+Z with the focus on no control goes to the grid that made the
  *  newest one still on the undo stack (Split draws two Lists). */
-const changes: { grid: object; ref: string }[] = [];
+const changes: { grid: object; ref: string; corpus: string }[] = [];
 
 export function ListGrid({ columns, data, labels, total, rowOffset, language, missingOf, ...table }: ListGridProps) {
   const store = useStore();
@@ -128,7 +131,7 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
   const optionsId = useId();
   const self = useRef({});
   /** The changes this List made, newest last: what Cmd/Ctrl+Z undoes. */
-  const undoRefs = useRef<{ ref: string; rowId: string; colId: string; label: string; count: number }[]>([]);
+  const undoRefs = useRef<{ ref: string; rowId: string; colId: string; label: string; count: number; corpus: string }[]>([]);
   /** Set by a key handler before the editor closes, so the blur that follows
    *  does not commit a second time. */
   const closing = useRef(false);
@@ -163,8 +166,13 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
     td?.focus();
     if (td) revealCell(td);
   });
-  // The selection bar's "Set <property> for N selected…" follows the List.
+  // The selection bar's "Set <property> for N selected…" follows the List:
+  // gone with it, and gone when its column is hidden (Display).
   useEffect(() => () => setActiveColumn(null), [setActiveColumn]);
+  const colKey = colIds.join("|");
+  useEffect(() => {
+    setActiveColumn((c) => (c && !colIds.some((id) => metaColumnName(id) === c.name) ? null : c));
+  }, [colKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── What a cell edits ── */
   const cellLang = (e: Entity): Language => (entityCorpusOf(e.id) === "cejil" ? "ES" : language);
@@ -292,8 +300,10 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
       },
       ...prev,
     ]);
-    undoRefs.current.push({ ref, rowId: focusRow, colId, label, count: items.length });
-    changes.push({ grid: self.current, ref });
+    // Keyed on the collection: Cmd/Ctrl+Z after a switch never reaches back.
+    const corpus = store.get(dataSourceAtom);
+    undoRefs.current.push({ ref, rowId: focusRow, colId, label, count: items.length, corpus });
+    changes.push({ grid: self.current, ref, corpus });
     return true;
   };
 
@@ -353,21 +363,23 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
     );
   };
 
-  /** A popover closed: commit what it holds when it changed, and give the
-   *  focus back to its cell. */
-  const closePopover = (result: { ids: string[] } | { text: string } | null) => {
+  /** A popover closed: commit what it holds when it changed. Done and
+   *  Escape give the focus back to its cell; a click outside leaves it on
+   *  what was clicked, unless it fell to the page. */
+  const closePopover = (result: { ids: string[] } | { text: string } | null, outside = false) => {
     if (!editing) return;
     const { rowId, colId, kind } = editing;
     setLine(null);
     const e = rows.find((x) => x.id === rowId) ?? getEntity(rowId);
     const name = metaColumnName(colId)!;
     const label = labels[colId] ?? name;
-    pendingFocus.current = { rowId, colId, index: rowIndex(rowId) };
+    if (!outside) pendingFocus.current = { rowId, colId, index: rowIndex(rowId) };
     // Again once the popover's focus trap has let go (it gives the focus back
     // to what opened it, after this List's layout effect).
     window.requestAnimationFrame(() => {
       const td = cellEl(rowId, colId);
-      if (td && !td.contains(document.activeElement)) td.focus({ preventScroll: true });
+      const lost = !document.activeElement || document.activeElement === document.body;
+      if (td && (outside ? lost : !td.contains(document.activeElement))) td.focus({ preventScroll: true });
     });
     if (!e || !result) {
       setEditing(null);
@@ -398,15 +410,19 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
     const name = metaColumnName(colId);
     const say = (text: string) => setLine({ text, error: true });
     if (!name) return say(colId === "title" ? "Fill down does not set titles." : `${label} cannot be edited here.`);
+    // The selection counts across pages; only this page's rows are filled.
     const chosen = store.get(librarySelectionAtom);
     const selected = rows.filter((r) => chosen.has(r.id));
+    const scope = fillScope(selected.length, chosen.size);
+    if ("refused" in scope) return say(scope.refused);
     const at = rowIndex(rowId);
-    const [source, targets] = selected.length > 1 ? [selected[0], selected.slice(1)] : [rows[at - 1], rows[at] ? [rows[at]] : []];
+    const [source, targets] = scope.from === "selection" ? [selected[0], selected.slice(1)] : [rows[at - 1], rows[at] ? [rows[at]] : []];
+    const offPage = scope.from === "selection" ? scope.offPage : 0;
     if (!source) return say("No row above to fill down from.");
     const kind = kindOf(source, colId);
     if (!kind || kind === "form") return say(`${label} on ${source.title} cannot be filled down from the List.`);
-    const value =
-      kind === "relationship" ? cellValueOf(kind, relFieldOf(source, name)) : cellValueOf(kind, fieldOf(source, name, cellLang(source)), linkParts);
+    const valueOf = (e: Entity, k: ListCellKind) => (k === "relationship" ? cellValueOf(k, relFieldOf(e, name)) : cellValueOf(k, fieldOf(e, name, cellLang(e)), linkParts));
+    const value = valueOf(source, kind);
     if (value.kind === "clear") return say(`${source.title} has no ${label} to fill down.`);
     const plan = fillDownPlan(
       kind,
@@ -414,16 +430,28 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
       targets.map((t): FillTarget => {
         const k = kindOf(t, colId);
         const mapped = k === kind && (k === "select" || k === "multiselect") ? valueForOptions(value, optionsOf(t, name), foldLabel) : undefined;
-        return { id: t.id, kind: k, declared: !!propOf(t, name), locked: locked.has(t.id), ...(mapped !== undefined ? { value: mapped } : {}) };
+        return {
+          id: t.id,
+          kind: k,
+          declared: !!propOf(t, name),
+          locked: locked.has(t.id),
+          ...(mapped !== undefined ? { value: mapped } : {}),
+          ...(k === kind ? { current: valueOf(t, k) } : {}),
+          ...(k === "relationship" ? { linksTo: propOf(t, name)?.content ?? "" } : {}),
+        };
       }),
+      // A relationship fills only rows whose property links to the same
+      // template (`content`; empty: any template).
+      kind === "relationship" ? (propOf(source, name)?.content ?? "") : undefined,
     );
-    const summary = fillSummary(label, targets.length, plan);
+    const summary = fillSummary(label, targets.length, plan, offPage);
     const byId = new Map(targets.map((t) => [t.id, t]));
     const items = plan.writes.map((w) => ({ e: byId.get(w.id)!, kind, value: w.value }));
-    if (!items.length) return say(summary);
     // Every row that could take the value holds it already: nothing to undo.
-    if (!write(items, colId, label, summary, rowId))
-      return setLine({ text: items.length === 1 ? `That row already holds this ${label}.` : `The ${items.length.toLocaleString()} rows already hold this ${label}.`, error: false });
+    if (!items.length && plan.held && plan.held === targets.length)
+      return setLine({ text: plan.held === 1 ? `That row already holds this ${label}.` : `The ${plan.held.toLocaleString()} rows already hold this ${label}.`, error: false });
+    if (!items.length) return say(summary);
+    write(items, colId, label, summary, rowId);
     setLine({ text: summary, error: false });
   };
 
@@ -436,19 +464,21 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
       // An open dialog's (a closed slide-over keeps `aria-modal`, inert).
       if ([...document.querySelectorAll('[aria-modal="true"]')].some((m) => !m.closest("[inert]"))) return;
       const inside = !!t && !!wrapRef.current?.contains(t);
-      while (changes.length && !store.get(undoStatusAtom(changes[changes.length - 1].ref)).op) changes.pop();
-      if (!inside && (changes[changes.length - 1]?.grid !== self.current || (t && t !== document.body))) return;
-      // The newest change still on the undo stack (a Beacon Undo may have
-      // taken some already).
+      const corpus = store.get(dataSourceAtom);
+      const live = (x: { ref: string }) => !!store.get(undoStatusAtom(x.ref)).op;
+      while (changes.length && !live(changes[changes.length - 1])) changes.pop();
+      if (!inside && (latestFor(changes, corpus, live)?.grid !== self.current || (t && t !== document.body))) return;
+      // The newest change of this collection still on the undo stack (a
+      // Beacon Undo may have taken some already).
       // A refused one stays the latest: the next Cmd/Ctrl+Z says so again
       // rather than undoing an older change.
-      while (undoRefs.current.length && !store.get(undoStatusAtom(undoRefs.current[undoRefs.current.length - 1].ref)).op) undoRefs.current.pop();
-      const last = undoRefs.current[undoRefs.current.length - 1];
+      while (undoRefs.current.length && !live(undoRefs.current[undoRefs.current.length - 1])) undoRefs.current.pop();
+      const last = latestFor(undoRefs.current, corpus, live);
       if (!last) return;
       ev.preventDefault();
       const title = getEntity(last.rowId)?.title ?? "the entity";
       if (store.set(undoAtom, last.ref)) {
-        undoRefs.current.pop();
+        undoRefs.current.splice(undoRefs.current.indexOf(last), 1);
         const at = changes.findIndex((c) => c.ref === last.ref);
         if (at >= 0) changes.splice(at, 1);
         setLine({ text: last.count > 1 ? `${last.label} restored on ${last.count} entities` : `${last.label} restored on ${title}`, error: false });
@@ -714,7 +744,9 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
               "data-editable": kind && !isLocked ? (kind === "form" ? "form" : "") : undefined,
               // The cell being edited takes the row's height, for the editor.
               className: `${here ? "self-stretch" : ""} ${required(row, colId) && !here ? "self-stretch px-2 rounded-sm bg-seal-tint" : ""} group/cell focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40`,
-              onFocus: name && kind ? () => setActiveColumn({ name, label: labels[colId] ?? name }) : undefined,
+              // Title and read-only cells name no property: the bar's "Set …"
+              // goes with them.
+              onFocus: () => setActiveColumn(name && kind ? { name, label: labels[colId] ?? name } : null),
               onDoubleClick: kind
                 ? (ev) => {
                     ev.stopPropagation();
@@ -845,8 +877,8 @@ function CellPopover({
 }: {
   anchor: HTMLElement | null;
   title: string;
-  /** Escape or a click outside. */
-  onDismiss: () => void;
+  /** Escape (`outside` false) or a click outside (true). */
+  onDismiss: (outside: boolean) => void;
   footer: ReactNode;
   children: ReactNode;
 }) {
@@ -870,10 +902,10 @@ function CellPopover({
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
-      dismiss.current();
+      dismiss.current(false);
     };
     const onDown = (e: PointerEvent) => {
-      if (trap.current && !trap.current.contains(e.target as Node)) dismiss.current();
+      if (trap.current && !trap.current.contains(e.target as Node)) dismiss.current(true);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onDown, true);
@@ -924,14 +956,14 @@ function TicksPopover({
   title: string;
   options: readonly { id: string; label: string }[];
   initial: string[];
-  onClose: (r: { ids: string[] } | null) => void;
+  onClose: (r: { ids: string[] } | null, outside?: boolean) => void;
 }) {
   const [ids, setIds] = useState(initial);
   const [query, setQuery] = useState("");
   const q = foldLabel(query.trim());
   const shown = q ? options.filter((o) => foldLabel(o.label).includes(q)) : options;
   const toggle = (id: string) => setIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  const done = () => onClose({ ids });
+  const done = (outside = false) => onClose({ ids }, outside);
   return (
     <CellPopover
       anchor={anchor}
@@ -940,7 +972,7 @@ function TicksPopover({
       footer={
         <>
           <span className="me-auto text-xs text-ink-tertiary tabular-nums">{ids.length.toLocaleString()} selected</span>
-          <button type="button" onClick={done} className={DONE}>
+          <button type="button" onClick={() => done()} className={DONE}>
             Done
           </button>
         </>
@@ -993,11 +1025,11 @@ function TextPopover({
   initial: string;
   /** Other languages that hold a value, which the commit leaves alone. */
   note: string | null;
-  onClose: (r: { text: string } | null) => void;
+  onClose: (r: { text: string } | null, outside?: boolean) => void;
 }) {
   const [text, setText] = useState(initial);
   const noteId = useId();
-  const done = () => onClose({ text });
+  const done = (outside = false) => onClose({ text }, outside);
   return (
     <CellPopover
       anchor={anchor}
@@ -1010,7 +1042,7 @@ function TextPopover({
               {note}
             </span>
           )}
-          <button type="button" onClick={done} className={DONE}>
+          <button type="button" onClick={() => done()} className={DONE}>
             Done
           </button>
         </>
@@ -1046,17 +1078,17 @@ function ConnectionPopover({
   title: string;
   subjectId: string;
   field: RelationshipMetadataField;
-  onClose: (r: { ids: string[] } | null) => void;
+  onClose: (r: { ids: string[] } | null, outside?: boolean) => void;
 }) {
   const [ids, setIds] = useState(field.connectedEntityIds);
-  const done = () => onClose({ ids });
+  const done = (outside = false) => onClose({ ids }, outside);
   return (
     <CellPopover
       anchor={anchor}
       title={title}
       onDismiss={done}
       footer={
-        <button type="button" onClick={done} className={DONE}>
+        <button type="button" onClick={() => done()} className={DONE}>
           Done
         </button>
       }

@@ -101,8 +101,10 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   anchors the lift, or Focus is arranging, hover is locked: a node outside the neighbourhood
   draws nothing and gets a title-only tooltip after 450 ms; a neighbour gets its ring, label and
   link to the anchor; edges answer clicks only. Neighbours are labelled by link weight, and the
-  anchor's edges draw over the receded nodes. On phones the sheet's entity
-  (`previewEntityIdAtom`) is the canvas's selection. Like the map, the canvas fills its pane
+  anchor's edges draw over the receded nodes. On phones a tap opens the entity in the Library's
+  sheet at half height and it stays the canvas's selection (the open entity, as on desktop; Sync
+  too); a connected entity opened from the sheet stacks over it and does not move the
+  selection. Like the map, the canvas fills its pane
   (a `bleed-flush` lane with `data-gutter-bleed`, no frame); its controls sit on the 12px gutter
   and Fit keeps the top and bottom bars clear. The tooltip is anchored to its target
   (above, else below, right, left), never to the pointer. Edges answer hover and click with their
@@ -267,8 +269,10 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     lane does not clip it. It opens on the value as it is (a typed character opens it too),
     traps the focus, and closes with Done, Escape (one a control inside claims is the
     control's, as the picker's Escape with text typed) or a click outside. It commits what it
-    holds when that changed, as one undo, and gives the focus back to the cell. A picked entity
-    stays in the picker for the next one.
+    holds when that changed, as one undo. Done and Escape give the focus back to the cell; a
+    click outside leaves it on what was clicked (the search field, another cell), and gives it
+    to the cell only when it fell to the page. A picked entity stays in the picker for the next
+    one.
   - Cells print several values as "A, B +2" (a relationship: its first title "+4") and a
     paragraph's first line.
   - The table is a `grid` (`DataTable`'s `grid` prop: `aria-rowcount`/`colcount` for the whole
@@ -295,7 +299,8 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     (`restore`) with the Beacon line "Case number changed on Case 11.137" and Undo. Cmd/Ctrl+Z
     undoes the List's latest change while the focus is not in a text box and no dialog is open:
     with the focus in a List, that List's; with it on no control, the List that made the newest
-    change still undoable (Split draws two). A later write to the entity refuses it, as every
+    change still undoable (Split draws two). Changes are kept per collection (`latestFor`): after
+    a collection switch it never reaches the other collection's edit. A later write to the entity refuses it, as every
     restore undo, and a refused one stays the latest (the next Cmd/Ctrl+Z says so again, never
     undoing an older change). The editor sits over the cell at the row's height,
     so no row moves while a cell is edited.
@@ -304,11 +309,16 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     filters its row out moves nothing, and Enter goes to the row that was below.
   - Fill down, Cmd/Ctrl+D on a cell: the first selected row's value into the other selected
     rows' cells of that column, or with no selection the cell above into this one
-    (`fillDownPlan`). One undo for all, one Beacon line, and the count on the line: "Set Status
-    on 10 of 12; 2 skipped: no Status property" (also skipped: read-only, being edited in the
-    form, a value not in another template's thesaurus; a select matches by id, else by label).
-    As Uwazi's multi-edit, it writes values only: no titles, no form-only types, never a clear.
-    Rows that already hold the value: "The 2 rows already hold this Status.", nothing to undo.
+    (`fillScope`, `fillDownPlan`). The selection counts across pages and only this page's rows
+    are filled; the line says the rest: "Set Status on 3 of 3 on this page; 9 selected on other
+    pages are not changed". One selected row, or one on this page, is refused with the reason
+    (it needs two; clear the selection to fill from the row above). One undo for all, one Beacon
+    line, and the count on the line, of the rows it changes: "Set Status on 7 of 12; 4 already
+    held it; 1 skipped: no Status property" (also skipped: read-only, being edited in the form,
+    a value not in another template's thesaurus, a relationship whose property links to another
+    template there; a select matches by id, else by label). As Uwazi's multi-edit, it writes
+    values only: no titles, no form-only types, never a clear. Rows that all hold the value
+    already: "The 2 rows already hold this Status.", nothing to undo.
   - Finishing incomplete rows: with Status › Incomplete ticked, the List adds the columns of the
     required properties the shown rows leave empty (`incompleteColumns`, from
     `missingRequiredNames`; `listIncompleteColumnsAtom`, per pane). They are not Display choices
@@ -318,7 +328,8 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     Incomplete mark at once, and the row keeps its place (above) though it leaves the filter.
   - "Set <property> for N selected…" in the selection bar (`selectionActions`, the property of
     the cell last focused, `listActiveColumnAtom`; desktop, two or more selected) opens the bulk
-    drawer with that field's control focused (`libraryBulkEditFocusAtom`).
+    drawer with that field's control focused (`libraryBulkEditFocusAtom`). A Title or read-only
+    cell clears it, and so does hiding its column in Display.
   - The line under the table (`role="status"`, fixed height, sticky at the inline start) says
     "Case number saved", "… restored", a refused value's problem, or that the row is locked.
   - The open-form lock: while an entity's edit form or draft is open (`DirtyForm.entityId`,

@@ -44,7 +44,7 @@ import {
 } from "../utils/batchGrid";
 import { adapterFieldsOf, buildRecord, today } from "../utils/createEntity";
 import { foldLabel } from "../utils/createRules";
-import { relatedFirst } from "../utils/relatedRows";
+import { planRun, relatedFirst } from "../utils/relatedRows";
 
 export { BATCH_MAX_ROWS };
 
@@ -472,7 +472,9 @@ export const batchRefuseAtom = atom<number[]>([]);
 
 export type BatchRunResult =
   | { ok: false; error: string }
-  | { ok: true; created: number; batchId: string; line: string; left: number };
+  /** `created`: the rows' entities; `related`: the related entities created
+   *  with them; `left`: rows kept, `fix` of them to fix. */
+  | { ok: true; created: number; related: number; batchId: string; line: string; left: number; fix: number };
 
 const relatedLine = (r: BatchRecord) =>
   r.related.length
@@ -674,6 +676,8 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   const go: { row: BatchRow; n: number; incomplete: boolean }[] = [];
   const notCreated: BatchNotCreated[] = [];
   const refused = new Map<string, string>();
+  /** Rows left because a value is to fix (or the server refused them). */
+  const toFix = new Set<string>();
   // Rows are numbered within their template's tab, as the grid shows them.
   const seenOf = new Map<string, number>();
   const several = d.tabs.length > 1;
@@ -690,10 +694,12 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     if (check.status.kind === "fix") {
       const col = grid.columns.find((c) => c.id === check.firstBad);
       notCreated.push({ row: n, property: col?.label ?? "", message: capital(check.infos[check.firstBad!]?.message ?? "This row has a value to fix.") });
+      toFix.add(row.key);
       return;
     }
     if (check.status.kind === "refused") {
       notCreated.push({ row: n, property: "", message: check.status.reason });
+      toFix.add(row.key);
       return;
     }
     if (check.status.kind === "incomplete" && check.status.choice && !d.includeIncomplete) {
@@ -703,6 +709,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     if (refuse.has(at)) {
       const reason = "The server refused this row.";
       refused.set(row.key, reason);
+      toFix.add(row.key);
       notCreated.push({ row: n, property: "", message: reason });
       return;
     }
@@ -711,44 +718,23 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   set(batchRefuseAtom, []);
   // A row whose relationship cell names another row of the batch links to
   // that row's entity, so it waits for that row: it is left in the grid while
-  // the named row is not created in this run.
-  // A related row the grid added goes with a row that names it: one that no
-  // row of this run names is left in the grid with them.
-  for (let held = true; held; ) {
-    held = false;
-    const inRun = new Set(go.map((g) => g.row.key));
-    const named = new Set<string>();
-    for (const g of [...go]) {
-      const grid = gridOf(g.row.typeId);
-      const parts = grid.columns
-        .filter((c): c is BatchColumn & { kind: "relation" } => c.kind === "relation")
-        .flatMap((c) => relationParts(g.row, c, valueOf(g.row)(c.id), L).map((p) => ({ c, p })));
-      const waits = parts.filter(({ p }) => p.rowKey && !inRun.has(p.rowKey));
-      if (!waits.length) {
-        for (const { p } of parts) if (p.rowKey) named.add(p.rowKey);
-        continue;
-      }
-      go.splice(go.indexOf(g), 1);
-      const { c, p } = waits[0];
-      notCreated.push({
-        row: several ? `${typeName(g.row.typeId)} ${g.n}` : String(g.n),
-        property: c.label,
-        message: `Left in the grid: it links to ${typeName(c.targetTypeId)} row ${p.rowN} (“${p.text}”), which was not created in this run.`,
-      });
-      held = true;
-    }
-    if (held) continue;
-    for (const g of [...go])
-      if (g.row.related && !named.has(g.row.key)) {
-        go.splice(go.indexOf(g), 1);
-        notCreated.push({
-          row: several ? `${typeName(g.row.typeId)} ${g.n}` : String(g.n),
-          property: "",
-          message: "Left in the grid: a new related entity, and no row created in this run names it.",
-        });
-        held = true;
-      }
-  }
+  // the named row is not created in this run. A related row the grid added
+  // goes with a row that names it: one that no row of this run names is left
+  // in the grid with them (`planRun`).
+  const plan = planRun(go, (row) =>
+    gridOf(row.typeId)
+      .columns.filter((c): c is BatchColumn & { kind: "relation" } => c.kind === "relation")
+      .flatMap((c) => relationParts(row, c, valueOf(row)(c.id), L).flatMap((p) => (p.rowKey ? [{ key: p.rowKey, c, p }] : []))),
+  );
+  go.splice(0, go.length, ...plan.go);
+  for (const { item: g, waits } of plan.held)
+    notCreated.push({
+      row: several ? `${typeName(g.row.typeId)} ${g.n}` : String(g.n),
+      property: waits?.c.label ?? "",
+      message: waits
+        ? `Left in the grid: it links to ${typeName(waits.c.targetTypeId)} row ${waits.p.rowN} (“${waits.p.text}”), which was not created in this run.`
+        : "Left in the grid: a new related entity, and no row created in this run names it.",
+    });
   if (!go.length) {
     if (refused.size) set(batchDraftAtom, { ...d, rows: d.rows.map((r) => (refused.has(r.key) ? { ...r, refused: refused.get(r.key) } : r)) });
     return { ok: false, error: refused.size ? "the server refused every row" : "no row is ready" };
@@ -768,6 +754,8 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   const gone = new Set(go.map((g) => g.row.key));
   const kept = d.rows.filter((r) => !gone.has(r.key)).map((r) => (refused.has(r.key) ? { ...r, refused: refused.get(r.key) } : r));
   const left = kept.filter(rowHasContent).length;
+  const fixLeft = kept.filter((r) => toFix.has(r.key) && rowHasContent(r)).length;
+  const otherLeft = left - fixLeft;
 
   const countOf = (rows: BatchRow[]): [string, number][] => [...new Set(rows.map((r) => r.typeId))].map((t) => [typeName(t), rows.filter((r) => r.typeId === t).length]);
   const allRows = [...(joined?.rows ?? []), ...go.map((g) => g.row)];
@@ -777,6 +765,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   // Related rows are counted as related entities ("Also created"), as a
   // related entity named by title has always been.
   const made = go.filter((g) => !g.row.related && !updatedIds.has(out.ids.get(g.row.key) ?? ""));
+  const relatedIncomplete = go.filter((g) => g.row.related && g.incomplete).length;
   const runCounts = countOf(made.map((g) => g.row));
   const counts = [...(joined?.counts ?? [])];
   for (const [name, k] of runCounts) {
@@ -793,7 +782,9 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     ids: [...(joined?.ids ?? []), ...out.created],
     ...((joined?.updated ?? 0) + out.updated.length ? { updated: (joined?.updated ?? 0) + out.updated.length } : {}),
     counts,
-    incomplete: (joined?.incomplete ?? 0) + go.filter((g) => g.incomplete).length,
+    // Every entity created counts, related ones included: the headline, its
+    // incomplete count and "Show incomplete" (the batch's records) read one set.
+    incomplete: (joined?.incomplete ?? 0) + go.filter((g) => g.incomplete && !updatedIds.has(out.ids.get(g.row.key) ?? "")).length,
     related: [...(joined?.related ?? []), ...related],
     values: [...(joined?.values ?? []), ...values],
     files: (joined?.files ?? 0) + files,
@@ -801,7 +792,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   };
   set(batchRecordsAtom, (prev) => [record, ...prev.filter((r) => r.id !== batchId)]);
 
-  const n = allRows.filter((r) => !r.related).length - (record.updated ?? 0);
+  const n = record.ids.length;
   const detail = [
     `${byTemplateText(record.counts) || "None created"}, ${sourceText(record.source)}.`,
     record.updated ? `${plural(record.updated, "row")} updated an existing entity.` : "",
@@ -823,7 +814,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
           ? `${plural(n, "entity", "entities")} created`
           : `${plural(record.updated, "entity", "entities")} updated`,
       detail,
-      note: `Undo removes ${n === 1 && !record.related.length ? "it" : n ? "all of them" : "nothing"}. It works until one is edited, linked, published or deleted.${record.updated ? " Updated entities keep their new values." : ""}`,
+      note: `Undo removes ${n === 1 ? "it" : n ? "all of them" : "nothing"}. It works until one is edited, linked, published or deleted.${record.updated ? " Updated entities keep their new values." : ""}`,
       time: Date.now(),
       read: false,
       actions: [
@@ -836,17 +827,21 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   ]);
   set(appendActivityAtom, {
     method: "CREATE",
-    summary: `Batch entry: ${plural(made.length, "entity", "entities")} created${updatedLine ? `, ${updatedLine}` : ""} ${sourceText(d.source)}`,
+    // Every entity this run created, related ones included, as the
+    // notification's headline counts them.
+    summary: `Batch entry: ${plural(made.length + related.length, "entity", "entities")} created${updatedLine ? `, ${updatedLine}` : ""} ${sourceText(d.source)}`,
     domain: "batch",
     targetId: batchId,
     scope: corpus,
     batch: {
       id: batchId,
       source: capital(sourceText(d.source).replace(/^from /, "")),
-      entities: `${byTemplateText(runCounts) || "None"}${out.updated.length ? `, ${out.updated.length.toLocaleString()} updated` : ""}${go.some((g) => g.incomplete) ? ` (${go.filter((g) => g.incomplete).length} Incomplete)` : ""}`,
+      entities: `${byTemplateText(runCounts) || "None"}${out.updated.length ? `, ${out.updated.length.toLocaleString()} updated` : ""}${made.some((g) => g.incomplete) ? ` (${made.filter((g) => g.incomplete).length} Incomplete)` : ""}`,
       also:
         [
-          related.length ? `${plural(related.length, "related entity", "related entities")}: ${related.map((r) => `${r.title} (${r.typeName})`).join(", ")}.` : "",
+          related.length
+            ? `${plural(related.length, "related entity", "related entities")}${relatedIncomplete ? ` (${relatedIncomplete} Incomplete)` : ""}: ${related.map((r) => `${r.title} (${r.typeName})`).join(", ")}.`
+            : "",
           values.length ? `${plural(values.length, "thesaurus value")}: ${values.map((v) => `${v.label} (${v.thesaurusName})`).join(", ")}.` : "",
         ]
           .filter(Boolean)
@@ -866,10 +861,14 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   } else set(batchDraftAtom, { ...d, rows: kept, tabs, batchId });
   return {
     ok: true,
-    created: go.length,
+    created: made.length,
+    related: related.length,
+    fix: fixLeft,
     batchId,
     left,
-    line: `${[made.length ? `${plural(made.length, "entity", "entities")} created as ${byTemplateText(runCounts).replace(/\d[\d,.]* /g, "")}` : "", updatedLine].filter(Boolean).join(", ")}.${left ? ` ${plural(left, "row")} ${left === 1 ? "is" : "are"} left to fix.` : ""}`,
+    line: `${[made.length ? `${plural(made.length, "entity", "entities")} created as ${byTemplateText(runCounts).replace(/\d[\d,.]* /g, "")}` : "", updatedLine].filter(Boolean).join(", ")}.${fixLeft ? ` ${plural(fixLeft, "row")} ${fixLeft === 1 ? "is" : "are"} left to fix.` : ""}${
+      otherLeft ? ` ${plural(otherLeft, fixLeft ? "other row" : "row")} ${otherLeft === 1 ? "stays" : "stay"} in the grid.` : ""
+    }`,
   };
 });
 
