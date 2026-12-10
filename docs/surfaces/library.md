@@ -109,9 +109,12 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   draws nothing and gets a title-only tooltip after 450 ms; a neighbour gets its ring, label and
   link to the anchor; edges answer clicks only. Neighbours are labelled by link weight, and the
   anchor's edges draw over the receded nodes. On phones a tap opens the entity in the Library's
-  sheet at half height and it stays the canvas's selection (the open entity, as on desktop; Sync
+  sheet at its low detent and it stays the canvas's selection (the open entity, as on desktop; Sync
   too); a connected entity opened from the sheet stacks over it and does not move the
-  selection. At half height that sheet is not modal (`MobileBottomSheet nonModalHalf`, only over
+  selection. Over these two views the sheet has three detents, low (40dvh, where it opens),
+  half (60) and full (92), one per drag of the handle; a drag down from low closes it. Every
+  other sheet has half and full. At 60dvh the sheet covered the Sync lanes and left the
+  canvas about 70px. Below full height that sheet is not modal (`MobileBottomSheet nonModalBelowFull`, only over
   Network and Sync): no scrim, the canvas and the lanes above it pan and take taps, a tap on
   another node or lane swaps the sheet's record, a tap on empty canvas closes it, and Tab is
   not held in it (`useFocusTrap` with `trap: false`; the dialog drops `aria-modal` and keeps its

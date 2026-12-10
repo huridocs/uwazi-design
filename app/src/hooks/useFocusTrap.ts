@@ -54,7 +54,7 @@ function opener(): HTMLElement | null {
  *  Attach the ref to the overlay's PANEL (not the scrim). Works for overlays
  *  that stay mounted while hidden (slide-overs) and ones that unmount.
  *
- *  `opts.trap: false` is a panel that is not modal (a phone sheet at half
+ *  `opts.trap: false` is a panel that is not modal (a phone sheet below full
  *  height over a canvas): it still takes the initial focus and gives it back
  *  on close, but Tab leaves it for the page. It can change while `active`
  *  without the focus moving. */

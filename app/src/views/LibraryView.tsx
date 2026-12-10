@@ -2333,7 +2333,7 @@ export function LibraryView() {
             <LibraryNetworkView
               matches={filtered}
               filtering={filtered.length !== entities.length}
-              // A phone's tap opens the Library's sheet at half height, and
+              // A phone's tap opens the Library's sheet at its low detent, and
               // the tapped entity stays the canvas's selection above it. A
               // connected entity opened from the sheet stacks over it
               // and does not move the selection.
@@ -2798,7 +2798,7 @@ export function LibraryView() {
     <ImageLightbox image={lightbox} onClose={() => setLightbox(null)} />
     {/* Phones have no drawer, so what the Library opens into it (a new draft,
         a record opened from a card) opens as a full-height sheet; over the
-        Network and Sync canvases it opens at half height, so the canvas and
+        Network and Sync canvases it opens at its low detent (40dvh), so the canvas and
         its selection stay in view above it (the canvas does not pan to a node
         the sheet covers). Dismissing goes
         through the dirty guard and discards an untouched draft, so no empty
@@ -2807,8 +2807,8 @@ export function LibraryView() {
       <MobileBottomSheet
         open={!!selectedId}
         bare
-        defaultSnap={viewMode === "network" || viewMode === "sync" ? "half" : "full"}
-        nonModalHalf={viewMode === "network" || viewMode === "sync"}
+        defaultSnap={viewMode === "network" || viewMode === "sync" ? "low" : "full"}
+        nonModalBelowFull={viewMode === "network" || viewMode === "sync"}
         ariaLabel="Entity"
         onClose={() =>
           guard(() => {

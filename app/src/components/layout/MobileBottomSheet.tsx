@@ -15,7 +15,10 @@ interface MobileBottomSheetProps {
    *  can take the layer's Back and Close as a render prop (`SheetChrome`) and
    *  put them on ITS header row. */
   children: ReactNode | ((chrome: SheetChrome) => ReactNode);
-  defaultSnap?: "half" | "full";
+  /** The height it opens at. "low" also gives the sheet that third detent
+   *  (40dvh), under half and full: a drag down from half rests there before
+   *  it closes. Other sheets have half and full only. */
+  defaultSnap?: Snap;
   /** No header row: the content brings its own title and close (an entity
    *  preview). The back button of a stacked layer then rides the handle row. */
   bare?: boolean;
@@ -23,15 +26,15 @@ interface MobileBottomSheetProps {
   ariaLabel?: string;
   /** A bar under the body, above the safe area (a settings sheet's Done). */
   footer?: ReactNode;
-  /** At half height the sheet is not modal: no scrim, the page above it takes
-   *  taps and drags, and Tab is not held in the sheet (a record over the
+  /** Below full height the sheet is not modal: no scrim, the page above it
+   *  takes taps and drags, and Tab is not held in the sheet (a record over the
    *  Network or Sync canvas, which stays the thing being read). At full
    *  height, or under another layer, it is modal as any sheet. */
-  nonModalHalf?: boolean;
+  nonModalBelowFull?: boolean;
 }
 
-const SNAP_HALF_VH = 60;
-const SNAP_FULL_VH = 92;
+type Snap = "low" | "half" | "full";
+const SNAP_VH: Record<Snap, number> = { low: 40, half: 60, full: 92 };
 
 /** A stacked layer's controls, for content that draws its own header. */
 export interface SheetChrome {
@@ -63,7 +66,7 @@ export function MobileBottomSheet({
   bare = false,
   ariaLabel,
   footer,
-  nonModalHalf = false,
+  nonModalBelowFull = false,
 }: MobileBottomSheetProps) {
   /* Its place on the phone's sheet stack (atoms/sheetStack). The first layer
      keeps its own height; while something is stacked on it, it rises so its top
@@ -75,10 +78,10 @@ export function MobileBottomSheet({
   /* On the app's layer stack too (atoms/layerStack): Bert is not a sheet, and
      while it is open above the sheets their Escape is its. */
   const { isTopNow } = useOverlayLayer(open);
-  const [snap, setSnap] = useState<"half" | "full">(defaultSnap);
+  const [snap, setSnap] = useState<Snap>(defaultSnap);
   /* A sheet that opens, or whose default changes while open (the Library's
      view changed under it), takes its default height in the same render, not
-     an effect later: a sheet that is passive at half must never draw one
+     an effect later: a sheet that opens passive must never draw one
      frame of scrim. A touch tap that opens it on pointer-up (the Network
      canvas) is followed by the browser's click at the same point, and that
      click landed on the scrim and closed the sheet again. */
@@ -87,10 +90,10 @@ export function MobileBottomSheet({
     setSnapFor({ open, defaultSnap });
     if (open) setSnap(defaultSnap);
   }
-  /* Not modal: the first layer at half height, with nothing stacked on it,
+  /* Not modal: the first layer below full height, with nothing stacked on it,
      where the caller asked for it. The scrim is gone, the page behind is
      live, and the dialog drops `aria-modal`. */
-  const passive = nonModalHalf && live && snap === "half" && layer.index <= 0;
+  const passive = nonModalBelowFull && live && snap !== "full" && layer.index <= 0;
   /* The sheet is `role="dialog"` + `aria-modal`, so it traps focus while open
      and gives it back to whatever opened it (the navbar hamburger, a split
      view's sheet trigger). A passive sheet takes and returns the focus the
@@ -140,10 +143,12 @@ export function MobileBottomSheet({
     return () => document.removeEventListener("keydown", onKey);
   }, [live, onClose, isTopNow]);
 
+  // One detent per drag: low ↔ half ↔ full, and down from the lowest closes.
+  const hasLow = defaultSnap === "low";
   // Drag handlers for the handle
   const handlePointerDown = (e: React.PointerEvent) => {
     dragStartY.current = e.clientY;
-    dragStartHeight.current = snap === "full" ? SNAP_FULL_VH : SNAP_HALF_VH;
+    dragStartHeight.current = SNAP_VH[snap];
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
 
@@ -170,13 +175,14 @@ export function MobileBottomSheet({
     // first has one height, so a drag down pops it.
     if (dy > 120) {
       if (snap === "full" && layer.index <= 0) setSnap("half");
+      else if (snap === "half" && hasLow && layer.index <= 0) setSnap("low");
       else onClose();
-    } else if (dy < -60 && snap === "half" && layer.index <= 0) {
-      setSnap("full");
+    } else if (dy < -60 && snap !== "full" && layer.index <= 0) {
+      setSnap(snap === "low" ? "half" : "full");
     }
   };
 
-  const snapVh = snap === "full" ? SNAP_FULL_VH : SNAP_HALF_VH;
+  const snapVh = SNAP_VH[snap];
   const off = layer.offsetRem;
   // Depth below the top, capped at the staggered layers: scale and dim grow
   // with it so depth reads at a glance.
