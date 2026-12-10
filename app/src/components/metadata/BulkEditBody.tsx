@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAtomValue, useSetAtom, useStore } from "jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
+import { libraryBulkEditFocusAtom } from "../../atoms/library";
 import { languageAtom, languageName, type Language } from "../../atoms/language";
 import { applyBulkEditAtom } from "../../atoms/entityChanges";
 import { notificationsAtom } from "../../atoms/notifications";
@@ -98,6 +99,17 @@ export function BulkEditBody({
   // What the entities hold, per field — once per (set, fields, language), not
   // per render, and chunked for a large set (see useBulkSummaries).
   const summaries = useBulkSummaries(ids, fields, language, ctx);
+  /* Opened by the List's "Set <property> for N selected…": once the values
+     are read, focus that field's first control. Read once. */
+  const [focusKey, setFocusKey] = useAtom(libraryBulkEditFocusAtom);
+  useEffect(() => {
+    if (!focusKey || !summaries) return;
+    setFocusKey(null);
+    const row = document.querySelector<HTMLElement>(`[data-component="BulkFieldRow"][data-field-key="${CSS.escape(focusKey)}"]`);
+    const control = row?.querySelector<HTMLElement>("input, textarea, select, button:not([data-part=revert])");
+    control?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
+  }, [focusKey, summaries, setFocusKey]);
   const shownValues = (f: BulkField) => {
     const v = thesaurusOf(f);
     return v ? localizeValues(v, corpus, language) : null;
@@ -289,6 +301,7 @@ export function BulkEditBody({
             <BulkFieldRow
               key={f.id}
               label={f.label}
+              fieldKey={f.id}
               htmlFor={f.kind === "select" ? undefined : inputId}
               state={state}
               distinct={sum.distinct}
@@ -432,6 +445,7 @@ function MultiField({
   return (
     <BulkFieldRow
       label={field.label}
+      fieldKey={field.id}
       state={edit ? "changed" : mixed.length ? "mixed" : "shared"}
       onRevert={onRevert}
       action={

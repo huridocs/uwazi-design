@@ -542,22 +542,27 @@ export const saveEntityEditAtom = atom(
   },
 );
 
-/** One Library List cell committed: the one field (or the title) goes
- *  through `saveEntityEditAtom`, and its exact inverse is recorded as ONE
- *  undo, which a later write to the entity refuses (`undoConflicts`). Returns
- *  the undo's ref, or null when nothing was written. */
-export const saveCellEditAtom = atom(
+/** Library List cells committed: each entity's one field (or title, or
+ *  connection) goes through `saveEntityEditAtom`, and the exact inverse of
+ *  every write is recorded as ONE undo, which a later write to any of them
+ *  refuses (`undoConflicts`). One cell is one undo; a fill down is one undo
+ *  for all its rows. Returns the undo's ref and the entities written, or a
+ *  null ref when nothing was. */
+export const saveCellEditsAtom = atom(
   null,
-  (get, set, { id, result, language }: { id: string; result: EditResult; language: Language }): string | null => {
-    const corpus = entityCorpusOf(id);
-    const before = get(overlayValueAtom)[corpus];
-    set(saveEntityEditAtom, { id, result, language });
-    const after = get(overlayValueAtom)[corpus];
-    if (after.records[id] === before.records[id] && after.patched[id] === before.patched[id]) return null;
-    return set(recordRestoreUndoAtom, {
-      corpus,
-      entries: [{ id, record: before.records[id], patch: before.patched[id], wrote: after.records[id], wrotePatch: after.patched[id] }],
-    });
+  (get, set, items: { id: string; result: EditResult; language: Language }[]): { ref: string | null; written: string[] } => {
+    if (!items.length) return { ref: null, written: [] };
+    const corpus = entityCorpusOf(items[0].id);
+    const entries: RestoreEntry[] = [];
+    for (const { id, result, language } of items) {
+      const before = get(overlayValueAtom)[corpus];
+      set(saveEntityEditAtom, { id, result, language });
+      const after = get(overlayValueAtom)[corpus];
+      if (after.records[id] === before.records[id] && after.patched[id] === before.patched[id]) continue;
+      entries.push({ id, record: before.records[id], patch: before.patched[id], wrote: after.records[id], wrotePatch: after.patched[id] });
+    }
+    if (!entries.length) return { ref: null, written: [] };
+    return { ref: set(recordRestoreUndoAtom, { corpus, entries }), written: entries.map((e) => e.id) };
   },
 );
 

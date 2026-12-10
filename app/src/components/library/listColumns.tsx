@@ -298,14 +298,19 @@ export function metaColumn(col: PropertyColumn, source: DataSource): ListColumnS
     cell: (e, ctx) => {
       const field = entityPropertyValue(e, col.name, ctx.language);
       if (!field) return <span data-part="meta" data-empty className="text-ink-tertiary">—</span>;
+      // Several values: the first two, then "+N" (a relationship, its first
+      // title). A paragraph: its first line.
+      const two = field.kind !== "relationship" && (field.values?.length ?? 0) > 1;
+      const text = two ? field.values!.slice(0, 2).join(", ") : field.value.split("\n")[0];
+      const more = (field.more ?? 0) - (two ? 1 : 0);
       return (
         <span data-part="meta" className="flex items-baseline gap-1 min-w-0 text-ink-secondary">
-          <span className="truncate" {...fullOnHover(field.more ? `${field.value} (+${field.more})` : field.value)}>
-            <HighlightedText text={field.value} query={ctx.query} fieldKey={col.name} />
+          <span className="truncate" {...fullOnHover(more > 0 ? `${text} (+${more})` : text)}>
+            <HighlightedText text={text} query={ctx.query} fieldKey={col.name} />
           </span>
-          {field.more ? (
+          {more > 0 ? (
             <span data-part="more" className="shrink-0 text-meta text-ink-tertiary tabular-nums">
-              +{field.more}
+              +{more}
             </span>
           ) : null}
         </span>

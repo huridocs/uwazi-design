@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { X, Plus, Search, PenLine, Link2, Info, ListPlus } from "lucide-react";
 import { languageAtom } from "../../atoms/language";
@@ -16,6 +16,7 @@ import { addNamesAtom, createEntityAtom, fieldUnlinkRequestAtom } from "../../at
 import { NameReviewList, type KeyedTarget } from "./NameReviewList";
 import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
 import { notificationsAtom } from "../../atoms/notifications";
+import { requestMetadataFocusAtom } from "../../atoms/library";
 
 
 /**
@@ -34,6 +35,8 @@ export function RelationshipFieldEditor({
   inputId,
   describedBy,
   onCreate,
+  subjectId,
+  compact = false,
 }: {
   title: string;
   relationLabel: string;
@@ -51,9 +54,16 @@ export function RelationshipFieldEditor({
    *  once from the title alone. `anyway`: the text matches entities of the
    *  template, and the reader chose to create past them. */
   onCreate?: (title: string, anyway: boolean) => void;
+  /** The entity whose field this is, where it is not the focused entity (a
+   *  Library List cell's popover): its collection, and what a created
+   *  entity is linked from. */
+  subjectId?: string;
+  /** A List cell's popover: no title row and no note, the picker open. */
+  compact?: boolean;
 }) {
   const lang = useAtomValue(languageAtom);
-  const focusedId = useAtomValue(focusedEntityIdAtom);
+  const focused = useAtomValue(focusedEntityIdAtom);
+  const focusedId = subjectId ?? focused;
   const corpus = entityCorpusOf(focusedId);
   // The record's own collection with the session's changes, so an entity made
   // with "New …" is found again (it was the Sample's seed alone).
@@ -64,7 +74,7 @@ export function RelationshipFieldEditor({
   const addNames = useSetAtom(addNamesAtom);
   const setNotifications = useSetAtom(notificationsAtom);
   const [query, setQuery] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(compact);
   /** "Add several": the names under review, or null for the search. */
   const [review, setReview] = useState<string[] | null>(null);
   const editorId = useId();
@@ -195,18 +205,69 @@ export function RelationshipFieldEditor({
     if (ids.some((id) => gone.has(id))) change(ids.filter((id) => !gone.has(id)));
   }, [unlinkRequest, editorId]);
 
+  const searchRef = useRef<HTMLInputElement>(null);
   const add = (id: string) => {
     onChange([...entityIds, id]);
     setQuery("");
-    setAdding(false);
+    // A List cell's popover keeps the picker for the next one; its Done
+    // commits them all.
+    if (compact) searchRef.current?.focus();
+    else setAdding(false);
   };
   const remove = (id: string) => onChange(entityIds.filter((x) => x !== id));
+  const requestFocus = useSetAtom(requestMetadataFocusAtom);
+  /* An inherited cell is read-only: Enter, F2 or a double-click opens its
+     source entity in the slide-over, on the property it inherits. */
+  const openSource = (id: string, c: ConnectionColumn) => {
+    setOverlay(id);
+    if (c.inheritProperty) requestFocus({ entityId: id, fieldKey: c.inheritProperty });
+  };
+  /* The table's keys: the inline-end arrow on an entity's pill enters its
+     inherited cells; arrows move among them (Up and Down keep the column),
+     the inline-start arrow from the first, or Escape, returns to the pill. */
+  const onTableKeyDown = (e: KeyboardEvent<HTMLTableElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const t = e.target as HTMLElement;
+    const row = t.closest("tr");
+    if (!row) return;
+    const rtl = getComputedStyle(t).direction === "rtl";
+    const fwd = rtl ? "ArrowLeft" : "ArrowRight";
+    const back = rtl ? "ArrowRight" : "ArrowLeft";
+    const cells = [...row.querySelectorAll<HTMLElement>('td[data-part="inherited"]')];
+    const pill = row.querySelector<HTMLElement>('[data-part="entity-open"]');
+    const go = (el: HTMLElement | null | undefined) => {
+      if (!el) return;
+      e.preventDefault();
+      el.focus();
+    };
+    if (t === pill) {
+      if (e.key === fwd) go(cells[0]);
+      return;
+    }
+    const i = cells.indexOf(t);
+    if (i < 0) return;
+    if (e.key === fwd) go(cells[i + 1]);
+    else if (e.key === back) go(i === 0 ? pill : cells[i - 1]);
+    else if (e.key === "Escape") go(pill);
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const rows = [...(row.parentElement?.querySelectorAll("tr") ?? [])];
+      const next = rows[rows.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1)];
+      go(next?.querySelectorAll<HTMLElement>('td[data-part="inherited"]')[i]);
+    } else if (e.key === "Enter" || e.key === "F2") {
+      const id = row.getAttribute("data-entity-id");
+      const c = columns[i];
+      if (id && c) {
+        e.preventDefault();
+        openSource(id, c);
+      }
+    }
+  };
 
   return (
     /* A group, named by its title. The title was a `<label>` with no control
        to label — it named nothing. */
-    <div data-component="RelationshipFieldEditor" role="group" aria-labelledby={titleId} className="space-y-1.5">
-      <div data-part="header" className="flex items-center gap-1.5">
+    <div data-component="RelationshipFieldEditor" role="group" aria-labelledby={titleId} className="@container/rel space-y-1.5">
+      <div data-part="header" className={compact ? "sr-only" : "flex items-center gap-1.5"}>
         <Link2 size={14} className="text-carbon" aria-hidden />
         {/* The form-label recipe (`settings/SettingsField.tsx`), not the card-title one
             this used to borrow — it names the connection editor's input, and a
@@ -223,20 +284,33 @@ export function RelationshipFieldEditor({
           actions (Source / Remove). */}
       <div className="border border-border rounded-md overflow-hidden">
         <div className="overflow-x-auto">
-          <table data-part="table" className="w-full text-sm border-collapse">
+          {/* Under 30rem (a 28rem drawer, a phone) the table takes the card's
+              width and its cells truncate, so nothing scrolls under the
+              actions. */}
+          <table
+            data-part="table"
+            role={columns.length ? "grid" : undefined}
+            onKeyDown={onTableKeyDown}
+            className="w-full text-sm border-collapse @max-[30rem]/rel:table-fixed"
+          >
             <caption className="sr-only">{`${title}: connected entities`}</caption>
             <thead>
               <tr className="text-meta font-semibold uppercase tracking-wider text-ink-tertiary">
-                <th scope="col" data-part="column-header" className="py-1.5 px-3 text-start">{entityHeader}</th>
+                <th scope="col" data-part="column-header" className="py-1.5 px-3 text-start truncate @max-[30rem]/rel:w-[45%]">
+                  {entityHeader}
+                </th>
                 {columns.map((c) => (
-                  <th key={c.fieldId} scope="col" data-part="column-header" className="py-1.5 px-3 text-start whitespace-nowrap">
+                  <th key={c.fieldId} scope="col" data-part="column-header" className="py-1.5 px-3 text-start whitespace-nowrap truncate">
                     <span className="inline-flex items-center gap-1">
                       <Link2 size={10} className="text-carbon" aria-hidden />
                       {c.label}
                     </span>
                   </th>
                 ))}
-                <th scope="col" className="w-0 px-2"><span className="sr-only">Actions</span></th>
+                {/* The actions stay at the inline end of a table that scrolls
+                    sideways (a 28rem drawer, a phone), so Remove is never off
+                    screen. */}
+                <th scope="col" className="sticky end-0 z-[1] w-0 @max-[30rem]/rel:w-[4.25rem] px-2"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -253,14 +327,14 @@ export function RelationshipFieldEditor({
                 entityIds.map((id) => {
                   const entity = allEntities.find((e) => e.id === id) ?? getEntity(id);
                   return (
-                    <tr key={id} data-part="row" className="border-t border-border/40 hover:bg-warm/30 transition-colors">
-                      <td className="py-1.5 px-3 align-middle">
+                    <tr key={id} data-part="row" data-entity-id={id} className="border-t border-border/40 hover:bg-warm/30 transition-colors">
+                      <td className="py-1.5 px-3 align-middle overflow-hidden">
                         <button
                           type="button"
                           data-part="entity-open"
                           onClick={() => setOverlay(id)}
                           title="Preview source entity"
-                          className="rounded-md hover:opacity-80 transition-opacity cursor-pointer"
+                          className="inline-flex max-w-full rounded-md hover:opacity-80 transition-opacity cursor-pointer"
                         >
                           <EntityPill typeId={entity?.typeId ?? targetTypeId} label={entity?.title ?? "Unknown entity"} />
                         </button>
@@ -270,26 +344,42 @@ export function RelationshipFieldEditor({
                         return (
                           <td
                             key={c.fieldId}
-                            className="py-1.5 px-3 align-middle whitespace-nowrap border-s border-border/40"
+                            data-part="inherited"
+                            tabIndex={-1}
+                            aria-readonly
+                            title="Inherited: open the source to edit"
+                            onDoubleClick={() => openSource(id, c)}
+                            className="py-1.5 px-3 align-middle whitespace-nowrap overflow-hidden border-s border-border/40 cursor-default
+                              focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40"
                           >
-                            {v ? (
-                              <InheritedValueTag value={v} propLabel={c.label} relationLabel={relationLabel} hideGlyph />
-                            ) : (
-                              <MissingValue propLabel={c.label} />
-                            )}
+                            <span className="inline-flex max-w-full min-w-0 align-middle">
+                              {v ? (
+                                <InheritedValueTag value={v} propLabel={c.label} relationLabel={relationLabel} hideGlyph />
+                              ) : (
+                                <MissingValue propLabel={c.label} />
+                              )}
+                            </span>
                           </td>
                         );
                       })}
-                      <td className="py-1 px-2 align-middle border-s border-border/40">
-                        <div className="flex items-center justify-end gap-0.5">
+                      {/* The paper is on the box inside: a collapsed-border
+                          table paints a sticky cell's own background under the
+                          other cells' text, which showed through. */}
+                      <td className="sticky end-0 z-[1] p-0 align-middle border-s border-border/40">
+                        <div className="flex items-center justify-end gap-0.5 py-1 px-2 bg-paper">
                           <button
                             type="button"
                             data-part="source"
                             onClick={() => setOverlay(id)}
                             title="Edit at source"
+                            aria-label={`Edit ${entity?.title ?? "entity"} at source`}
                             className="flex items-center gap-1 px-1.5 h-6 text-meta font-medium text-ink-secondary rounded hover:bg-warm transition-colors cursor-pointer"
                           >
-                            <PenLine size={12} /> Source
+                            <PenLine size={12} aria-hidden />
+                            {/* The word where the field is wide enough (not in
+                                a 28rem drawer or on a phone): the icon, its
+                                hint and its name carry it there. */}
+                            <span className="hidden @[30rem]/rel:inline">Source</span>
                           </button>
                           <button
                             type="button"
@@ -332,6 +422,7 @@ export function RelationshipFieldEditor({
         <div data-part="picker" className="border border-border rounded-md overflow-hidden">
           <div className="relative">
             <input
+              ref={searchRef}
               autoFocus
               id={inputId}
               aria-describedby={describedBy}
@@ -357,7 +448,10 @@ export function RelationshipFieldEditor({
                 }
                 if (e.key !== "Escape") return;
                 // The picker's own Escape: clear what is typed, then close the
-                // picker. Claimed, so a dialog holding the form stays open.
+                // picker. Claimed, so a dialog holding the form stays open. In
+                // a List cell's popover the picker stays open: an Escape with
+                // nothing typed is the popover's.
+                if (!query && compact) return;
                 e.preventDefault();
                 e.stopPropagation();
                 if (query) setQuery("");
@@ -436,7 +530,7 @@ export function RelationshipFieldEditor({
         </button>
       )}
 
-      {columns.length > 0 && (
+      {columns.length > 0 && !compact && (
         <p data-part="note" className="flex items-start gap-1.5 text-meta text-ink-tertiary">
           <Info size={12} className="text-carbon shrink-0 mt-px" aria-hidden />
           Inherited values are read-only. Change the connection above, or edit the source entity.

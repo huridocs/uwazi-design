@@ -178,7 +178,8 @@ export function MetadataRecord({
   const cancelSettle = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelSettle.current?.(), []);
   useEffect(() => {
-    if (!focusField || focusField.entityId !== profile.id) return;
+    // A request for the edit form is the form's to take.
+    if (!focusField || focusField.edit || focusField.entityId !== profile.id) return;
     const k = CSS.escape(focusField.fieldKey);
     const el = rootRef.current?.querySelector<HTMLElement>(
       `[data-field-key="${k}"], [data-field-keys~="${k}"]`,

@@ -73,6 +73,7 @@ import { scopedReferencesAtom } from "../atoms/references";
 import { RelationshipsDrawerSection } from "../components/relationships/RelationshipsDrawerSection";
 import { RelationshipsFiltersTab, filtersGround, useRelFiltersDock } from "../components/relationships/RelationshipsFiltersTab";
 import { useNotify } from "../hooks/useNotify";
+import { focusMetadataFieldAtom } from "../atoms/library";
 import { useRegisterDirtyForm } from "../hooks/useDirtyGuard";
 import { EntityBarActions } from "../components/entity/EntityBarActions";
 import { DraftFilesSection, orderDraftFiles } from "../components/entity/DraftFilesSection";
@@ -1169,6 +1170,22 @@ function EntityEditBody({
         .join(" ")
     : discardChangesMessage(changedValues);
   useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage, draft ? focusedId : undefined, focusedId);
+  /* The List's "Edit in form": the form opens on this entity, focused on one
+     field's control (its first, for a field drawn as several). Read once per
+     request; a field the form does not draw focuses nothing. */
+  const [focusRequest, setFocusRequest] = useAtom(focusMetadataFieldAtom);
+  useEffect(() => {
+    if (!focusRequest?.edit || focusRequest.entityId !== focusedId) return;
+    const id = inputId(focusRequest.fieldKey);
+    const frame = requestAnimationFrame(() => {
+      setFocusRequest(null);
+      const el = document.getElementById(id) ?? document.querySelector<HTMLElement>(`[id^="${CSS.escape(id)}-"]`);
+      el?.focus({ preventScroll: true });
+      el?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `inputId` is a pure prefix
+  }, [focusRequest, focusedId, setFocusRequest]);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const cancel = () => {
     if (saving) return;

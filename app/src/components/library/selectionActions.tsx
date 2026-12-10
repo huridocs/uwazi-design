@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { useDirtyGuard } from "../../hooks/useDirtyGuard";
-import { FileDown, LayoutTemplate, PenLine, Trash2, Users } from "lucide-react";
+import { FileDown, LayoutTemplate, ListChecks, PenLine, Trash2, Users } from "lucide-react";
 import {
   deselectIdsAtom,
+  libraryBulkEditFocusAtom,
   libraryEditRequestAtom,
   libraryOpenEntityIdAtom,
+  listActiveColumnAtom,
   librarySelectionAtom,
   librarySelectionDialogAtom,
   openBulkEditAtom,
@@ -28,8 +30,10 @@ import { ChangeTemplateDialog } from "./ChangeTemplateDialog";
  *  places that show them: the footer bar, the phone's sheet and the selection
  *  drawer's Actions menu. Each opens the same dialog (`SelectionDialogs`). */
 export interface SelectionAction {
-  id: "edit" | "change-template" | "export" | "permissions" | "delete";
+  id: "edit" | "set-property" | "change-template" | "export" | "permissions" | "delete";
   label: string;
+  /** A shorter visible label, where the bar shows one. */
+  short?: string;
   icon: ReactNode;
   onClick?: () => void;
   disabledReason?: string;
@@ -89,6 +93,13 @@ export function useSelectionActions({
     }
     store.set(openBulkEditAtom);
   };
+  /* The List's focused property column: the bulk form opens on it. */
+  const column = useAtomValue(listActiveColumnAtom);
+  const setProperty = () => {
+    if (!column) return;
+    store.set(libraryBulkEditFocusAtom, column.name);
+    store.set(openBulkEditAtom);
+  };
   // In the given order, then the rest — not the order they were clicked in.
   const exportSelection = () => {
     const now = store.get(librarySelectionAtom);
@@ -115,6 +126,17 @@ export function useSelectionActions({
       onClick: scoped("Edit", edit),
       disabledReason: isMobile && n > 1 ? "Bulk edit needs a wider screen" : undefined,
     },
+    ...(column && n > 1 && !isMobile
+      ? [
+          {
+            id: "set-property" as const,
+            label: `Set ${column.label} for ${n.toLocaleString()} selected…`,
+            short: `Set ${column.label}…`,
+            icon: <ListChecks size={13} />,
+            onClick: scoped(`Set ${column.label} for`, setProperty),
+          },
+        ]
+      : []),
     {
       id: "change-template",
       label: "Change template",

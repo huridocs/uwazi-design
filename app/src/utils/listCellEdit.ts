@@ -1,26 +1,64 @@
-/** In-place editing in the Library List (creation proposal, area 5, phase 1):
- *  which cells edit, which are locked, and what a typed value means. Pure;
- *  `atoms/listCellEdit.ts` writes the value and `components/library/ListGrid`
- *  draws the cells. */
+/** In-place editing in the Library List (creation proposal, area 5): which
+ *  cells edit and how, which are locked, what a committed value means, and
+ *  what a fill down writes. Pure; `saveCellEditsAtom` (atoms/entityChanges)
+ *  writes the values and `components/library/ListGrid` draws the cells. */
 
-/** What a List cell edits in place. Other property types, inherited values,
- *  built-in columns (Template, Date added, Relationships, Country) and
- *  `listCells` columns are read-only in the List. */
-export type ListCellKind = "title" | "text" | "numeric" | "date" | "select";
+/** How a List cell edits:
+ *  - in the cell: title, text, numeric, date, select, link;
+ *  - in a popover: multiselect (ticks), relationship (the form's picker),
+ *    markdown (a textarea);
+ *  - "form": the other property types edit in the drawer's form, on that
+ *    field ("Edit in form").
+ *  Null: not editable here (built-in columns, `listCells` columns, a
+ *  property the row's template does not declare, a relationship field the
+ *  form shows read-only). */
+export type ListCellKind = "title" | "text" | "numeric" | "date" | "select" | "link" | "multiselect" | "relationship" | "markdown" | "form";
 
-const IN_CELL: Record<string, Exclude<ListCellKind, "title">> = { text: "text", numeric: "numeric", date: "date", select: "select" };
+/** The kinds a popover edits. */
+export const POPOVER_KINDS: ReadonlySet<ListCellKind> = new Set(["multiselect", "relationship", "markdown"]);
+
+const BY_TYPE: Record<string, Exclude<ListCellKind, "title" | "form">> = {
+  text: "text",
+  numeric: "numeric",
+  date: "date",
+  select: "select",
+  link: "link",
+  multiselect: "multiselect",
+  relationship: "relationship",
+  markdown: "markdown",
+};
 
 /** The property a metadata column shows (`metaColumnId`), or null for a
  *  built-in column. */
 export const metaColumnName = (columnId: string): string | null => /^meta:[^:]+:(.*)$/.exec(columnId)?.[1] ?? null;
 
+/** What a cell needs to know about the property its row's template declares
+ *  under the column's name. */
+export interface CellProperty {
+  type: string;
+  /** select / multiselect: the thesaurus; relationship: the target template
+   *  ("" = any template, which the picker cannot offer). */
+  content?: string;
+  /** relationship: the record holds the field and the form edits it. False:
+   *  the form shows it read-only (CEJIL's projections), and so does the
+   *  cell. A relationship that inherits still edits its connection: the List
+   *  prints the connected titles, never the inherited values. */
+  held?: boolean;
+}
+
 /** How a cell of this column edits for an entity whose template declares
  *  `prop` under the column's name (absent: the template has no such
  *  property, and the cell is read-only). */
-export function listCellKind(columnId: string, prop?: { type: string } | null): ListCellKind | null {
+export function listCellKind(columnId: string, prop?: CellProperty | null): ListCellKind | null {
   if (columnId === "title") return "title";
   if (!metaColumnName(columnId) || !prop) return null;
-  return IN_CELL[prop.type] ?? null;
+  const kind = BY_TYPE[prop.type];
+  if (!kind) return "form";
+  if (kind === "relationship" && prop.held === false) return null;
+  // A select bound to no thesaurus has no values to choose from, and a
+  // relationship to any template no picker here: the form edits them.
+  if ((kind === "select" || kind === "multiselect" || kind === "relationship") && !prop.content) return "form";
+  return kind;
 }
 
 /** The entities an open form edits: their cells are locked. */
@@ -48,21 +86,31 @@ export interface CellParseInput {
    *  or null; `datePattern` names the format in the message. */
   date?: (text: string) => string | null;
   datePattern?: string;
-  /** Title, text and numeric: the type check (`scalarCellMessage`). */
+  /** Title, text, numeric and link: the type check (`scalarCellMessage`). */
   issue?: (text: string) => string | null;
+  /** A link: the typed text as label and address (`linkParts`). */
+  link?: (text: string) => { label: string; url: string };
 }
 
-export type CellParse =
-  | { kind: "same" }
-  | { kind: "clear" }
+/** A value a cell commits. */
+export type CellValue =
   | { kind: "value"; value: string; valueId?: string }
-  | { kind: "refused"; message: string };
+  | { kind: "link"; label: string; url: string }
+  | { kind: "multi"; ids: string[]; labels: string[] }
+  | { kind: "connections"; ids: string[] }
+  | { kind: "clear" };
 
-/** What committing `text` in a cell of this kind does. */
+export type CellParse = CellValue | { kind: "same" } | { kind: "refused"; message: string };
+
+const requiredMessage = (o: { label: string; templateName: string }) => `${o.label} is required by the ${o.templateName} template.`;
+
+/** What committing `text` in a cell edited in place does. Markdown is text
+ *  here: its popover commits the textarea's text. */
 export function parseCell(kind: ListCellKind, text: string, o: CellParseInput): CellParse {
-  const t = text.trim();
+  // A markdown value keeps its own line breaks and inner spaces.
+  const t = kind === "markdown" ? text.replace(/\s+$/, "").replace(/^\s*\n/, "") : text.trim();
   if (t === o.before.trim()) return { kind: "same" };
-  if (!t) return o.required ? { kind: "refused", message: `${o.label} is required by the ${o.templateName} template.` } : { kind: "clear" };
+  if (!t.trim()) return o.required ? { kind: "refused", message: requiredMessage(o) } : { kind: "clear" };
   if (kind === "select") {
     const fold = o.fold ?? ((s: string) => s.toLowerCase());
     const hit = o.options?.find((v) => fold(v.label) === fold(t));
@@ -74,17 +122,49 @@ export function parseCell(kind: ListCellKind, text: string, o: CellParseInput): 
     return day ? { kind: "value", value: day } : { kind: "refused", message: `“${t}” is not a date; use ${o.datePattern ?? "dd/mm/yyyy"}.` };
   }
   const message = o.issue?.(t) ?? null;
-  return message ? { kind: "refused", message } : { kind: "value", value: t };
+  if (message) return { kind: "refused", message };
+  if (kind === "link") {
+    const parts = o.link?.(t) ?? { label: "", url: t };
+    return { kind: "link", ...parts };
+  }
+  return { kind: "value", value: t };
+}
+
+/** A set a popover commits (multiselect ticks, a relationship's entities):
+ *  the same set is no change; an empty set of a required property is
+ *  refused. Order counts for a relationship (the form keeps it). */
+export function parseSet(
+  kind: "multiselect" | "relationship",
+  ids: readonly string[],
+  before: readonly string[],
+  o: { label: string; templateName: string; required: boolean; labelOf?: (id: string) => string },
+): CellParse {
+  const same = kind === "multiselect" ? ids.length === before.length && ids.every((id) => before.includes(id)) : ids.join("|") === before.join("|");
+  if (same) return { kind: "same" };
+  if (!ids.length) return o.required ? { kind: "refused", message: requiredMessage(o) } : kind === "relationship" ? { kind: "connections", ids: [] } : { kind: "clear" };
+  return kind === "relationship" ? { kind: "connections", ids: [...ids] } : { kind: "multi", ids: [...ids], labels: ids.map((id) => o.labelOf?.(id) ?? id) };
+}
+
+/** The field shape the result writes. */
+interface CellField {
+  id: string;
+  value: string;
+  valueIds?: string[];
+  values?: string[];
+  displayValues?: string[];
+  link?: { label: string; url: string };
 }
 
 /** The one-field edit a committed cell saves: the title in the cell's
- *  language, or the field in each language it is written in. A text value
- *  is the cell's language's; a number, a date and a select's value are the
- *  same in every language, as the form writes them. Every other field is
- *  left out, so the save touches nothing else. */
-export function cellEditResult<L extends string, F extends { value: string; valueIds?: string[] }>(
+ *  language, the field in each language it is written in, or a
+ *  relationship's connections. Text and markdown are the cell's language's
+ *  (translatable); a number, a date, a link and a select's values are the
+ *  same in every language, as the form writes them. Every other field is left
+ *  out, so the save touches nothing else. A plain write drops the field's
+ *  listed values (`displayValues`), as the form's does. */
+export function cellEditResult<L extends string, F extends CellField>(
   kind: ListCellKind,
-  parsed: Extract<CellParse, { kind: "value" } | { kind: "clear" }>,
+  v: CellValue,
   o: {
     lang: L;
     languages: readonly L[];
@@ -92,20 +172,136 @@ export function cellEditResult<L extends string, F extends { value: string; valu
     fieldIn: (l: L) => F | undefined;
     /** A select value's label in a language. */
     selectLabel?: (l: L, valueId: string) => string;
+    /** A relationship: the record's field ids its connection is stored under
+     *  (the field, or every field sharing its `connectionKey`). */
+    connectionFields?: readonly string[];
   },
-): { titles: Partial<Record<L, string>>; fieldsByLang: Record<L, F[]> } {
+): { titles: Partial<Record<L, string>>; fieldsByLang: Record<L, F[]>; connections?: Record<string, string[]> } {
   const fieldsByLang = Object.fromEntries(o.languages.map((l) => [l, [] as F[]])) as Record<L, F[]>;
-  if (kind === "title") return { titles: { [o.lang]: parsed.kind === "value" ? parsed.value : "" } as Partial<Record<L, string>>, fieldsByLang };
-  for (const l of kind === "text" ? [o.lang] : o.languages) {
+  if (kind === "title") return { titles: { [o.lang]: v.kind === "value" ? v.value : "" } as Partial<Record<L, string>>, fieldsByLang };
+  if (kind === "relationship") {
+    const ids = v.kind === "connections" ? v.ids : [];
+    return { titles: {}, fieldsByLang, connections: Object.fromEntries((o.connectionFields ?? []).map((id) => [id, ids])) };
+  }
+  const translatable = kind === "text" || kind === "markdown";
+  for (const l of translatable ? [o.lang] : o.languages) {
     const f = o.fieldIn(l);
     if (!f) continue;
-    if (parsed.kind === "clear") {
-      const out = { ...f, value: "" };
+    const out: F = { ...f };
+    delete out.displayValues;
+    if (v.kind === "clear") {
+      out.value = "";
       delete out.valueIds;
-      fieldsByLang[l] = [out];
-    } else if (kind === "select" && parsed.valueId)
-      fieldsByLang[l] = [{ ...f, value: o.selectLabel?.(l, parsed.valueId) || parsed.value, valueIds: [parsed.valueId] }];
-    else fieldsByLang[l] = [{ ...f, value: parsed.value }];
+      delete out.values;
+      delete out.link;
+    } else if (v.kind === "link") {
+      out.link = { label: v.label, url: v.url };
+      out.value = v.url;
+    } else if (v.kind === "multi") {
+      const labels = v.ids.map((id, i) => o.selectLabel?.(l, id) || v.labels[i]);
+      out.values = labels;
+      out.value = labels.join(", ");
+      out.valueIds = [...v.ids];
+    } else if (v.kind === "value") {
+      out.value = kind === "select" && v.valueId ? o.selectLabel?.(l, v.valueId) || v.value : v.value;
+      if (kind === "select" && v.valueId) out.valueIds = [v.valueId];
+    }
+    fieldsByLang[l] = [out];
   }
   return { titles: {}, fieldsByLang };
+}
+
+/* ── Fill down ─────────────────────────────────────────────────────────── */
+
+/** A cell's value as a commit would write it: the source of a fill down. */
+export function cellValueOf(
+  kind: ListCellKind,
+  f: { value?: string; valueIds?: string[]; values?: string[]; link?: { label: string; url: string }; connectedEntityIds?: string[] } | undefined,
+  link?: (text: string) => { label: string; url: string },
+): CellValue {
+  if (kind === "relationship") return f?.connectedEntityIds?.length ? { kind: "connections", ids: [...f.connectedEntityIds] } : { kind: "clear" };
+  if (!f || f.value === undefined) return { kind: "clear" };
+  if (kind === "multiselect") {
+    const labels = f.values?.length ? f.values : f.value ? f.value.split(/,\s*/) : [];
+    return labels.length ? { kind: "multi", ids: f.valueIds?.length === labels.length ? [...f.valueIds] : labels, labels: [...labels] } : { kind: "clear" };
+  }
+  if (!f.value.trim()) return { kind: "clear" };
+  if (kind === "link") return { kind: "link", ...(f.link ?? link?.(f.value) ?? { label: "", url: f.value }) };
+  if (kind === "select") return { kind: "value", value: f.value, ...(f.valueIds?.[0] ? { valueId: f.valueIds[0] } : {}) };
+  return { kind: "value", value: f.value };
+}
+
+/** A select or multiselect value as another row's thesaurus holds it: by id,
+ *  else by its label (case- and accent-blind). Null when one of the values is
+ *  not there; any other value is returned as is. */
+export function valueForOptions(
+  v: CellValue,
+  options: readonly { id: string; label: string }[],
+  fold: (s: string) => string = (s) => s.toLowerCase(),
+): CellValue | null {
+  const find = (id: string | undefined, label: string) => options.find((o) => o.id === id) ?? options.find((o) => fold(o.label) === fold(label));
+  if (v.kind === "value") {
+    const hit = find(v.valueId, v.value);
+    return hit ? { kind: "value", value: hit.label, valueId: hit.id } : null;
+  }
+  if (v.kind === "multi") {
+    const hits = v.ids.map((id, i) => find(id, v.labels[i]));
+    return hits.every(Boolean) ? { kind: "multi", ids: hits.map((h) => h!.id), labels: hits.map((h) => h!.label) } : null;
+  }
+  return v;
+}
+
+/** Why a row of a fill down is left as it is. */
+export type FillSkip = "no-property" | "read-only" | "locked" | "refused";
+
+export interface FillTarget {
+  id: string;
+  /** How the row's cell of the column edits; null: its template lacks the
+   *  property or the cell is read-only (`listCellKind`). */
+  kind: ListCellKind | null;
+  /** The template declares the property (a read-only cell of a declared
+   *  property is "read-only", not "no property"). */
+  declared: boolean;
+  locked: boolean;
+  /** The source's value as this row can hold it, or null when it cannot (a
+   *  select value its thesaurus does not hold). Absent: the source's value
+   *  as is. */
+  value?: CellValue | null;
+}
+
+/** What Cmd/Ctrl+D writes: the source value into each target that can take
+ *  it, and why the rest are skipped. Fill down writes values; it does not set
+ *  titles, edit in the form, or clear a column (an empty source writes
+ *  nothing, as Uwazi's multi-edit). */
+export function fillDownPlan(
+  sourceKind: ListCellKind,
+  source: CellValue,
+  targets: readonly FillTarget[],
+): { writes: { id: string; value: CellValue }[]; skipped: Record<FillSkip, number> } {
+  const skipped: Record<FillSkip, number> = { "no-property": 0, "read-only": 0, locked: 0, refused: 0 };
+  const writes: { id: string; value: CellValue }[] = [];
+  for (const t of targets) {
+    if (!t.declared) skipped["no-property"]++;
+    else if (t.locked) skipped.locked++;
+    else if (t.kind !== sourceKind || t.kind === "title" || t.kind === "form" || source.kind === "clear") skipped["read-only"]++;
+    else if (t.value === null) skipped.refused++;
+    else writes.push({ id: t.id, value: t.value ?? source });
+  }
+  return { writes, skipped };
+}
+
+const SKIP_TEXT: Record<FillSkip, (label: string) => string> = {
+  "no-property": (label) => `no ${label} property`,
+  "read-only": () => "read-only",
+  locked: () => "being edited in the form",
+  refused: () => "value not in their list",
+};
+
+/** The fill's one line: "Set Status on 10 of 12; 2 skipped: no Status
+ *  property". */
+export function fillSummary(label: string, total: number, plan: ReturnType<typeof fillDownPlan>): string {
+  const parts = (Object.keys(plan.skipped) as FillSkip[])
+    .filter((k) => plan.skipped[k] > 0)
+    .map((k) => `${plan.skipped[k]} skipped: ${SKIP_TEXT[k](label)}`);
+  return [`Set ${label} on ${plan.writes.length} of ${total}`, ...parts].join("; ");
 }

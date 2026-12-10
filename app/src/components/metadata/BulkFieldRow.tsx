@@ -20,9 +20,12 @@ export function BulkFieldRow({
   distinct,
   onRevert,
   action,
+  fieldKey,
   children,
 }: {
   label: string;
+  /** The property's name: where "Set <property> for N selected…" focuses. */
+  fieldKey?: string;
   htmlFor?: string;
   state: BulkFieldState;
   /** How many different values the entities hold (mixed). */
@@ -33,7 +36,7 @@ export function BulkFieldRow({
   children: ReactNode;
 }) {
   return (
-    <div data-component="BulkFieldRow" data-state={state} className="space-y-1.5">
+    <div data-component="BulkFieldRow" data-state={state} data-field-key={fieldKey} className="space-y-1.5">
       <div className="flex items-center gap-2 min-h-4">
         {htmlFor ? (
           <label htmlFor={htmlFor} className="text-xs font-medium text-ink-secondary">

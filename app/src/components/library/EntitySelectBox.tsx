@@ -80,7 +80,9 @@ export function holdTextSelection(e: MouseEvent) {
  *
  *  Keys: Space toggles; Shift+Space and Shift+Arrow extend the range and move
  *  focus along the view's order. Clicks stop here: the row's click is the preview. */
-export function EntitySelectBox({ id, title }: { id: string; title: string }) {
+/** `tabIndex -1`: not a stop of its own (the desktop List, where Space on
+ *  the row's button toggles the selection). */
+export function EntitySelectBox({ id, title, tabIndex }: { id: string; title: string; tabIndex?: number }) {
   const checked = useAtomValue(entitySelectedAtom(id));
   const toggle = useSetAtom(toggleSelectionAtom);
   const range = useSetAtom(rangeSelectionAtom);
@@ -126,6 +128,7 @@ export function EntitySelectBox({ id, title }: { id: string; title: string }) {
         onClick={onClick}
         onKeyDown={onKeyDown}
         aria-label={`Select ${title}`}
+        tabIndex={tabIndex}
         className="w-3.5 h-3.5 rounded cursor-pointer shrink-0 accent-ink"
       />
     </span>

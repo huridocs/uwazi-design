@@ -304,6 +304,9 @@ export interface FocusMetadataField {
   /** Bumped on every request so clicking the same property twice is a new value
    *  to consumers that compare. Same idiom as `scrollToPageAtom` / `fillRequestAtom`. */
   nonce: number;
+  /** For the entity's edit form, not its record (the List's "Edit in form"):
+   *  the form focuses the field's control; the record leaves it alone. */
+  edit?: boolean;
 }
 export const focusMetadataFieldAtom = atom<FocusMetadataField | null>(null);
 
@@ -312,7 +315,7 @@ export const focusMetadataFieldAtom = atom<FocusMetadataField | null>(null);
 let focusNonce = 0;
 export const requestMetadataFocusAtom = atom(
   null,
-  (_get, set, req: { entityId: string; fieldKey: string }) => {
+  (_get, set, req: { entityId: string; fieldKey: string; edit?: boolean }) => {
     set(focusMetadataFieldAtom, { ...req, nonce: ++focusNonce });
   },
 );
@@ -383,6 +386,15 @@ export const libraryBulkEditOpenAtom = atom(false);
  *  the form and its review step name. A clean form follows the selection; a
  *  dirty one routes selection changes through the guard (`selectionWrite`). */
 export const libraryBulkEditIdsAtom = atom<string[]>([]);
+
+/** The property the bulk form opens on (the List's "Set Status for 12
+ *  selected…"): it focuses that field's control and clears this. */
+export const libraryBulkEditFocusAtom = atom<string | null>(null);
+
+/** The List column whose cell last had the focus, while it edits (a
+ *  property column): the selection bar offers "Set <label> for N selected…"
+ *  for it. Cleared when the List unmounts. */
+export const listActiveColumnAtom = atom<{ name: string; label: string } | null>(null);
 
 /** Close the open record. Callers put this behind the dirty guard: an edit
  *  with input asks first. (A draft is never the open record: it lives in the
@@ -1665,4 +1677,6 @@ export const libraryPaneScopedAtoms = [
   librarySelectionDialogAtom,
   libraryEditRequestAtom,
   focusMetadataFieldAtom,
+  libraryBulkEditFocusAtom,
+  listActiveColumnAtom,
 ];

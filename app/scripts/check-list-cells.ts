@@ -4,15 +4,39 @@
 // commit saves, and its Undo against the undo stack's rules.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cellEditResult, listCellKind, lockedEntityIds, metaColumnName, parseCell, type CellParseInput } from "../src/utils/listCellEdit.ts";
+import {
+  cellEditResult,
+  cellValueOf,
+  fillDownPlan,
+  fillSummary,
+  listCellKind,
+  lockedEntityIds,
+  metaColumnName,
+  parseCell,
+  parseSet,
+  valueForOptions,
+  type CellParseInput,
+  type ListCellKind,
+} from "../src/utils/listCellEdit.ts";
 import { undoConflicts, type UndoOp } from "../src/utils/undoStack.ts";
 import type { CorpusOverlay, EntityRecord } from "../src/data/entityChanges.ts";
 
-test("title, text, numeric, date and select cells edit; the rest are read-only", () => {
+test("in the cell, in a popover, or in the form; built-ins read-only", () => {
   assert.equal(listCellKind("title"), "title");
-  for (const type of ["text", "numeric", "date", "select"]) assert.equal(listCellKind("meta:field:x", { type }), type);
-  for (const type of ["multiselect", "relationship", "link", "geolocation", "markdown", "daterange"])
-    assert.equal(listCellKind("meta:field:x", { type }), null, type);
+  for (const type of ["text", "numeric", "date", "link"]) assert.equal(listCellKind("meta:field:x", { type }), type);
+  for (const type of ["select", "multiselect"]) {
+    assert.equal(listCellKind("meta:field:x", { type, content: "t1" }), type);
+    // No thesaurus: no values to offer here.
+    assert.equal(listCellKind("meta:field:x", { type }), "form", type);
+  }
+  assert.equal(listCellKind("meta:field:x", { type: "markdown" }), "markdown");
+  assert.equal(listCellKind("meta:field:x", { type: "relationship", content: "person", held: true }), "relationship");
+  // A relationship the form shows read-only stays read-only; one to any
+  // template edits in the form.
+  assert.equal(listCellKind("meta:field:x", { type: "relationship", content: "person", held: false }), null);
+  assert.equal(listCellKind("meta:field:x", { type: "relationship", content: "", held: true }), "form");
+  for (const type of ["geolocation", "daterange", "multidate", "multidaterange", "nested", "media", "image", "preview", "generatedid"])
+    assert.equal(listCellKind("meta:field:x", { type }), "form", type);
   // A built-in column, and a property the row's template does not declare.
   for (const id of ["type", "date", "connections", "country", "match", "placeOrPublisher"]) assert.equal(listCellKind(id, { type: "text" }), null, id);
   assert.equal(listCellKind("meta:field:x", null), null);
@@ -114,4 +138,85 @@ test("each cell commit is its own Undo; a newer commit to the same entity holds 
   // A commit on another row does not touch it.
   const other = layer({ records: { a: r1, b: rec("b", "z") }, patched: { a: p1, b: {} } });
   assert.equal(undoConflicts(first, world(other)), 0);
+});
+
+test("a link cell reads label|url or the address alone", () => {
+  const link = (t: string) => {
+    const at = t.indexOf("|");
+    return at < 0 ? { label: "", url: t.trim() } : { label: t.slice(0, at).trim(), url: t.slice(at + 1).trim() };
+  };
+  const o = { ...base, link };
+  assert.deepEqual(parseCell("link", "CIDH | https://www.oas.org", o), { kind: "link", label: "CIDH", url: "https://www.oas.org" });
+  const r = cellEditResult("link", { kind: "link", label: "CIDH", url: "https://www.oas.org" }, { lang: "EN", languages: LANGS, fieldIn: () => ({ id: "l", value: "" }) });
+  assert.deepEqual(r.fieldsByLang.ES, [{ id: "l", value: "https://www.oas.org", link: { label: "CIDH", url: "https://www.oas.org" } }]);
+});
+
+test("a multiselect commit: ticks in any order are the same set; the new set in every language", () => {
+  const o = { label: "Rights", templateName: "Court Case", required: false, labelOf: (id: string) => ({ r1: "Life", r2: "Liberty" })[id] ?? id };
+  assert.deepEqual(parseSet("multiselect", ["r2", "r1"], ["r1", "r2"], o), { kind: "same" });
+  const v = parseSet("multiselect", ["r1", "r2"], ["r1"], o);
+  assert.deepEqual(v, { kind: "multi", ids: ["r1", "r2"], labels: ["Life", "Liberty"] });
+  assert.deepEqual(parseSet("multiselect", [], ["r1"], { ...o, required: true }), { kind: "refused", message: "Rights is required by the Court Case template." });
+  assert.deepEqual(parseSet("multiselect", [], ["r1"], o), { kind: "clear" });
+  const es: Record<string, string> = { r1: "Vida", r2: "Libertad" };
+  const r = cellEditResult("multiselect", v as never, {
+    lang: "EN",
+    languages: LANGS,
+    fieldIn: (l) => ({ id: "rights", value: "", values: [], displayValues: [`${l}-old`] }),
+    selectLabel: (l, id) => (l === "ES" ? es[id] : ""),
+  });
+  assert.deepEqual(r.fieldsByLang.EN, [{ id: "rights", value: "Life, Liberty", values: ["Life", "Liberty"], valueIds: ["r1", "r2"] }]);
+  assert.deepEqual(r.fieldsByLang.ES, [{ id: "rights", value: "Vida, Libertad", values: ["Vida", "Libertad"], valueIds: ["r1", "r2"] }]);
+});
+
+test("a relationship commit writes the connection under every field that shares it", () => {
+  const o = { label: "People involved", templateName: "Court Case", required: false };
+  assert.deepEqual(parseSet("relationship", ["p1", "p2"], ["p1", "p2"], o), { kind: "same" });
+  // The form keeps the order, so a new order is a change.
+  assert.deepEqual(parseSet("relationship", ["p2", "p1"], ["p1", "p2"], o), { kind: "connections", ids: ["p2", "p1"] });
+  assert.deepEqual(parseSet("relationship", [], ["p1"], o), { kind: "connections", ids: [] });
+  const r = cellEditResult("relationship", { kind: "connections", ids: ["p1", "p3"] }, {
+    lang: "EN",
+    languages: LANGS,
+    fieldIn: () => undefined,
+    connectionFields: ["rel-people", "rel-role"],
+  });
+  assert.deepEqual(r, { titles: {}, fieldsByLang: { EN: [], ES: [] }, connections: { "rel-people": ["p1", "p3"], "rel-role": ["p1", "p3"] } });
+  assert.deepEqual(cellValueOf("relationship", { connectedEntityIds: ["p1"] }), { kind: "connections", ids: ["p1"] });
+});
+
+test("fill down: one value into the rows that can take it, and a count of the rest", () => {
+  const source = cellValueOf("select", { value: "Open", valueIds: ["s1"] });
+  assert.deepEqual(source, { kind: "value", value: "Open", valueId: "s1" });
+  const statusB = [{ id: "x9", label: "Abierto" }, { id: "x8", label: "open" }];
+  const plan = fillDownPlan("select", source, [
+    { id: "a", kind: "select", declared: true, locked: false },
+    { id: "b", kind: "select", declared: true, locked: false, value: valueForOptions(source, statusB, (s) => s.toLowerCase()) },
+    { id: "c", kind: null, declared: false, locked: false },
+    { id: "d", kind: null, declared: false, locked: false },
+    { id: "e", kind: "select", declared: true, locked: true },
+    { id: "f", kind: "select", declared: true, locked: false, value: valueForOptions(source, [{ id: "z", label: "Closed" }]) },
+  ]);
+  // Another template's thesaurus holds the value under its own id.
+  assert.deepEqual(plan.writes, [
+    { id: "a", value: source },
+    { id: "b", value: { kind: "value", value: "open", valueId: "x8" } },
+  ]);
+  assert.deepEqual(plan.skipped, { "no-property": 2, "read-only": 0, locked: 1, refused: 1 });
+  assert.equal(
+    fillSummary("Status", 6, plan),
+    "Set Status on 2 of 6; 2 skipped: no Status property; 1 skipped: being edited in the form; 1 skipped: value not in their list",
+  );
+  assert.equal(fillSummary("Status", 12, { writes: Array(10).fill({}), skipped: { "no-property": 2, "read-only": 0, locked: 0, refused: 0 } } as never), "Set Status on 10 of 12; 2 skipped: no Status property");
+});
+
+test("fill down writes values only: no titles, no form-only types, never a clear", () => {
+  const v = { kind: "value" as const, value: "x" };
+  const t = (kind: ListCellKind) => ({ id: "t", kind, declared: true, locked: false });
+  assert.equal(fillDownPlan("title", v, [t("title")]).skipped["read-only"], 1);
+  assert.equal(fillDownPlan("form", v, [t("form")]).skipped["read-only"], 1);
+  assert.equal(fillDownPlan("text", { kind: "clear" }, [t("text")]).skipped["read-only"], 1);
+  // Another kind under the same name (a text column where one template has a date).
+  assert.equal(fillDownPlan("text", v, [t("date")]).skipped["read-only"], 1);
+  assert.equal(fillDownPlan("text", v, [t("text")]).writes.length, 1);
 });

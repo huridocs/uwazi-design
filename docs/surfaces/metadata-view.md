@@ -10,3 +10,14 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   never a callback owned by the form. `MetadataEditBody` clears `fillTargetAtom` on unmount.
 - Arming ends on fill, Escape (ignored inside a dialog), the chip's ×, or Save/Cancel. Date
   inputs do not arm. A filled field scrolls into view and flashes.
+- Edit form, relationship field table (`RelationshipFieldEditor`): the connection is what edits
+  (the picker adds, × removes; saved by the form's Save). With inherited columns the table is a
+  `grid`: the inline-end arrow from the entity pill enters the row's cells, arrows move, Escape
+  returns to the pill. Inherited cells are `aria-readonly`; Enter, F2 or a double-click opens
+  the source entity in the slide-over, focused on the property it inherits. The actions cell
+  (Source, ×) is sticky at the inline end; "Source" shows its word from 30rem of table width and
+  its pencil below. Under 30rem (a 28rem drawer, a phone) the table takes the card's width with
+  a fixed layout and its cells truncate, so nothing scrolls under the actions: in a
+  collapsed-border table Chrome painted the next cell's text over a sticky cell.
+- "Edit in form" from the Library List opens the preview on its form and focuses the field's
+  control (`requestMetadataFocusAtom` with `edit`; the record view ignores an `edit` request).

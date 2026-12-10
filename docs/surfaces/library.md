@@ -246,14 +246,31 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     Status value ANDed with Incomplete, the search and other filters cleared
     (`showBatchIncompleteAtom`). The card's action row wraps; a button's label does not.
 - In-place editing in the List (`components/library/ListGrid.tsx`, rules in
-  `utils/listCellEdit.ts`; creation proposal area 5, phase 1). Desktop only: a tablet's List is
-  the plain `DataTable` and the phone List has no editing.
-  - Title, text, numeric, date and select cells edit. Every other cell is `aria-readonly`:
-    other property types, built-in columns (Template, Date added, Relationships, Country),
-    `listCells` columns, a select bound to no thesaurus, and a property the row's template does
-    not declare.
+  `utils/listCellEdit.ts`; creation proposal area 5, phases 1 and 2). Desktop only: a tablet's
+  List is the plain `DataTable` and the phone List has no editing.
+  - Where a cell edits (`listCellKind`): title, text, numeric, date, select and link in the cell
+    (a link as `label|url` or the address, `linkParts`); multiselect (ticks with a search),
+    relationship (the form's picker, `RelationshipFieldEditor compact`, on the connection) and
+    markdown (a textarea) in a popover; every other property type, a select or multiselect
+    bound to no thesaurus and a relationship to any template in the drawer's edit form ("Edit in
+    form": the preview opens on its form, focused on that field through
+    `requestMetadataFocusAtom` with `edit`). `aria-readonly`: built-in columns (Template, Date
+    added, Relationships, Country), `listCells` columns, a property the row's template does not
+    declare, and a relationship field the form shows read-only (CEJIL's projections). A
+    relationship that inherits still edits its connection: the List prints the connected
+    titles, never the inherited values.
+  - A popover is a portal under the cell (above it where there is more room), so the sideways
+    lane does not clip it. It opens on the value as it is (a typed character opens it too),
+    traps the focus, and closes with Done, Escape (one a control inside claims is the
+    control's, as the picker's Escape with text typed) or a click outside. It commits what it
+    holds when that changed, as one undo, and gives the focus back to the cell. A picked entity
+    stays in the picker for the next one.
+  - Cells print several values as "A, B +2" (a relationship: its first title "+4") and a
+    paragraph's first line.
   - The table is a `grid` (`DataTable`'s `grid` prop: `aria-rowcount`/`colcount` for the whole
-    list, row and column indexes). The row stays one tab stop: its preview button. The
+    list, row and column indexes). The row is one tab stop: its preview button. The select box
+    is not a stop (`EntitySelectBox tabIndex -1`); Space on the row's button toggles the row while
+    there is a selection, Shift+Space always (APG's row select), and never opens the preview. The
     inline-end arrow enters the cells (`tabIndex -1`, moved by focus); arrows move, Up/Down keep
     the column, Home/End reach the row's ends, Escape returns to the row. A cell focused under
     the sticky Title column is scrolled out from under it.
@@ -265,14 +282,27 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     collection's format first, then dd/mm/yyyy, ISO or a named month. A required property
     cannot be emptied. A refused value keeps its editor (`aria-invalid`) and its message on the
     line under the table.
-  - A commit saves one field through `saveCellEditAtom` (`saveEntityEditAtom` with that field
-    alone): text in the reading language (CEJIL: the Spanish record), a number, a date or a
-    select value in every language. It is one undo (`restore`) with the Beacon line "Case
+  - A commit saves one field through `saveCellEditsAtom` (`saveEntityEditAtom` with that field
+    alone): text and markdown in the reading language (CEJIL: the Spanish record), a number, a
+    date, a link, a select's or multiselect's values in every language, a relationship's
+    connection under every field sharing it. It is one undo (`restore`) with the Beacon line "Case
     number changed on Case 11.137" and Undo. Cmd/Ctrl+Z undoes the List's latest change while
     the focus is not in a text box and no dialog is open; a later write to the entity refuses
     it, as every restore undo, and a refused one stays the latest (the next Cmd/Ctrl+Z says so
     again, never undoing an older change). The editor sits over the cell at the row's height,
     so no row moves while a cell is edited.
+  - After a commit the rows keep their places (the ids as they stood, for this page and sort)
+    until the focus leaves the List or the page or sort changes, so a commit that re-sorts or
+    filters its row out moves nothing, and Enter goes to the row that was below.
+  - Fill down, Cmd/Ctrl+D on a cell: the first selected row's value into the other selected
+    rows' cells of that column, or with no selection the cell above into this one
+    (`fillDownPlan`). One undo for all, one Beacon line, and the count on the line: "Set Status
+    on 10 of 12; 2 skipped: no Status property" (also skipped: read-only, being edited in the
+    form, a value not in another template's thesaurus; a select matches by id, else by label).
+    As Uwazi's multi-edit, it writes values only: no titles, no form-only types, never a clear.
+  - "Set <property> for N selected…" in the selection bar (`selectionActions`, the property of
+    the cell last focused, `listActiveColumnAtom`; desktop, two or more selected) opens the bulk
+    drawer with that field's control focused (`libraryBulkEditFocusAtom`).
   - The line under the table (`role="status"`, fixed height, sticky at the inline start) says
     "Case number saved", "… restored", a refused value's problem, or that the row is locked.
   - The open-form lock: while an entity's edit form or draft is open (`DirtyForm.entityId`,

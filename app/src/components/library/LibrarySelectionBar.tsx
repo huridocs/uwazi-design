@@ -27,7 +27,7 @@ import { Hint } from "../shared/Hint";
 
 /** The bulk actions the bar keeps in view, as icons; the rest are in its
  *  Actions menu. Delete sits apart, past a hairline. */
-const IN_VIEW = new Set(["edit", "export", "delete"]);
+const IN_VIEW = new Set(["edit", "set-property", "export", "delete"]);
 
 /** The Library footer's SELECTED state — swapped in place of the baseline
  *  actions, in the same bar at the same height. It shows for a selection
@@ -151,8 +151,9 @@ export function LibrarySelectionBar({
           )}
           <BarButton
             icon={a.icon}
-            label={a.id === "export" ? "Export CSV of the selection" : `${a.label} the selection`}
+            label={a.id === "export" ? "Export CSV of the selection" : a.id === "set-property" ? a.label : `${a.label} the selection`}
             hint={a.label}
+            text={a.short}
             onClick={a.onClick}
             disabledReason={a.disabledReason}
             tone={a.id === "edit" ? "lead" : a.danger ? "danger" : "ghost"}
@@ -231,8 +232,11 @@ function BarButton({
   onClick,
   disabledReason,
   tone = "ghost",
+  text,
 }: {
   icon: ReactNode;
+  /** A visible label beside the icon (the List's "Set Status…"). */
+  text?: string;
   /** The accessible name, saying what it acts on. */
   label: string;
   /** The tooltip; the label by default. */
@@ -252,11 +256,12 @@ function BarButton({
           aria-label={label}
           aria-disabled={disabled || undefined}
           onClick={disabled ? undefined : onClick}
-          className={`hidden sm:flex shrink-0 items-center justify-center w-8 h-8 ${
+          className={`hidden sm:flex shrink-0 items-center justify-center ${text ? "gap-1.5 px-2 text-xs font-medium" : "w-8"} h-8 ${
             tone === "lead" ? BAR_LEAD : tone === "danger" ? BAR_DANGER : BAR_GHOST
           } rounded-md transition-colors ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
         >
           <span className={tone === "danger" ? "" : tone === "lead" ? "text-ink" : "text-ink-tertiary"}>{icon}</span>
+          {text && <span className="whitespace-nowrap">{text}</span>}
         </button>
       )}
     </Hint>

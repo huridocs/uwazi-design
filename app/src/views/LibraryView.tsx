@@ -1662,6 +1662,9 @@ export function LibraryView() {
     ),
   });
 
+  // The desktop List's row is one tab stop: Space on the row's button toggles
+  // the selection (`ListGrid`).
+  const listGridAccessory = (e: Entity) => <EntitySelectBox id={e.id} title={e.title} tabIndex={-1} />;
   const listTableProps = {
     columns: tableColumns,
     // No selection column: the Library selects by modifier click. The row
@@ -2367,6 +2370,7 @@ export function LibraryView() {
           // does not.
           <ListGrid
             {...listTableProps}
+            rowAccessory={listGridAccessory}
             labels={listLabels}
             total={filtered.length}
             rowOffset={(page - 1) * pageSize}
