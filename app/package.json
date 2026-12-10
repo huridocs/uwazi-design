@@ -18,7 +18,8 @@
     "check:outline": "node --test scripts/check-relationship-groups.ts",
     "check:undo": "node --test scripts/check-undo-stack.ts",
     "check:match": "node --test scripts/check-title-match.ts",
-    "check:prefill": "node --test scripts/check-filter-prefill.ts"
+    "check:prefill": "node --test scripts/check-filter-prefill.ts",
+    "check:cells": "node --test scripts/check-list-cells.ts"
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.4",

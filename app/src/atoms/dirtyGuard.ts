@@ -1,5 +1,6 @@
 import { atom, type Getter, type Setter } from "jotai";
 import { libraryPaneSideAtom } from "./paneSide";
+import { lockedEntityIds } from "../utils/listCellEdit";
 
 /** A form with an open edit session. Registered while the session is mounted;
  *  `isDirty` flips live as the user edits. The label is what the confirm
@@ -15,6 +16,9 @@ export interface DirtyForm {
   message?: string;
   /** The draft this form creates, when it is a new entity's form. */
   draftId?: string;
+  /** The entity this form edits (one entity's form, saved or new). Its List
+   *  cells are read-only while the form is open (`formEntityIdsAtom`). */
+  entityId?: string;
 }
 
 type Side = "left" | "right";
@@ -41,7 +45,7 @@ export const registerDirtyFormAtom = atom(null, (get, set, form: DirtyForm) => {
   const existing = forms.find((f) => f.id === form.id && f.pane === pane);
   if (!existing) {
     set(dirtyFormsAtom, [...forms, entry]);
-  } else if (existing.isDirty !== form.isDirty || existing.label !== form.label || existing.prompt !== form.prompt || existing.message !== form.message || existing.draftId !== form.draftId) {
+  } else if (existing.isDirty !== form.isDirty || existing.label !== form.label || existing.prompt !== form.prompt || existing.message !== form.message || existing.draftId !== form.draftId || existing.entityId !== form.entityId) {
     set(
       dirtyFormsAtom,
       forms.map((f) => (f === existing ? entry : f)),
@@ -60,6 +64,12 @@ export const unregisterDirtyFormAtom = atom(null, (get, set, id: string) => {
 /** Every mounted edit session, read-only: a surface that closes several
  *  forms at once (the Create entity modal's layers) names each dirty one. */
 export const dirtyFormsListAtom = atom((get): readonly (DirtyForm & { pane: Side })[] => get(dirtyFormsAtom));
+
+/** The entities an open form edits, in either Split pane, dirty or not: the
+ *  form's Save writes every scalar field it holds, so a List cell edited
+ *  meanwhile would be overwritten in silence. Their cells are read-only
+ *  ("Being edited in the form") until the form closes. */
+export const formEntityIdsAtom = atom((get): ReadonlySet<string> => lockedEntityIds(get(dirtyFormsAtom)));
 
 /** The first dirty form, if any — what the guard would be protecting. Also
  *  drives the beforeunload listener in `UnsavedChangesGuard`. */

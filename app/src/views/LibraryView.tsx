@@ -176,6 +176,7 @@ import { ReadoutAction } from "../components/library/ReadoutAction";
 import { restoreSetAsideAtom, showSessionCreatedAtom } from "../atoms/savedViews";
 import { ActiveFiltersButton } from "../components/library/ActiveFiltersButton";
 import { DataTable, type Column } from "../components/shared/DataTable";
+import { ListGrid } from "../components/library/ListGrid";
 import { HighlightedText, SearchMarkProvider } from "../components/shared/HighlightedText";
 import { Select } from "../components/shared/Select";
 import { MobileEntityList } from "../components/library/MobileEntityList";
@@ -1644,6 +1645,7 @@ export function LibraryView() {
     () => listColumnSpecs({ hasQuery, fieldColumns, source: dataSource }),
     [hasQuery, fieldColumns, dataSource],
   );
+  const listLabels = useMemo(() => Object.fromEntries(listSpecs.map((s) => [s.id, s.label])), [listSpecs]);
   const tableColumns = buildListColumns(listSpecs, listColumnOn, {
     datesPrecise,
     query,
@@ -1659,6 +1661,28 @@ export function LibraryView() {
       />
     ),
   });
+
+  const listTableProps = {
+    columns: tableColumns,
+    // No selection column: the Library selects by modifier click. The row
+    // carries the visually hidden checkbox for keyboards and screen readers,
+    // beside its primary action.
+    rowAccessory: (e: Entity) => <EntitySelectBox id={e.id} title={e.title} />,
+    data: shown,
+    getRowId: (e: Entity) => e.id,
+    onRowClick: (row: Entity, ev?: React.MouseEvent) => handleSelect(row.id, ev),
+    rowAriaLabel: (e: Entity) => `Preview ${e.title}`,
+    isRowSelected: (e: Entity) => selectedId === e.id,
+    selectedStyle: "outline" as const,
+    sort: { key: sort, dir: sortDir },
+    onSort: (key: string) => setSortKey(key as typeof sort),
+    minWidthRem: 34,
+    // Many columns scroll the lane sideways, header and Title held.
+    overflow: "host" as const,
+    // The lane's `py-3`.
+    stickyTop: "-0.75rem",
+    density: listDensity,
+  };
 
   /** The masthead readout's sentence — in the row's fixed slot where the row
    *  can hold it, on its own line under the row where it can't. */
@@ -2338,28 +2362,18 @@ export function LibraryView() {
           <div className="flex items-center justify-center h-40 text-sm text-ink-tertiary">
             No columns shown — pick one in Display.
           </div>
-        ) : (
-          <DataTable
-            columns={tableColumns}
-            // No selection column: the Library selects by modifier click. The
-            // row carries the visually hidden checkbox for keyboards and
-            // screen readers, beside its primary action.
-            rowAccessory={(e) => <EntitySelectBox id={e.id} title={e.title} />}
-            data={shown}
-            getRowId={(e) => e.id}
-            onRowClick={(row, ev) => handleSelect(row.id, ev)}
-            rowAriaLabel={(e) => `Preview ${e.title}`}
-            isRowSelected={(e) => selectedId === e.id}
-            selectedStyle="outline"
-            sort={{ key: sort, dir: sortDir }}
-            onSort={(key) => setSortKey(key as typeof sort)}
-            minWidthRem={34}
-            // Many columns scroll the lane sideways, header and Title held.
-            overflow="host"
-            // The lane's `py-3`.
-            stickyTop="-0.75rem"
-            density={listDensity}
+        ) : breakpoint === "desktop" ? (
+          // Desktop: the cells edit in place (`ListGrid`); a tablet's List
+          // does not.
+          <ListGrid
+            {...listTableProps}
+            labels={listLabels}
+            total={filtered.length}
+            rowOffset={(page - 1) * pageSize}
+            language={language}
           />
+        ) : (
+          <DataTable {...listTableProps} />
         )}
         {/* The pager again under the last card or row (`LibraryPageEnd`). */}
         {paged && viewMode !== "results" && !overview && !cejilLoading && filtered.length > 0 && pageCount > 1 && (

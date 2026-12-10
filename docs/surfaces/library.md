@@ -245,6 +245,37 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     incomplete" and adds "Show incomplete" beside "Show them": the Library on the batch's
     Status value ANDed with Incomplete, the search and other filters cleared
     (`showBatchIncompleteAtom`). The card's action row wraps; a button's label does not.
+- In-place editing in the List (`components/library/ListGrid.tsx`, rules in
+  `utils/listCellEdit.ts`; creation proposal area 5, phase 1). Desktop only: a tablet's List is
+  the plain `DataTable` and the phone List has no editing.
+  - Title, text, numeric, date and select cells edit. Every other cell is `aria-readonly`:
+    other property types, built-in columns (Template, Date added, Relationships, Country),
+    `listCells` columns, a select bound to no thesaurus, and a property the row's template does
+    not declare.
+  - The table is a `grid` (`DataTable`'s `grid` prop: `aria-rowcount`/`colcount` for the whole
+    list, row and column indexes). The row stays one tab stop: its preview button. The
+    inline-end arrow enters the cells (`tabIndex -1`, moved by focus); arrows move, Up/Down keep
+    the column, Home/End reach the row's ends, Escape returns to the row. A cell focused under
+    the sticky Title column is scrolled out from under it.
+  - Enter or F2 edits, a typed character replaces the value, a double-click or the hover and
+    focus pencil edits. In the editor Enter commits and moves down, Tab commits and moves right
+    (Shift+Tab left), Escape cancels, a blur commits a valid value and drops an invalid one.
+  - Validation is Batch entry's (`utils/cellValues.ts`: `scalarCellMessage`, the parsers). A
+    select takes one of its thesaurus's values, case- and accent-blind; a date reads the
+    collection's format first, then dd/mm/yyyy, ISO or a named month. A required property
+    cannot be emptied. A refused value keeps its editor (`aria-invalid`) and its message on the
+    line under the table.
+  - A commit saves one field through `saveCellEditAtom` (`saveEntityEditAtom` with that field
+    alone): text in the reading language (CEJIL: the Spanish record), a number, a date or a
+    select value in every language. It is one undo (`restore`) with the Beacon line "Case
+    number changed on Case 11.137" and Undo. Cmd/Ctrl+Z undoes the List's latest change while
+    the focus is not in a text box and no dialog is open; a later write to the entity refuses
+    it, as every restore undo.
+  - The line under the table (`role="status"`, fixed height, sticky at the inline start) says
+    "Case number saved", "… restored", a refused value's problem, or that the row is locked.
+  - The open-form lock: while an entity's edit form or draft is open (`DirtyForm.entityId`,
+    `formEntityIdsAtom`, either Split pane, dirty or not), its cells are read-only with the hint
+    "Being edited in the form". Save, Cancel or Discard unregister the form and unlock them.
 - Pagination (Cards, List, Adv. Search and the drawer/rail/sheet Results tab; Overview, Map,
   Timeline, Network, Sync and Evidence draw the whole set): `LibraryPagination` sits at the end of the Library footer, where
   `ActionBar` keeps the PDF's page stepper; both draw `Folio` ("‹ 3 / 147 ›", caption type,

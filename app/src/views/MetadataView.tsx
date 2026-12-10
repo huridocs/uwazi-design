@@ -412,15 +412,18 @@ function EntityEditBody({
     if (draft?.locked && typeId !== draft.locked.typeId) return;
     if (draftId !== focusedId || typeId === profile.typeId) return changeTemplate(typeId);
     const next = templateFields(typeId, entityCorpusOf(focusedId));
-    const labels = new Set<string>();
+    // A value in any language is dropped with its field; the field is named
+    // once, in the form's language.
+    const dropped = new Set<string>();
     for (const l of LANGUAGES) {
       const keep = new Map(next[l].map((f) => [f.id, f.type]));
       for (const f of fieldsByLang[l]) {
         if (f.id === "description") continue;
         const filled = !!(f.value?.trim() || f.values?.length);
-        if (filled && keep.get(f.id) !== f.type) labels.add(f.label);
+        if (filled && keep.get(f.id) !== f.type) dropped.add(f.id);
       }
     }
+    const labels = new Set(fieldsByLang[language].filter((f) => dropped.has(f.id)).map((f) => f.label));
     if (labels.size) setPendingTemplate({ typeId, labels: [...labels] });
     else changeTemplate(typeId);
   };
@@ -1168,7 +1171,7 @@ function EntityEditBody({
         .filter(Boolean)
         .join(" ")
     : discardChangesMessage(changedValues);
-  useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage, draft ? focusedId : undefined);
+  useRegisterDirtyForm(sessionId, dirtyLabel, dirty, discardPrompt, discardMessage, draft ? focusedId : undefined, focusedId);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const cancel = () => {
     if (saving) return;

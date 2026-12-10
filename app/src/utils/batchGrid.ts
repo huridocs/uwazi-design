@@ -9,12 +9,11 @@ import type { ThesaurusValue } from "../data/settings";
 import type { PropertyDef } from "../data/templates/types";
 import { templateMirror } from "../data/templates/mirror";
 import { templateFields } from "./createEntity";
-import { fieldIssue, foldLabel, requiredNames, valueKindOf } from "./createRules";
+import { foldLabel, requiredNames } from "./createRules";
+import { geoParts, linkParts, rangeParts, scalarCellMessage, typedFromText } from "./cellValues";
 import { entityCardLine } from "./entityFields";
 import { asNewLabel, closeMessage, homonymNotes, nearLabels, resolveTitle, titleKey, twinLabel, twinsMessage, useLabel } from "./titleMatch";
-import { parseDateValue } from "./dateValue";
 import { blankRelationship } from "./templateProjection";
-import { withGeo, withLink, withRanges } from "./typedValues";
 
 /** Batch entry's rules, apart from its drawing: what a template's grid holds,
  *  what each cell's value means, each row's status, and the fields a row
@@ -411,36 +410,10 @@ export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relatio
 
 /* ── Typed text ─────────────────────────────────────────────────────────── */
 
-/** A link cell: a URL, or Uwazi's "label|url". */
-export function linkParts(v: string): { label: string; url: string } {
-  const at = v.indexOf("|");
-  return at < 0 ? { label: "", url: v.trim() } : { label: v.slice(0, at).trim(), url: v.slice(at + 1).trim() };
-}
-
-/** A geolocation cell: Uwazi's "lat|lon", or "lat, lon". Null when the text
- *  is not two numbers on the globe. */
-export function geoParts(v: string): { lat: number; lon: number } | null {
-  const m = /^\s*(-?\d+(?:\.\d+)?)\s*[|,;]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(v);
-  if (!m) return null;
-  const lat = Number(m[1]);
-  const lon = Number(m[2]);
-  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
-}
+// The parsers live in `cellValues.ts`, shared with the Library List's cells.
+export { linkParts, geoParts, rangeParts };
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const asRecordDate = (d: Date) => `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
-
-/** A date range cell: Uwazi's "from:to" (either end may be empty), or
- *  "from – to". Each end as the record writes dates; null when an end is not
- *  a date or both are empty. */
-export function rangeParts(v: string): { from: string; to: string } | null {
-  const sep = v.includes(":") ? ":" : v.includes("–") ? "–" : v.includes(" - ") ? " - " : null;
-  const [a, b] = sep ? [v.slice(0, v.indexOf(sep)), v.slice(v.indexOf(sep) + sep.length)] : [v, ""];
-  const from = a.trim() ? parseDateValue(a) : null;
-  const to = b.trim() ? parseDateValue(b) : null;
-  if ((a.trim() && !from) || (b.trim() && !to) || (!from && !to)) return null;
-  return { from: from ? asRecordDate(from) : "", to: to ? asRecordDate(to) : "" };
-}
 
 /* ── Cells ──────────────────────────────────────────────────────────────── */
 
@@ -654,25 +627,9 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
       news: unknown.map((x) => ({ kind: "value", label: x, groupId: t?.id ?? "", groupName: t?.name ?? col.label })),
     };
   }
-  const bad = (message: string): CellInfo => ({ tint: "warn", blocks: true, missing: false, message });
-  if (f.propertyType === "geolocation") return geoParts(v) ? OK : bad(`“${v}” is not a location; use latitude|longitude (14.6349|-90.5069).`);
-  if (f.propertyType === "daterange") return rangeParts(v) ? OK : bad(`“${v}” is not a date range; use dd/mm/yyyy:dd/mm/yyyy.`);
   // Warnings (a far-off date, an http link) do not hold a row back.
-  const issue = fieldIssue(f, f.type === "link" ? linkParts(v).url : v);
-  if (issue?.severity !== "error") return OK;
-  return {
-    tint: "warn",
-    blocks: true,
-    missing: false,
-    message:
-      valueKindOf(f) === "date"
-        ? `“${v}” is not a date; use dd/mm/yyyy.`
-        : valueKindOf(f) === "numeric"
-          ? `“${v}” is not a number.`
-          : f.type === "link"
-            ? `“${v}” is not a link; use label|https://… or the address alone.`
-            : issue.message.charAt(0).toLowerCase() + issue.message.slice(1),
-  };
+  const message = scalarCellMessage(f, v);
+  return message ? { tint: "warn", blocks: true, missing: false, message } : OK;
 }
 
 /* ── Rows' status ───────────────────────────────────────────────────────── */
@@ -782,18 +739,7 @@ export function rowFields(
       continue;
     }
     // The typed values a display string cannot hold are written with it.
-    let typed: Partial<MetadataField> = { value: raw };
-    if (f.type === "date" && !f.list) {
-      const d = parseDateValue(raw);
-      if (d) typed = { value: asRecordDate(d) };
-    } else if (f.type === "link") typed = withLink(linkParts(raw));
-    else if (f.propertyType === "geolocation") {
-      const geo = geoParts(raw);
-      if (geo) typed = withGeo(geo);
-    } else if (f.propertyType === "daterange") {
-      const range = rangeParts(raw);
-      if (range) typed = withRanges([range], false);
-    }
+    const typed = typedFromText(f, raw);
     const plain = f.type === "text" || f.type === "multiline";
     for (const l of LANGUAGES) {
       const target = byLang[l].find((x) => x.id === f.id) as MetadataField | undefined;

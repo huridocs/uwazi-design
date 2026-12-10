@@ -4,6 +4,7 @@ import { selectAtom } from "jotai/utils";
 import { Check, CopyPlus, Paperclip, X } from "lucide-react";
 import { stagedStatesAtom, type StagedState } from "../../../atoms/fileUploads";
 import { DOC, FILES, KIND_LABEL, TITLE, type BatchColumn, type BatchFileRef, type BatchRow, type CellInfo, type RowCheck, type TemplateGrid } from "../../../utils/batchGrid";
+import { CELL_FRAME, CELL_INPUT } from "../../shared/cellEditor";
 import { FileCell } from "../../shared/FileCell";
 import { NewChip } from "../../shared/NewChip";
 import { RowStatusChip } from "../../shared/RowStatusChip";
@@ -164,7 +165,7 @@ export const BatchGridRow = memo(function BatchGridRow({ row, n, grid, check, fo
       ) : null;
     return (
       <td key={c.id} role="gridcell" aria-colindex={i + 3} className={`p-0 border-b border-e border-border-soft ${sticky}`}>
-        <div className={`flex items-center h-8 ${lead ? "ps-2 gap-1.5" : ""} has-[:focus]:ring-2 has-[:focus]:ring-inset has-[:focus]:ring-carbon/40`}>
+        <div className={`flex items-center h-8 ${lead ? "ps-2 gap-1.5" : ""} ${CELL_FRAME}`}>
           {lead}
           <input
             data-cell={`${row.key}:${c.id}`}
@@ -181,7 +182,7 @@ export const BatchGridRow = memo(function BatchGridRow({ row, n, grid, check, fo
             onKeyDown={(e) => api.key(row.key, c.id, e)}
             onPaste={(e) => api.paste(row.key, c.id, e)}
             title={isLocked ? "Same for all rows: edit the first row" : undefined}
-            className={`min-w-0 flex-1 h-8 ${lead ? "pe-2" : "px-2"} text-xs bg-transparent border-0 focus:outline-none placeholder:text-ink-muted ${isLocked ? "text-ink-tertiary" : "text-ink"}`}
+            className={`${CELL_INPUT} ${lead ? "pe-2" : "px-2"} text-xs ${isLocked ? "text-ink-tertiary" : "text-ink"}`}
           />
         </div>
       </td>

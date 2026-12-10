@@ -1,6 +1,7 @@
 import type { Language } from "../atoms/language";
 import type { CardField, Entity } from "../data/entities";
 import { chosenLabels, type AnyMetadataField, type MetadataField } from "../data/metadata";
+import { kindOfFieldType, kindOfUwaziType } from "./propertyKind";
 
 /** Writing an edited record back — the pieces a single edit's Save and the
  *  bulk form's Apply share. Pure: the atoms in `atoms/entityChanges.ts` call
@@ -99,13 +100,28 @@ export function adapterPatch(entity: Entity, fields: AnyMetadataField[], changed
     fields.filter((f): f is MetadataField => f.type !== "relationship").map((f) => [f.id, f]),
   );
   const patch: Partial<Entity> = {};
-  if (entity.fields?.some((c) => c.key && changed.has(c.key))) {
-    patch.fields = entity.fields
-      .map((c) => {
-        const f = c.key && changed.has(c.key) ? byId.get(c.key) : undefined;
-        return f ? cardLine(c, f) : c;
-      })
-      .filter((c) => c.value);
+  // Lines tagged with their property hold EVERY property that has a value (the
+  // List reads them), so a property that gains one gets its line, in template
+  // order; before, an empty property filled in kept no line and its List cell
+  // stayed empty.
+  const tagged = !!entity.fields?.some((c) => c.prop);
+  const onCard = new Set(entity.fields?.map((c) => c.prop ?? c.key));
+  const gained = tagged
+    ? [...changed].filter((id) => !onCard.has(id) && (byId.get(id)?.value?.trim() || byId.get(id)?.valueIds?.length))
+    : [];
+  if (entity.fields?.some((c) => c.key && changed.has(c.key)) || gained.length) {
+    const lines = entity.fields!.map((c) => {
+      const f = c.key && changed.has(c.key) ? byId.get(c.key) : undefined;
+      return f ? cardLine(c, f) : c;
+    });
+    const order = fields.map((f) => f.id);
+    for (const id of gained) {
+      const f = byId.get(id)!;
+      const line = cardLine({ key: id, prop: id, kind: (f.propertyType && kindOfUwaziType(f.propertyType)) || kindOfFieldType(f.type), label: f.label, value: "" }, f);
+      const at = lines.findIndex((c) => order.indexOf(c.prop ?? c.key ?? "") > order.indexOf(id));
+      lines.splice(at < 0 ? lines.length : at, 0, line);
+    }
+    patch.fields = lines.filter((c) => c.value);
   }
   if (entity.searchFields) {
     const next = entity.searchFields

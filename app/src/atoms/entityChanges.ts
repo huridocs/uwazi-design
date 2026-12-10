@@ -529,6 +529,25 @@ export const saveEntityEditAtom = atom(
   },
 );
 
+/** One Library List cell committed: the one field (or the title) goes
+ *  through `saveEntityEditAtom`, and its exact inverse is recorded as ONE
+ *  undo, which a later write to the entity refuses (`undoConflicts`). Returns
+ *  the undo's ref, or null when nothing was written. */
+export const saveCellEditAtom = atom(
+  null,
+  (get, set, { id, result, language }: { id: string; result: EditResult; language: Language }): string | null => {
+    const corpus = entityCorpusOf(id);
+    const before = get(overlayValueAtom)[corpus];
+    set(saveEntityEditAtom, { id, result, language });
+    const after = get(overlayValueAtom)[corpus];
+    if (after.records[id] === before.records[id] && after.patched[id] === before.patched[id]) return null;
+    return set(recordRestoreUndoAtom, {
+      corpus,
+      entries: [{ id, record: before.records[id], patch: before.patched[id], wrote: after.records[id], wrotePatch: after.patched[id] }],
+    });
+  },
+);
+
 /** Remove entities from the library. They stay resolvable by id (an undo, a
  *  stale link), and leave every list. */
 export const deleteEntitiesAtom = atom(null, (_get, set, { corpus, ids }: { corpus: Corpus; ids: string[] }) => {

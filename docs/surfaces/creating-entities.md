@@ -13,6 +13,9 @@ Part 5 (the Create menu, the modal and the grid).
   Title; Description is not required. Values are checked by property type (numeric, date, link),
   and a select value must be one its thesaurus holds (`thesaurusValueFor`, case- and
   accent-blind). Required labels carry `*` (`requiredLabel`).
+- A value typed into a table cell is read by `utils/cellValues.ts` (`linkParts`, `geoParts`,
+  `rangeParts`, `typedFromText`, `scalarCellMessage`), shared by Batch entry's grid and the
+  Library List's in-place cells, whose text editors share `components/shared/cellEditor.ts`.
 - One template rule, `templateChoiceAtom` (`atoms/templateChoice.ts`): the Library's one filtered
   template, else the last used in this collection (`recentTemplatesAtom`; uploads count), else a
   collection's only template, else null. Null means ask: Create entity, Batch entry and Upload

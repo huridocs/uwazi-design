@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, TdHTMLAttributes } from "react";
 import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
 
 export interface Column<T> {
@@ -34,7 +34,7 @@ const DENSITY: Record<TableDensity, { header: string; row: string }> = {
   compact: { header: "h-8", row: "min-h-8 py-1" },
 };
 
-interface DataTableProps<T> {
+export interface DataTableProps<T> {
   columns: Column<T>[];
   data: T[];
   getRowId: (row: T) => string;
@@ -79,6 +79,16 @@ interface DataTableProps<T> {
    *  — for a table whose fill already means something else (the Library,
    *  where parchment is the multi-selection and this is the preview). */
   selectedStyle?: "fill" | "outline";
+  /** Cell navigation (the Library List's in-place editing): the table is a
+   *  `grid`, with its row and column counts and each row's and cell's index.
+   *  `rowCount` counts the data rows of the whole list (a page shows some of
+   *  them, from `rowIndexOffset`). `cellProps` adds a cell's own attributes
+   *  (its roving `tabIndex`, `aria-readonly`, its handlers). */
+  grid?: {
+    rowCount: number;
+    rowIndexOffset: number;
+    cellProps?: (row: T, columnId: string) => TdHTMLAttributes<HTMLTableCellElement> & { [data: `data-${string}`]: string | undefined };
+  };
 }
 
 /** A right-aligned column before another takes `pe-3` on top of the gap, so
@@ -140,6 +150,7 @@ export function DataTable<T>({
   selectedStyle = "fill",
   overflow = "self",
   stickyTop = "0px",
+  grid,
 }: DataTableProps<T>) {
   const gridTemplateColumns = columns.map((c) => c.width ?? "1fr").join(" ");
   const box = DENSITY[density];
@@ -170,10 +181,16 @@ export function DataTable<T>({
             so each row keeps its own column tracks. WebKit has dropped table
             semantics from re-displayed table elements, so the implicit roles are
             also stated; they are redundant everywhere else. */}
-        <table role="table" className="block w-full">
+        <table
+          role={grid ? "grid" : "table"}
+          aria-rowcount={grid ? grid.rowCount + 1 : undefined}
+          aria-colcount={grid ? columns.length : undefined}
+          className="block w-full"
+        >
           <thead role="rowgroup" data-part="header" className={`block ${host ? "sticky z-[2]" : ""}`} style={host ? { top: stickyTop } : undefined}>
             <tr
               role="row"
+              aria-rowindex={grid ? 1 : undefined}
               className={`grid items-center gap-3 px-4 ${box.header} text-meta font-semibold text-ink-tertiary uppercase tracking-wider`}
               style={{
                 gridTemplateColumns,
@@ -191,6 +208,7 @@ export function DataTable<T>({
                     scope="col"
                     data-part="column-header"
                     data-column={col.id}
+                    aria-colindex={grid ? ci + 1 : undefined}
                     aria-sort={
                       sortable
                         ? active
@@ -250,7 +268,9 @@ export function DataTable<T>({
                     key={id}
                     {...extra}
                     role="row"
+                    aria-rowindex={grid ? grid.rowIndexOffset + i + 2 : undefined}
                     data-part="row"
+                    data-row-id={grid ? id : undefined}
                     onClick={onRowClick ? (e) => onRowClick(row, e) : undefined}
                     // A Shift+click on a clickable row is the host's (a range);
                     // don't also extend the page's text selection to it.
@@ -287,7 +307,7 @@ export function DataTable<T>({
                         so their controls stay clickable; clicks on cell content
                         bubble to the row's plain onClick. */}
                     {clickable && (
-                      <td role="cell" className="absolute inset-0">
+                      <td role={grid ? "gridcell" : "cell"} className="absolute inset-0">
                         <button
                           type="button"
                           aria-pressed={selected}
@@ -302,20 +322,25 @@ export function DataTable<T>({
                         {rowAccessory?.(row)}
                       </td>
                     )}
-                    {columns.map((col, ci) => (
-                      <td
-                        key={col.id}
-                        role="cell"
-                        data-part="cell"
-                        data-column={col.id}
-                        className={`relative flex items-center min-w-0 text-ink ${alignClass[col.align ?? "left"]} ${col.align === "right" && ci < columns.length - 1 ? "pe-3" : ""} ${
-                          host && ci === 0 ? STICKY_FIRST : ""
-                        }`}
-                        style={host && ci === 0 ? STICKY_FIRST_STYLE : undefined}
-                      >
-                        {col.cell(row, i)}
-                      </td>
-                    ))}
+                    {columns.map((col, ci) => {
+                      const { className: cellClass, ...cellExtra } = grid?.cellProps?.(row, col.id) ?? {};
+                      return (
+                        <td
+                          key={col.id}
+                          {...cellExtra}
+                          role={grid ? "gridcell" : "cell"}
+                          aria-colindex={grid ? ci + 1 : undefined}
+                          data-part="cell"
+                          data-column={col.id}
+                          className={`relative flex items-center min-w-0 text-ink ${alignClass[col.align ?? "left"]} ${col.align === "right" && ci < columns.length - 1 ? "pe-3" : ""} ${
+                            host && ci === 0 ? STICKY_FIRST : ""
+                          } ${cellClass ?? ""}`}
+                          style={host && ci === 0 ? STICKY_FIRST_STYLE : undefined}
+                        >
+                          {col.cell(row, i)}
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })}
