@@ -48,6 +48,11 @@ export type UndoOp =
        *  out their connections to the entities it removes; a connection to
        *  one of those made later, anywhere else, holds the Undo back. */
       links?: Record<string, string[]>;
+      /** The entities an open form's relationship field took in the same
+       *  step (the picker's "Add several": the existing ones it linked and
+       *  the ones it created), by the field editor's id. Undo asks that
+       *  editor to let go of them; a form already closed holds nothing. */
+      fieldLinks?: { editor: string; ids: string[] };
     }
   | {
       ref: string;
@@ -160,4 +165,26 @@ export function undoConflicts(op: UndoOp, { layer: o, references, access }: Undo
       (e.wrotePatch && !samePatch(o.patched[e.id], e.wrotePatch)) ||
       (e.wroteMembers && access[e.id] !== e.wroteMembers),
   ).length;
+}
+
+/** The ONE undo of a picker's "Add several": the entities it created (each
+ *  against the patch its creation left, `baseline`) and every entity it put
+ *  in the field, created or existing. */
+export function nameAddUndo({
+  ref,
+  corpus,
+  created,
+  linked,
+  editor,
+  baseline = {},
+}: {
+  ref: string;
+  corpus: Corpus;
+  created: string[];
+  /** In the field's order: existing and created. */
+  linked: string[];
+  editor: string;
+  baseline?: Record<string, Partial<Entity> | undefined>;
+}): UndoOp {
+  return { ref, kind: "uncreate", corpus, ids: created, baseline: Object.fromEntries(created.map((id) => [id, baseline[id]])), fieldLinks: { editor, ids: linked } };
 }

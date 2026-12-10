@@ -4,7 +4,7 @@
 // an older Undo never reverts a newer change.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UNDO_DEPTH, dropUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp, type UndoWorld } from "../src/utils/undoStack.ts";
+import { UNDO_DEPTH, dropUndo, nameAddUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp, type UndoWorld } from "../src/utils/undoStack.ts";
 import type { CorpusOverlay, EntityRecord } from "../src/data/entityChanges.ts";
 
 const rec = (id: string, links: string[] = []): EntityRecord =>
@@ -91,4 +91,22 @@ test("a restore of a deleted entity is refused", () => {
 
 test("a delete's undo never conflicts", () => {
   assert.equal(undoConflicts(del("d"), world(layer({ deleted: ["x"], patched: { x: { title: "?" } } }))), 0);
+});
+
+test("an 'Add several' is one undo for the links and the creations", () => {
+  const before = [del("earlier")];
+  const op = nameAddUndo({ ref: "add", corpus: "mock", created: ["n1", "n2"], linked: ["e11", "n1", "p4", "n2"], editor: "ed-1" });
+  const stack = pushUndo(before, op);
+  assert.equal(stack.length, before.length + 1, "one entry for the whole add");
+  const got = undoOpOf(stack, "add");
+  assert.ok(got && got.kind === "uncreate");
+  assert.deepEqual(got.ids, ["n1", "n2"], "undo removes the created");
+  assert.deepEqual(got.fieldLinks, { editor: "ed-1", ids: ["e11", "n1", "p4", "n2"] }, "and the field lets go of everything it added");
+  const l = layer({ records: { n1: rec("n1"), n2: rec("n2") } });
+  assert.equal(undoConflicts(got, world(l)), 0, "live right after");
+  // An existing entity it linked is edited later: not one of its creations.
+  assert.equal(undoConflicts(got, world(layer({ ...l, patched: { e11: { title: "Renamed" } } }))), 0);
+  // A created one is edited: the whole add's Undo is refused.
+  assert.equal(undoConflicts(got, world(layer({ ...l, patched: { n2: { title: "Renamed" } } }))), 1);
+  assert.equal(undoOpOf(dropUndo(stack, "add"), "earlier")?.ref, "earlier", "undoing it leaves the earlier one");
 });

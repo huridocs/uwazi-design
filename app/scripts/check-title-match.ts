@@ -3,7 +3,21 @@
 // picker and Batch entry's relationship cells both read.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldLabel, homonymNotes, homonymText, nearLabels, rankByTitle, titleKey, titleMatch } from "../src/utils/titleMatch.ts";
+import {
+  flattenPastedList,
+  foldLabel,
+  homonymNotes,
+  homonymText,
+  isNameList,
+  nearLabels,
+  parseNameList,
+  rankByTitle,
+  resolveTitle,
+  searchTitles,
+  titleKey,
+  titleMatch,
+  twinLabel,
+} from "../src/utils/titleMatch.ts";
 
 test("case and accents are folded", () => {
   assert.equal(foldLabel("  María Elena ALMEIDA "), "maria elena almeida");
@@ -60,4 +74,36 @@ test("homonyms: the card line first, then the created date, then a number", () =
   assert.equal(homonymText(byNumber.get("a")), "created 2026-12-09 (1)");
   assert.equal(homonymText(byNumber.get("b")), "created 2026-12-09 (2)");
   assert.equal(homonymText(byNumber.get("c")), "(1)");
+});
+
+test("a pasted list: line breaks and ';', bullets and numbers dropped, repeats kept once", () => {
+  const pasted = "- María Elena Almeida\r\n• Zoraida  Quispe Mamani\n\n3. maria elena almeida\n2) Juan Pérez; Ana Ministerio;";
+  assert.deepEqual(parseNameList(pasted), ["María Elena Almeida", "Zoraida Quispe Mamani", "Juan Pérez", "Ana Ministerio"]);
+  assert.equal(isNameList(pasted), true);
+  assert.equal(isNameList("María;"), false, "one name and a separator is one name");
+  assert.equal(isNameList("María; maria"), false, "two spellings of one name are one name");
+  assert.equal(isNameList("María Elena Almeida"), false);
+  assert.equal(flattenPastedList("Ana\nJuan\r\nZoraida\n"), "Ana; Juan; Zoraida");
+});
+
+test("one name against a template's entities: existing, twins, close, new", () => {
+  const t = (id: string, title: string, createdAt?: string) => ({ id, title, createdAt, ...titleKey(title) });
+  const people = [t("e11", "María Elena Almeida"), t("p2", "Juan Pérez"), t("p3", "Juan Pérez", "2026-12-09"), t("p4", "Ana Ministerio")];
+  const one = resolveTitle("maria elena almeida", people);
+  assert.equal(one.kind === "existing" && one.target.id, "e11");
+  const twins = resolveTitle("Juan Perez", people);
+  assert.deepEqual(twins.kind === "twins" && twins.twins.map((x) => x.id), ["p2", "p3"]);
+  const close = resolveTitle("Almeida", people);
+  assert.deepEqual(close.kind === "close" && close.close.map((x) => x.id), ["e11"]);
+  assert.deepEqual(resolveTitle("Ana Ministerioo", people), { kind: "new", text: "Ana Ministerioo", near: "Ana Ministerio" });
+  assert.deepEqual(resolveTitle("Zoraida Quispe", people), { kind: "new", text: "Zoraida Quispe" });
+  assert.equal(twinLabel("Person", { detail: "Ecuador · Petitioner" }), "Use the Person: Ecuador · Petitioner");
+  assert.equal(twinLabel("Person", { created: "2026-11-30" }), "Use the Person created 2026-11-30");
+});
+
+test("a search box: everything while empty, ranked matches otherwise", () => {
+  const items = [{ title: "Elena Almeida de Souza" }, { title: "María Elena Almeida" }, { title: "Juan Pérez" }];
+  assert.equal(searchTitles("  ", items, (x) => x.title).length, 3);
+  assert.deepEqual(searchTitles("maria elena almeida", items, (x) => x.title).map((x) => x.title), ["María Elena Almeida"]);
+  assert.deepEqual(searchTitles("perez", items, (x) => x.title).map((x) => x.title), ["Juan Pérez"]);
 });

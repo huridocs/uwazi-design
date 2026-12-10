@@ -135,6 +135,22 @@ Part 5 (the Create menu, the modal and the grid).
   ends with "New Person “typed title”", read "New Person “typed title” anyway" when an entity of
   the template matches the text (`RelationshipFieldEditor`'s `onCreate`); it opens a child draft
   with that title.
+  - Add several: text holding a line break or ";" between two names is a list
+    (`isNameList`, `parseNameList`: bullets and numbers dropped, names that fold alike kept once;
+    a pasted list's line breaks become "; " because an input drops them). The picker's only row
+    is then "Add 5 names…" (Enter opens it too), and it opens `NameReviewList` in the picker's
+    place. Each name is resolved with `resolveTitle`, the resolver Batch entry's relationship
+    cells use, and printed in the grid's wording (`twinsMessage`, `closeMessage`, `twinLabel`,
+    `useLabel`, `asNewLabel`): existing (pill and card line), already in the field, the same
+    entity as an earlier name (added once), new (with "created incomplete: X is required" where
+    the template requires values), or to choose (several with the title, or titles it matches).
+    The commit, "Add 5 (2 new)", waits until nothing is left to choose. Escape and Back return
+    to the search with the text kept. The commit (`addNamesAtom`) creates the new names as
+    title-only entities of one run (intake `batch`, through `createEntityAtom`), adds every name
+    to the field in list order, and records ONE undo (`nameAddUndo`: the created ids plus
+    `fieldLinks`, which the editor reads from `fieldUnlinkRequestAtom` to let go of all of them).
+    The Beacon line is "Added 5 to People involved; 2 created." with Undo; the focus returns to
+    Add entity. Titles only: a selection in the document cannot start a list yet.
   - A child's template is the one the field takes and cannot be changed: its header title is
     plain, with no control, and the form opens with the caption "Set by People involved, which
     takes Person entities." The parent's link handler refuses an entity of another template as
@@ -318,3 +334,7 @@ Part 5 (the Create menu, the modal and the grid).
   (`undoConflicts`), so five children saved in a row keep five working Undos. An older Undo never
   reverts a newer change: a later write to the same entity refuses it until that write is undone
   too. `undoStatusAtom(ref)` gives a button its op, its conflict count and whether it ran.
+  An Add several's Undo works until the form that holds the field is saved: the saved record then
+  links the created entities, which counts as linking them.
+- Every entity search box over titles (the picker, the Relationships tab's dialog, Connect to,
+  Copy from, Bert's add menu) ranks through `searchTitles` / `rankByTitle`.

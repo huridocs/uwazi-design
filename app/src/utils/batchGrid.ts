@@ -11,7 +11,7 @@ import { templateMirror } from "../data/templates/mirror";
 import { templateFields } from "./createEntity";
 import { fieldIssue, foldLabel, requiredNames, valueKindOf } from "./createRules";
 import { entityCardLine } from "./entityFields";
-import { homonymNotes, homonymText, nearLabels, rankByTitle, titleKey, type HomonymNote } from "./titleMatch";
+import { asNewLabel, closeMessage, homonymNotes, nearLabels, resolveTitle, titleKey, twinLabel, twinsMessage, useLabel } from "./titleMatch";
 import { parseDateValue } from "./dateValue";
 import { blankRelationship } from "./templateProjection";
 import { withGeo, withLink, withRanges } from "./typedValues";
@@ -359,13 +359,6 @@ export const splitValues = (v: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-/** A twin's note after "Use the Person": ": Ecuador · Petitioner",
- *  " created 2026-11-30", " (2)". */
-function twinPhrase(note: HomonymNote | undefined): string {
-  const text = homonymText(note);
-  return !text ? "" : note?.detail ? `: ${text}` : ` ${text}`;
-}
-
 const accepted = (row: BatchRow, colId: string, label: string) => !!row.asNew?.[colId]?.includes(foldLabel(label));
 
 /** One title typed in a relationship cell, resolved: an existing entity, a
@@ -402,18 +395,17 @@ export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relatio
     // would make it twice.
     const own = L.rowTargets(col.targetTypeId).find((r) => r.fold === q && r.key !== row.key);
     if (own) return { text, rowKey: own.key, rowN: own.n };
-    const exact = L.titled(col.targetTypeId, q);
-    if (exact.length === 1) return { text, id: exact[0].id };
-    if (exact.length > 1) {
+    // The picker's "Add several" resolves a name the same way.
+    const r = resolveTitle(text, L.targets(col.targetTypeId), L.titled(col.targetTypeId, q), suggest);
+    if (r.kind === "existing") return { text, id: r.target.id };
+    if (r.kind === "twins") {
       // Never picked in silence: the reader chooses which one.
       const picked = row.picks?.[col.id]?.[q];
-      return picked && exact.some((t) => t.id === picked) ? { text, id: picked } : { text, twins: exact };
+      return picked && r.twins.some((t) => t.id === picked) ? { text, id: picked } : { text, twins: r.twins };
     }
     if (accepted(row, col.id, text)) return { text, isNew: true };
-    const targets = L.targets(col.targetTypeId);
-    const close = rankByTitle(titleKey(text), targets, (t) => t);
-    if (close.length) return { text, close: close.slice(0, 3).map((t) => t.title), closeCount: close.length };
-    return { text, isNew: true, near: suggest ? nearLabels(targets.map((t) => ({ label: t.title, fold: t.fold })), text).slice(0, 1) : [] };
+    if (r.kind === "close") return { text, close: r.close.slice(0, 3).map((t) => t.title), closeCount: r.close.length };
+    return { text, isNew: true, near: r.near ? [r.near] : [] };
   });
 }
 
@@ -603,10 +595,10 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         tint: "warn",
         blocks: true,
         missing: false,
-        message: `${twin.twins!.length.toLocaleString()} ${target} are titled “${twin.text}”: choose one.`,
+        message: twinsMessage(twin.twins!.length, target, twin.text),
         actions: twin.twins!.slice(0, 4).map((t) => ({
           kind: "pick" as const,
-          label: `Use the ${target}${twinPhrase(notes.get(t.id))}`,
+          label: twinLabel(target, notes.get(t.id)),
           to: twin.text,
           id: t.id,
         })),
@@ -618,13 +610,10 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
         tint: "warn",
         blocks: true,
         missing: false,
-        message:
-          open.closeCount === 1
-            ? `“${open.text}” is part of one ${target}'s title. Use it, or create a new one.`
-            : `“${open.text}” matches ${open.closeCount!.toLocaleString()} ${target}: choose one.`,
+        message: closeMessage(open.closeCount!, target, open.text),
         actions: [
-          ...open.close!.map((t) => ({ kind: "use" as const, label: `Use “${t}”`, from: open.text, to: t })),
-          { kind: "as-new", label: `Create “${open.text}” as a new ${target}`, to: open.text, adds: true },
+          ...open.close!.map((t) => ({ kind: "use" as const, label: useLabel(t), from: open.text, to: t })),
+          { kind: "as-new", label: asNewLabel(open.text, target), to: open.text, adds: true },
         ],
       };
     const fresh = parts.filter((p) => p.isNew);
@@ -635,7 +624,7 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
     return {
       ...OK,
       message: `“${first.text}” matches no ${target}. Creating this batch will also create it as a new ${target}.`,
-      actions: (first.near ?? []).map((t) => ({ kind: "use" as const, label: `Use “${t}”`, from: first.text, to: t })),
+      actions: (first.near ?? []).map((t) => ({ kind: "use" as const, label: useLabel(t), from: first.text, to: t })),
       news: fresh.map((p) => ({ kind: "entity", label: p.text, groupId: col.targetTypeId, groupName: target })),
     };
   }

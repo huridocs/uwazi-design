@@ -12,6 +12,7 @@ import { getEntityType, entityCorpusOf, getEntity, type Entity } from "../../dat
 import { RelationType } from "../../data/references";
 import { EntityPill } from "../shared/EntityPill";
 import { t } from "../../utils/i18n";
+import { foldLabel, searchTitles } from "../../utils/titleMatch";
 import { BAR_GHOST } from "../shared/warmButton";
 import { Modal, MODAL_BUTTON, MODAL_COMMIT } from "../shared/Modal";
 import {
@@ -74,13 +75,13 @@ export function CreateRelationshipModal() {
   }, [step]);
 
   const filtered = useMemo(() => {
-    if (!search) return entities;
-    const q = search.toLowerCase();
-    return entities.filter(
-      (e) =>
-        e.title.toLowerCase().includes(q) ||
-        getEntityType(e.typeId)?.name.toLowerCase().includes(q),
-    );
+    if (!search.trim()) return entities;
+    // Titles as the relationship picker matches them; a template's name
+    // still lists its entities, after the title matches.
+    const byTitle = searchTitles(search, entities, (e) => e.title);
+    const q = foldLabel(search);
+    const seen = new Set(byTitle.map((e) => e.id));
+    return [...byTitle, ...entities.filter((e) => !seen.has(e.id) && foldLabel(getEntityType(e.typeId)?.name ?? "").includes(q))];
   }, [search, entities]);
 
   const grouped = useMemo(() => {

@@ -1,17 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import { X, Plus, Search, PenLine, Link2, Info } from "lucide-react";
+import { X, Plus, Search, PenLine, Link2, Info, ListPlus } from "lucide-react";
 import { languageAtom } from "../../atoms/language";
 import { corpusEntitiesAtom } from "../../atoms/dataSource";
 import { entityCorpusOf, getEntity, getEntityType, type Entity } from "../../data/entities";
 import { entityCardLine } from "../../utils/entityFields";
-import { foldLabel, homonymNotes, homonymText, rankByTitle, titleKey } from "../../utils/titleMatch";
+import { flattenPastedList, foldLabel, homonymNotes, homonymText, isNameList, parseNameList, rankByTitle, titleKey } from "../../utils/titleMatch";
 import { entityMetadataAtom, makeEntityPropReader } from "../../atoms/entityMetadata";
 import { EntityPill } from "../shared/EntityPill";
 import { InheritedValueTag, MissingValue } from "./InheritedValue";
 import { resolveInheritedValue, type ConnectionColumn } from "../../utils/inheritance";
 import { previewEntityIdAtom } from "../../atoms/entityPreview";
-import { createEntityAtom } from "../../atoms/entityChanges";
+import { addNamesAtom, createEntityAtom, fieldUnlinkRequestAtom } from "../../atoms/entityChanges";
+import { NameReviewList, type KeyedTarget } from "./NameReviewList";
 import { focusedEntityIdAtom } from "../../atoms/focusedEntity";
 import { notificationsAtom } from "../../atoms/notifications";
 
@@ -58,9 +59,14 @@ export function RelationshipFieldEditor({
   const getEntityProp = makeEntityPropReader(useAtomValue(entityMetadataAtom));
   const setOverlay = useSetAtom(previewEntityIdAtom);
   const createEntity = useSetAtom(createEntityAtom);
+  const addNames = useSetAtom(addNamesAtom);
   const setNotifications = useSetAtom(notificationsAtom);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
+  /** "Add several": the names under review, or null for the search. */
+  const [review, setReview] = useState<string[] | null>(null);
+  const editorId = useId();
+  const fieldTitle = title.replace(/\*$/, "");
   /* Escape closed the picker: the focus goes to "Add entity", which takes
      the search box's place (and its id). */
   const returnFocus = useRef(false);
@@ -74,14 +80,17 @@ export function RelationshipFieldEditor({
 
   // The template's entities, titles keyed once per list (the session's
   // changes give a new list).
-  const targets = useMemo(
-    () => allEntities.filter((e) => e.typeId === targetTypeId).map((e) => ({ entity: e, key: titleKey(e.title) })),
+  const keyedTargets = useMemo<KeyedTarget[]>(
+    () => allEntities.filter((e) => e.typeId === targetTypeId).map((e) => ({ id: e.id, title: e.title, entity: e, ...titleKey(e.title) })),
     [allEntities, targetTypeId],
   );
   const typed = query.trim();
+  // A line break or ";" between two names makes the text a list: the lead
+  // row becomes "Add N names…", reviewed before anything is created.
+  const listNames = useMemo(() => (isNameList(query) ? parseNameList(query) : null), [query]);
   // Matched as Batch entry matches (`utils/titleMatch.ts`): accents and case
   // folded, words in any order, the exact title first. Empty: every one.
-  const matched = useMemo(() => (typed ? rankByTitle(typed, targets, (t) => t.key) : targets), [typed, targets]);
+  const matched = useMemo(() => (listNames ? [] : typed ? rankByTitle(typed, keyedTargets, (t) => t) : keyedTargets), [listNames, typed, keyedTargets]);
   const candidates = useMemo(() => matched.filter((t) => !entityIds.includes(t.entity.id)).map((t) => t.entity), [matched, entityIds]);
   // A second line per candidate: its card line, and where several share a
   // title, what tells them apart. Read only while the picker is open.
@@ -136,6 +145,48 @@ export function RelationshipFieldEditor({
     ]);
     add(id);
   };
+
+  /* "Add several" committed: the existing entities and the new title-only
+     ones join the field in list order, as ONE undo (`addNamesAtom`) with one
+     Beacon line. The focus returns to the field's add control. */
+  const addSeveral = (items: ({ id: string } | { create: string })[]) => {
+    const { ids, created, ref } = addNames({ corpus, typeId: targetTypeId, items, editor: editorId, fromEntityId: focusedId });
+    onChange([...entityIds, ...ids]);
+    const made = created.length;
+    setNotifications((prev) => [
+      {
+        id: `n-add-several-${Date.now()}`,
+        kind: "success",
+        title: `Added ${ids.length} to ${fieldTitle}${made ? `; ${made} created` : ""}.`,
+        detail: made
+          ? `Undo takes them out of ${fieldTitle} and removes the ${made} created, until one of those is edited, linked, published or deleted.`
+          : `Undo takes them out of ${fieldTitle}.`,
+        time: Date.now(),
+        read: false,
+        action: { label: "Undo", kind: "undo" as const, ref },
+      },
+      ...prev,
+    ]);
+    setReview(null);
+    setQuery("");
+    setAdding(false);
+    returnFocus.current = true;
+  };
+
+  /* The Undo of an "Add several" from this editor: the field lets go of
+     everything that add put in it. Read once per request. */
+  const unlinkRequest = useAtomValue(fieldUnlinkRequestAtom);
+  const handledUnlink = useRef(unlinkRequest?.nonce ?? 0);
+  const latest = useRef({ entityIds, onChange });
+  latest.current = { entityIds, onChange };
+  useEffect(() => {
+    if (!unlinkRequest || handledUnlink.current === unlinkRequest.nonce) return;
+    handledUnlink.current = unlinkRequest.nonce;
+    if (unlinkRequest.editor !== editorId) return;
+    const gone = new Set(unlinkRequest.ids);
+    const { entityIds: ids, onChange: change } = latest.current;
+    if (ids.some((id) => gone.has(id))) change(ids.filter((id) => !gone.has(id)));
+  }, [unlinkRequest, editorId]);
 
   const add = (id: string) => {
     onChange([...entityIds, id]);
@@ -255,7 +306,22 @@ export function RelationshipFieldEditor({
       </div>
 
       {/* Add an entity to the connection */}
-      {adding ? (
+      {adding && review ? (
+        <div data-part="picker" className="border border-border rounded-md overflow-hidden">
+          <NameReviewList
+            names={review}
+            targets={keyedTargets}
+            connectedIds={entityIds}
+            typeId={targetTypeId}
+            typeName={entityHeader}
+            fieldTitle={fieldTitle}
+            corpus={corpus}
+            language={lang}
+            onBack={() => setReview(null)}
+            onCommit={addSeveral}
+          />
+        </div>
+      ) : adding ? (
         <div data-part="picker" className="border border-border rounded-md overflow-hidden">
           <div className="relative">
             <input
@@ -265,7 +331,23 @@ export function RelationshipFieldEditor({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onPaste={(e) => {
+                // An input drops line breaks: a pasted list keeps its names
+                // apart as "; ".
+                const text = e.clipboardData.getData("text");
+                if (!/[\r\n]/.test(text)) return;
+                e.preventDefault();
+                const el = e.currentTarget;
+                const at = el.selectionStart ?? query.length;
+                const to = el.selectionEnd ?? at;
+                setQuery(query.slice(0, at) + flattenPastedList(text) + query.slice(to));
+              }}
               onKeyDown={(e) => {
+                if (e.key === "Enter" && listNames) {
+                  e.preventDefault();
+                  setReview(listNames);
+                  return;
+                }
                 if (e.key !== "Escape") return;
                 // The picker's own Escape: clear what is typed, then close the
                 // picker. Claimed, so a dialog holding the form stays open.
@@ -285,7 +367,17 @@ export function RelationshipFieldEditor({
             <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none" />
           </div>
           <div className="max-h-[11.25rem] overflow-auto">
-            {candidates.length === 0 && !typed ? (
+            {listNames ? (
+              <button
+                type="button"
+                data-part="add-several"
+                onClick={() => setReview(listNames)}
+                className="flex items-center gap-2 w-full px-3 py-2 text-start text-xs font-medium text-ink hover:bg-warm transition-colors"
+              >
+                <ListPlus size={13} className="shrink-0 text-ink-tertiary" aria-hidden />
+                Add {listNames.length} names…
+              </button>
+            ) : candidates.length === 0 && !typed ? (
               <div className="px-3 py-2 text-xs text-ink-tertiary">No matching entities.</div>
             ) : (
               candidates.map((e) => {
@@ -308,7 +400,7 @@ export function RelationshipFieldEditor({
                 );
               })
             )}
-            {typed && (
+            {typed && !listNames && (
               <button
                 type="button"
                 data-part="create"

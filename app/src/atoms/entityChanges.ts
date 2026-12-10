@@ -33,7 +33,7 @@ import type { Language } from "./language";
 import { templateMirror } from "../data/templates/mirror";
 import { generatedId } from "../utils/templateProjection";
 import type { MetadataField } from "../data/metadata";
-import { connectionsOf, dropUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp } from "../utils/undoStack";
+import { connectionsOf, dropUndo, nameAddUndo, pushUndo, undoConflicts, undoOpOf, type UndoOp } from "../utils/undoStack";
 
 /** The session's changes to the library — see `data/entityChanges.ts` for the
  *  shape and why it is kept apart from the corpora.
@@ -161,6 +161,7 @@ export const undoAtom = atom(null, (get, set, ref: string): boolean => {
         : prev,
     );
     set(draftUnlinkRequestAtom, { ids: op.ids, nonce: ++unlinkNonce });
+    if (op.fieldLinks) set(fieldUnlinkRequestAtom, { ...op.fieldLinks, nonce: ++unlinkNonce });
     set(draftSavedChildrenAtom, (prev) =>
       Object.fromEntries(Object.entries(prev).map(([k, list]) => [k, list.filter((c) => !gone.has(c.id))])),
     );
@@ -642,6 +643,11 @@ export const draftOriginPaneAtom = atom<"left" | "right">("left");
  *  value read once per form, as `draftLinkRequestAtom`. */
 export const draftUnlinkRequestAtom = atom<{ ids: string[]; nonce: number } | null>(null);
 
+/** An Undo took back what one relationship field editor added in one step
+ *  (`fieldLinks`): that editor, if still mounted, lets go of `ids`. A value
+ *  the editor reads once, as `draftUnlinkRequestAtom`. */
+export const fieldUnlinkRequestAtom = atom<{ editor: string; ids: string[]; nonce: number } | null>(null);
+
 /** A child draft ended: the parent's field takes the focus and, when the
  *  child was saved, the new entity. A value the parent's form reads once
  *  (as `fillRequestAtom`), never a callback. */
@@ -1055,6 +1061,48 @@ export const createEntityAtom = atom(
     const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
     set(pushUndoAtom, { ref, kind: "uncreate", corpus, ids: [id] });
     return { id, ref };
+  },
+);
+
+/** The relationship picker's "Add several": the names to create become
+ *  title-only entities of `typeId`, as one run (intake `batch`, so they
+ *  share it; Incomplete where the template requires values, which is
+ *  derived), and the whole add (those and the existing entities the field
+ *  takes) is ONE undo. Returns the ids in the field's order and the ref. */
+export const addNamesAtom = atom(
+  null,
+  (
+    get,
+    set,
+    {
+      corpus,
+      typeId,
+      items,
+      editor,
+      fromEntityId,
+    }: {
+      corpus: Corpus;
+      typeId: string;
+      /** In order: an existing entity to link, or a title to create. */
+      items: ({ id: string } | { create: string })[];
+      /** The field editor's id (`fieldLinks`). */
+      editor: string;
+      fromEntityId: string;
+    },
+  ): { ids: string[]; created: string[]; ref: string } => {
+    const titles = items.filter((x): x is { create: string } => "create" in x);
+    const batch = { id: newBatchId(), size: titles.length };
+    const created: string[] = [];
+    const ids = items.map((x) => {
+      if ("id" in x) return x.id;
+      const { id } = set(createEntityAtom, { corpus, typeId, title: x.create, source: { kind: "reference", fromEntityId }, batch });
+      created.push(id);
+      return id;
+    });
+    undoSeq += 1;
+    const ref = `undo-${Date.now().toString(36)}-${undoSeq}`;
+    set(pushUndoAtom, nameAddUndo({ ref, corpus, created, linked: ids, editor, baseline: get(overlayValueAtom)[corpus].patched }));
+    return { ids, created, ref };
   },
 );
 

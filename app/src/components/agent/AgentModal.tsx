@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, Fragment, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { X, ChevronDown, ChevronRight, Plus, Search, Bell, ArrowUp } from "lucide-react";
+import { searchTitles } from "../../utils/titleMatch";
 import { UwaziLoader } from "../shared/UwaziLoader";
 import { EntityPill } from "../shared/EntityPill";
 import { SectionLabel } from "../shared/SectionLabel";
@@ -630,7 +631,7 @@ function AddMenu({
   if (mode === "entity" || mode === "file") {
     const isEntity = mode === "entity";
     const items = isEntity
-      ? entities.filter((e) => e.title.toLowerCase().includes(q.toLowerCase())).slice(0, 40)
+      ? searchTitles(q, entities, (e) => e.title).slice(0, 40)
       : files.filter((f) => f.name.toLowerCase().includes(q.toLowerCase())).slice(0, 40);
     return (
       <div data-component="AddMenu" data-state={mode} className="w-64">

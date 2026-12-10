@@ -9,6 +9,7 @@ import { entityCorpusOf, getEntity, type Entity } from "../../data/entities";
 import { chainGraphFor, pathSkipFor } from "../../data/chainFacets";
 import type { ChainGraph, GraphEdge } from "../../utils/chainTraversal";
 import { commonNeighbours, edgesBetween, shortestPaths } from "../../utils/pathFinding";
+import { searchTitles } from "../../utils/titleMatch";
 import { Modal } from "../shared/Modal";
 import { ModalList, ModalListRow, ModalSearchRow, ModalStatus } from "../shared/ModalParts";
 import { EntityPill } from "../shared/EntityPill";
@@ -79,8 +80,7 @@ export function ConnectToModal({ onClose }: { onClose: () => void }) {
 
   const { entities } = useMemo(() => entityCorpusPool(fromId, mock), [fromId, mock]);
   const { candidates, total } = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const pool = entities.filter((e) => e.id !== fromId && (q ? e.title.toLowerCase().includes(q) : true));
+    const pool = searchTitles(query, entities, (e) => e.title).filter((e) => e.id !== fromId);
     return { candidates: pool.slice(0, LIMIT), total: pool.length };
   }, [entities, fromId, query]);
 

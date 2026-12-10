@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAtomValue } from "jotai";
 import { ArrowLeft, Ban } from "lucide-react";
+import { searchTitles } from "../../utils/titleMatch";
 import { cejilReadyAtom, entityCorpusPool } from "../../atoms/dataSource";
 import { entitiesAtom } from "../../atoms/entities";
 import { languageAtom, type Language } from "../../atoms/language";
@@ -125,11 +126,9 @@ export function CopyFromPicker({
 
   const { candidates, total } = useMemo(() => {
     if (targetHasNoFields) return { candidates: [], total: 0 };
-    const q = query.trim().toLowerCase();
-    const pool = entities
+    const pool = searchTitles(query, entities, (e) => e.title)
       .filter((e) => e.id !== target.id)
-      .filter((e) => (scope === "type" ? e.typeId === target.typeId : true))
-      .filter((e) => (q ? e.title.toLowerCase().includes(q) : true));
+      .filter((e) => (scope === "type" ? e.typeId === target.typeId : true));
     return {
       // Scoring builds a profile per candidate, so only the listed slice is
       // scored — but the FULL count comes back with it, because a list silently

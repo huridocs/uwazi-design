@@ -120,3 +120,103 @@ export function homonymText(note: HomonymNote | undefined): string {
   const text = [note.detail, note.created && `created ${note.created}`].filter(Boolean).join(", ");
   return note.ordinal ? (text ? `${text} (${note.ordinal})` : `(${note.ordinal})`) : text;
 }
+
+/* ── One title against a template's entities ───────────────────────────── */
+
+/** What a typed title names among a template's entities, as Batch entry's
+ *  relationship cells and the picker's "Add several" resolve it:
+ *  - `existing`: exactly one entity has the title (folded);
+ *  - `twins`: several have it, and the reader chooses (never in silence);
+ *  - `close`: none has it, but titles match it (`titleMatch`), best first;
+ *  - `new`: nothing matches; `near` is an edit-distance suggestion. */
+export type TitleResolution<T extends { id: string; title: string }> =
+  | { kind: "existing"; text: string; target: T }
+  | { kind: "twins"; text: string; twins: T[] }
+  | { kind: "close"; text: string; close: T[] }
+  | { kind: "new"; text: string; near?: string };
+
+export function resolveTitle<T extends { id: string; title: string } & TitleKey>(
+  text: string,
+  targets: readonly T[],
+  /** The targets with exactly this folded title, when the caller has them
+   *  indexed (an import checks thousands of cells). */
+  exact?: readonly T[],
+  suggest = true,
+): TitleResolution<T> {
+  const key = titleKey(text);
+  const same = exact ?? targets.filter((t) => t.fold === key.fold);
+  if (same.length === 1) return { kind: "existing", text, target: same[0] };
+  if (same.length > 1) return { kind: "twins", text, twins: [...same] };
+  const close = rankByTitle(key, targets, (t) => t);
+  if (close.length) return { kind: "close", text, close };
+  const near = suggest ? nearLabels(targets.map((t) => ({ label: t.title, fold: t.fold })), text)[0] : undefined;
+  return near ? { kind: "new", text, near } : { kind: "new", text };
+}
+
+/* The wording both surfaces print, so a reader meets the same sentence in
+   the grid and in the picker. `target` is the template's name ("Person"). */
+
+/** "2 Person are titled “María Elena Almeida”: choose one." */
+export const twinsMessage = (count: number, target: string, text: string) => `${count.toLocaleString()} ${target} are titled “${text}”: choose one.`;
+/** "“Almeida” is part of one Person's title. Use it, or create a new one." */
+export const closeMessage = (count: number, target: string, text: string) =>
+  count === 1 ? `“${text}” is part of one ${target}'s title. Use it, or create a new one.` : `“${text}” matches ${count.toLocaleString()} ${target}: choose one.`;
+/** "Use the Person: Ecuador · Petitioner", "Use the Person created 2026-11-30". */
+export function twinLabel(target: string, note: HomonymNote | undefined): string {
+  const text = homonymText(note);
+  return `Use the ${target}${!text ? "" : note?.detail ? `: ${text}` : ` ${text}`}`;
+}
+/** "Use “María Elena Almeida”". */
+export const useLabel = (title: string) => `Use “${title}”`;
+/** "Create “Almeida” as a new Person". */
+export const asNewLabel = (text: string, target: string) => `Create “${text}” as a new ${target}`;
+
+/* ── A pasted or typed list of names ───────────────────────────────────── */
+
+/** The separators of a list of names: a line break or ";". */
+export const NAME_LIST_SEPARATOR = /\r?\n|\r|;/;
+
+/** The names in a typed or pasted list, in order: split on line breaks and
+ *  ";", trimmed, list bullets and numbers dropped ("- ", "• ", "3. ", "3) "),
+ *  inner spaces collapsed, and names that fold to the same title kept once
+ *  (the first spelling wins). */
+export function parseNameList(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of text.split(NAME_LIST_SEPARATOR)) {
+    const name = raw
+      .replace(/^\s*(?:[-*•·–—]|\d+[.)])\s+/u, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const fold = foldLabel(name);
+    if (!fold || seen.has(fold)) continue;
+    seen.add(fold);
+    out.push(name);
+  }
+  return out;
+}
+
+/** Text that holds a list: a separator and at least two different names.
+ *  "María;" is one name, searched as one. */
+export const isNameList = (text: string) => NAME_LIST_SEPARATOR.test(text) && parseNameList(text).length > 1;
+
+/** Pasted text for a one-line search box: its line breaks become "; ", so
+ *  the list survives (an `<input>` drops line breaks). */
+export const flattenPastedList = (text: string) => text.replace(/\s*(?:\r?\n|\r)+\s*/g, "; ").replace(/^;\s*|;\s*$/g, "");
+
+/* ── Search boxes ──────────────────────────────────────────────────────── */
+
+// A title's key, kept: a search box ranks the whole collection on every
+// keystroke, and titles repeat across renders.
+const keyCache = new Map<string, TitleKey>();
+const cachedKey = (title: string) => {
+  let k = keyCache.get(title);
+  if (!k) keyCache.set(title, (k = titleKey(title)));
+  return k;
+};
+
+/** A search box over titles: every item while the query is empty, else the
+ *  items the query matches (`titleMatch`), best first. */
+export function searchTitles<T>(query: string, items: readonly T[], titleOf: (item: T) => string): T[] {
+  return query.trim() ? rankByTitle(query, items, (x) => cachedKey(titleOf(x))) : [...items];
+}
