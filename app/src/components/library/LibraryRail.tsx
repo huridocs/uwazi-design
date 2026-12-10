@@ -24,7 +24,7 @@ import { useLibraryPane, type LibraryPaneSide, type SplitPanelSlot } from "./lib
 export const RAIL_RESERVE = "2.75rem";
 
 /** The anchored panel's width, the same for every panel: the drawer's default
- *  (460px), so the record preview's footer keeps "View entity" on one line. */
+ *  (460px), so the record preview's footer keeps "Open entity" on one line. */
 const PANEL_REM = 29;
 /** A panel sized to its content starts this tall, so a body that fills in
  *  after it opens (a preview's files, a list's rows) grows it less. */

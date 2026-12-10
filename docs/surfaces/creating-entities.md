@@ -48,7 +48,7 @@ Part 5 (the Create menu, the modal and the grid).
   create", opens two groups: New entity (the button's template, the other recents, three rows at
   most, then "All templates…") and Many at once (Batch entry, Upload files, Import spreadsheet
   for admins). While a batch draft waits, "Resume batch entry" ("14 rows, 3 files") is the last
-  row, and Batch entry opens that draft too. There is no Upload or
+  row and Batch entry is left out, since it would open that same draft. There is no Upload or
   Import CSV button on the bar and no single-key shortcut. Phones: the Actions sheet has a
   "Create" group (New <template>, Another template…, Upload files, and "Resume upload" for a
   list-sheet draft) and one line saying Batch entry

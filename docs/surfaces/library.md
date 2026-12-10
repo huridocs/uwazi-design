@@ -194,7 +194,7 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     is in neither pane (`paneHoldsEvent`, `components/library/libraryPane.tsx`). Each pane has
     its own Shift-range order (`SelectionOrderHost`). A rail panel's focus trap holds Tab only
     while the focus is in its pane (`data-trap-scope`).
-  - Every open-entity path (card or row, the preview's "View entity", a passage hit, Network,
+  - Every open-entity path (card or row, the preview's "Open entity", a passage hit, Network,
     Map, Adv. Search) goes through `openEntityAtom`, which in Split opens the entity view in
     the pane it was called from (`libraryPaneEntityOpenAtom`, per pane) instead of the
     full-window view. The other pane, the rail, the strip and the divider stay as they are;
@@ -210,7 +210,7 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     belongs to the panel that holds the focus, even when the other pane's is the top layer.
     Synced, it clears the rail by `SPLIT_RAIL_RESERVE`.
   - A pane's preview never moves the pane's focus: it shows Metadata and Relationships, and
-    "View entity" for the rest; a draft is the exception. A passage hit opens the pane's
+    "Open entity" for the rest; a draft is the exception. A passage hit opens the pane's
     entity view at its page. `libraryEntitiesAtom` and `networkGraphAtom` are cached by input,
     so both panes share one array and one graph.
   - Sync filters on: one time strip under both panes and one rail centred on the divider
@@ -478,7 +478,10 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   facets, NOT of one) is one node. A facet's counts skip the whole node it sits in, so inside a
   group they show what a tick would add or remove. Value facets and ranges have a Match mode
   (any / all / none / missing, `libraryFacetMatchAtom`); `none` and `missing` keep only records
-  whose template carries the property. Several facets are counted in one pass with
+  whose template carries the property. The Content card's Contains group has the same Match
+  row with any / all (no none or missing). Facet counts are locale-formatted (`4,398`) in the
+  count role. The drawer's Active filters block has no Clear of its own (the footer's Clear is
+  the one): with nothing active it is only its header row, disabled, at a fixed height. Several facets are counted in one pass with
   `forEachFacetBase`, not one `matchesAll` pass each.
 - Search history: `atoms/savedViews.ts`, recorded on settle (1.2s, Enter, blur) with the filter
   state it ran under (`LibrarySnapshot`), per collection, last 20, in sessionStorage. The search

@@ -1540,7 +1540,7 @@ export function LibraryView() {
           // A phone opens the entity in the Library's sheet (the drawer's
           // preview, below) over the list you are reading: Edit opens its form
           // there, and a connected entity stacks on top (MobileOverlayStack).
-          // "View entity" is the route to the full view.
+          // "Open entity" is the route to the full view.
           focusForPreview(id);
           setSelectedId(id);
         } else {
@@ -1898,6 +1898,8 @@ export function LibraryView() {
             onClick={() => setPhoneActionsOpen(true)}
             aria-haspopup="dialog"
             aria-expanded={phoneActionsOpen}
+            // Its box meets the gutter, as the desktop footer's first action.
+            data-gutter-align="box"
             className={`touch-target sm:hidden shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium ${BAR_LEAD} rounded-md cursor-pointer`}
           >
             <MoreHorizontal size={13} className="text-ink-tertiary" aria-hidden /> Actions

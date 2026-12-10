@@ -372,8 +372,8 @@ export function FacetSection({
                     {label(id)}
                   </span>
                   {renderBadge && <span className="flex-1 min-w-0 flex items-center">{renderBadge(id)}</span>}
-                  <span className={`text-meta tabular-nums shrink-0 ${zero ? "text-ink-muted" : "text-ink-tertiary"}`}>
-                    {renderCount ? renderCount(id, count) : count}
+                  <span className={`text-xs tabular-nums shrink-0 ${zero ? "text-ink-muted" : "text-ink-tertiary"}`}>
+                    {renderCount ? renderCount(id, count) : count.toLocaleString()}
                   </span>
                 </label>
               </Fragment>
@@ -415,8 +415,8 @@ export function FacetSection({
               <span className="text-xs italic text-ink-tertiary truncate flex-1">
                 {noLabelText}
               </span>
-              <span className="text-meta text-ink-tertiary tabular-nums shrink-0">
-                {noLabelEntry[1]}
+              <span className="text-xs text-ink-tertiary tabular-nums shrink-0">
+                {noLabelEntry[1].toLocaleString()}
               </span>
             </label>
           )}

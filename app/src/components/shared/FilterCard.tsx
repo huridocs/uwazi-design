@@ -151,9 +151,9 @@ export function FilterOption({
       </span>
       <span
         data-part="count"
-        className={`shrink-0 text-tab font-semibold tabular-nums ${count === 0 ? "text-ink-muted" : "text-ink-secondary"}`}
+        className={`shrink-0 text-xs tabular-nums ${count === 0 ? "text-ink-muted" : "text-ink-tertiary"}`}
       >
-        {count}
+        {count.toLocaleString()}
       </span>
     </label>
   );

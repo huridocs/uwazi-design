@@ -973,6 +973,10 @@ function BatchGrid({
       }`
     : "";
   const lastLabel = history.length ? lowerFirst(history[history.length - 1].label) : "";
+  // Rows typed into a draft that started from files or an import: the
+  // subtitle names them too, so "from 2 dropped files" never covers them.
+  const typedRows = draft.rows.filter((r) => r.origin === "typed" && !r.related && hasContent(r)).length;
+  const andTyped = typedRows ? ` and ${plural(typedRows, "typed row")}` : "";
   const subtitle = restoring
     ? "restoring the draft"
     : view === "map"
@@ -982,9 +986,9 @@ function BatchGrid({
           ? `${plural(totals.fix, "row")} left to fix`
           : `${plural(filled, "row")} not created`
         : draft.source.kind === "files"
-          ? `from ${plural(draft.source.files ?? 0, "dropped file")}`
+          ? `from ${plural(draft.source.files ?? 0, "dropped file")}${andTyped}`
           : draft.source.kind === "import"
-            ? `from ${draft.source.name ?? "an import"}`
+            ? `from ${draft.source.name ?? "an import"}${andTyped}`
             : "one row per new entity; type, paste or drop files";
   const focusN = focusRow ? numberOf(focusRow.key, focusRow.typeId) : 0;
   const dragRowN = drag?.row ? numberOf(drag.row) : 0;
@@ -1271,7 +1275,10 @@ Nothing is created until you press Create; values to fix can be corrected in the
                               {c.required ? "*" : ""}
                             </span>
                             {(c.kind === "field" || c.kind === "relation") && (
-                              <label className="ms-auto inline-flex items-center gap-1 text-meta font-normal text-ink-tertiary whitespace-nowrap cursor-pointer">
+                              <label
+                                title={`One ${c.label} for every row on this tab: type it in the first row`}
+                                className="ms-auto inline-flex items-center gap-1 text-meta font-normal text-ink-tertiary whitespace-nowrap cursor-pointer"
+                              >
                                 <input
                                   type="checkbox"
                                   checked={lockedOf(draft.active).includes(c.id)}
@@ -1467,7 +1474,9 @@ Nothing is created until you press Create; values to fix can be corrected in the
           ) : notice ? (
             <span className="min-w-0 truncate text-ink">{notice.text}</span>
           ) : (
-            <span className="text-ink-tertiary">{filled ? "" : "Type in the grid, paste rows copied from a spreadsheet, or drop files: one row per file."}</span>
+            // The subtitle says how to fill the grid and the row under it the
+            // keys; this line stays empty until there is something to say.
+            <span aria-hidden />
           )}
         </div>
       )}

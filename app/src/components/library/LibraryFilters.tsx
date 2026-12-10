@@ -48,7 +48,6 @@ import {
   librarySearchScopeAtom,
   librarySearchMatchAtom,
 } from "../../atoms/library";
-import { MatchModeToggle } from "../shared/MatchModeToggle";
 import { cejilSettings } from "../../data/cejil/settings";
 import {
   entityCountries,
@@ -1126,10 +1125,22 @@ function ContentCard({
         <h3 data-part="group-title" className="text-meta font-medium text-ink-tertiary">
           {CONTENT_GROUP_LABEL[g]}
         </h3>
-        {g === "contains" && rowsOf(g).length > 1 && (
-          <MatchModeToggle mode={mode} onChange={onModeChange} groupLabel="Match mode for Contains" />
-        )}
       </div>
+      {/* The same Match switch as every facet, in the same words: "any" is
+          OR, "all" is AND. */}
+      {g === "contains" && rowsOf(g).length > 1 && (
+        <SegmentRow
+          component="FacetMatchRow"
+          caption="Match"
+          groupLabel="Match mode for Contains"
+          options={[
+            { value: "OR" as const, label: "any" },
+            { value: "AND" as const, label: "all" },
+          ]}
+          value={mode}
+          onChange={onModeChange}
+        />
+      )}
       {rowsOf(g).map((row) => (
         <FacetRow
           key={row.id}
@@ -1263,7 +1274,7 @@ function FacetRow({
           )}
         </span>
       )}
-      <Checkbox checked={checked} onChange={onToggle} ariaLabel={`${label}, ${count}`} unavailable={unavailable} />
+      <Checkbox checked={checked} onChange={onToggle} ariaLabel={`${label}, ${count.toLocaleString()}`} unavailable={unavailable} />
       <span className="flex-1 min-w-0 flex items-center gap-1.5 ms-2.5">
         {Icon && <Icon size={13} className="text-ink-tertiary shrink-0" />}
         <span className="min-w-0 flex flex-col">
@@ -1271,8 +1282,10 @@ function FacetRow({
           {hint && <span data-part="hint" className="text-meta text-ink-tertiary leading-snug">{hint}</span>}
         </span>
       </span>
-      <span data-part="count" className={`shrink-0 text-tab tabular-nums font-semibold ${count === 0 ? "text-ink-muted" : bold ? "text-ink" : "text-ink-secondary"}`}>
-        {count}
+      {/* The count role (a count cell): lighter than the label, as the
+          masthead's total, with the locale's separators. */}
+      <span data-part="count" className={`shrink-0 text-xs tabular-nums ${count === 0 ? "text-ink-muted" : "text-ink-tertiary"}`}>
+        {count.toLocaleString()}
       </span>
     </label>
   );
@@ -1786,7 +1799,7 @@ function DateRangeCard({
                 }`}
               >
                 <span className="truncate">{p.label}</span>
-                <span className="shrink-0 text-tab font-semibold tabular-nums text-ink-tertiary">
+                <span className="shrink-0 text-xs tabular-nums text-ink-tertiary">
                   {p.count.toLocaleString()}
                 </span>
               </button>

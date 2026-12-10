@@ -377,7 +377,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
     noWidow(bindSentences(intro))
   ) : ready ? (
     <>
-      {plural(total, "record")}
+      {plural(total, "entity", "entities")}
       {datesFocus ? (
         <span title={summary.extent ? `All dates: ${spanWords(summary.extent.min, summary.extent.max)}` : undefined}>
           , most of them from {windowWords(datesFocus.min, datesFocus.max)}
@@ -425,7 +425,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
           : `Dated records run ${rangePhrase(summary.extent.min, summary.extent.max)}.` +
               (total - dated.length > 0 ? ` ${plural(total - dated.length, "record has", "records have")} no date.` : ""),
       );
-  const whereCopy = bindSentences(`${pct(summary.located, total)} of the ${plural(total, "record")} in the collection.`);
+  const whereCopy = bindSentences(`${pct(summary.located, total)} of the ${plural(total, "entity", "entities")} in the collection.`);
   const firstCommunity = network?.communities[0];
   const connectsCopy =
     network && firstCommunity
@@ -563,7 +563,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
               {(showContains || summary.quoted > 0) && (
                 <div className="grid content-start gap-8 min-w-0">
                   {showContains && (
-                    <Group title="Contains" note={`of ${plural(total, "record")}`}>
+                    <Group title="Contains" note={`of ${plural(total, "entity", "entities")}`}>
                       <BarList
                         label="Records by what they contain"
                         scaleTo={total}
@@ -578,7 +578,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                     </Group>
                   )}
                   {summary.quoted > 0 && (
-                    <Group title="Passages" note={`of ${plural(total, "record")}`}>
+                    <Group title="Passages" note={`of ${plural(total, "entity", "entities")}`}>
                       <BarList
                         label="Records with quoted passages"
                         scaleTo={total}
@@ -597,7 +597,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                 </div>
               )}
               {showLanguages && (
-                <Group title="Language" note={`of ${plural(total, "record")}`}>
+                <Group title="Language" note={`of ${plural(total, "entity", "entities")}`}>
                   <BarList
                     label="Records by the language of their content"
                     scaleTo={total}
@@ -869,7 +869,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                       graph={graph}
                       placement={network.placement}
                       colorOf={(id) => typeOf(id).color}
-                      label={`Open the Network: ${plural(total, "record")} in ${plural(network.communities.length, "community", "communities")}`}
+                      label={`Open the Network: ${plural(total, "entity", "entities")} in ${plural(network.communities.length, "community", "communities")}`}
                       onOpen={() => setView("network")}
                       height={HERO_NETWORK_H}
                     />

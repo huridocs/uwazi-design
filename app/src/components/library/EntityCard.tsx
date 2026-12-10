@@ -301,9 +301,12 @@ export const EntityCard = memo(function EntityCard({
         e.stopPropagation();
         onView(entity.id);
       }}
-      className="shrink-0 inline-flex items-center px-2.5 h-6 text-meta font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors cursor-pointer"
+      className="shrink-0 inline-flex items-center px-2.5 h-6 text-meta font-medium text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-md transition-colors cursor-pointer whitespace-pre"
     >
-      Open
+      {/* "Open entity", as every open-entity commit; a narrow card's footer
+          (two phone columns) shows "Open" and keeps the word for screen
+          readers. A List row has no such container and always shows both. */}
+      Open<span className="@max-[15rem]/foot:sr-only"> entity</span>
     </button>
   );
 
@@ -686,7 +689,7 @@ export const EntityCard = memo(function EntityCard({
           at the bottom in the no-subgrid fallback. */}
       <div
         data-part="footer"
-        className={`relative min-w-0 ${textCol} self-end flex items-center justify-between gap-2 pt-1`}
+        className={`@container/foot relative min-w-0 ${textCol} self-end flex items-center justify-between gap-2 pt-1`}
       >
         {/* `min-w-0` on this flex item too, or a long template name pushes the
             count and Open past the card's edge instead of truncating. */}

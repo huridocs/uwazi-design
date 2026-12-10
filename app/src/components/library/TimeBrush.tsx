@@ -574,8 +574,8 @@ export function TimeBrush({ entities }: { entities: Entity[] }) {
           return (
             <span
               key={b.key}
-              className="absolute top-0 text-meta leading-none tabular-nums whitespace-nowrap"
-              style={{ left: `${p}%`, transform: shift, color: "var(--text-muted)" }}
+              className="absolute top-0 text-meta leading-none tabular-nums whitespace-nowrap text-ink-tertiary"
+              style={{ left: `${p}%`, transform: shift }}
             >
               {tickLabel(b)}
             </span>

@@ -14,7 +14,7 @@ import { useLibraryPane } from "./libraryPane";
  *  {@link focusEntityForPreviewAtom}) and renders the shared entity detail body
  *  — the same main-tab navigation (Document / Metadata / Relationships / Files)
  *  as the full entity view, with the drawer-flavoured body for each tab, which
- *  the connection overlay renders too. "View entity" navigates into the
+ *  the connection overlay renders too. "Open entity" navigates into the
  *  full-screen entity (in Split, into the pane's); Close returns the drawer to
  *  Filters. */
 export function EntityDrawerPreview({ entityId, closeLabel = "Back to filters" }: { entityId: string; closeLabel?: string }) {
@@ -24,7 +24,7 @@ export function EntityDrawerPreview({ entityId, closeLabel = "Back to filters" }
   const stackDepth = useAtomValue(overlayStackBase).length;
   const closeAll = useSetAtom(closeAllOverlaysAtom);
   /* In a Split pane the preview takes the slide-over's flavour: Metadata and
-     Relationships, and "View entity" for the rest, which opens the entity view
+     Relationships, and "Open entity" for the rest, which opens the entity view
      in this pane. The preview leaves the pane's focus to that view. A new
      record (Create entity) is the exception: it is only a form, and the form
      waits for the focus. So is a preview asked to open on its form (the List's
@@ -57,7 +57,7 @@ export function EntityDrawerPreview({ entityId, closeLabel = "Back to filters" }
       onClose={close}
       closeLabel={closeLabel}
       onOpen={() => openEntity(entityId)}
-      openLabel="View entity"
+      openLabel="Open entity"
       overlay={<EntityPreviewSlideOver />}
       covered={{ on: stackDepth > 0, onBack: closeAll }}
     />

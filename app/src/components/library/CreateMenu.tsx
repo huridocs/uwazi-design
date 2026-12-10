@@ -178,11 +178,15 @@ export function CreateMenu({
             <p id="create-menu-many" className="px-2.5 pt-1.5 pb-1">
               <SectionLabel as="span">Many at once</SectionLabel>
             </p>
-            <button type="button" role="menuitem" data-part="batch" aria-label="Batch entry, type or paste rows" onClick={() => pick(onBatch)} className={ITEM}>
-              {slot(<Rows3 size={13} />)}
-              Batch entry
-              {hintText("type or paste rows")}
-            </button>
+            {/* While a draft waits, Batch entry would open that draft: Resume,
+                below, is the one item for it. */}
+            {!resume && (
+              <button type="button" role="menuitem" data-part="batch" aria-label="Batch entry, type or paste rows" onClick={() => pick(onBatch)} className={ITEM}>
+                {slot(<Rows3 size={13} />)}
+                Batch entry
+                {hintText("type or paste rows")}
+              </button>
+            )}
             <button type="button" role="menuitem" data-part="upload" aria-label="Upload files, one entity per file" onClick={() => pick(onUpload)} className={ITEM}>
               {slot(<Upload size={13} />)}
               Upload files
