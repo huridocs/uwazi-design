@@ -106,9 +106,18 @@ export function missingFrom(
   title: string,
   fieldsByLang: Partial<Record<Language, AnyMetadataField[]>>,
 ): string[] {
+  return missingPropsFrom(template, title, fieldsByLang).map((p) => p.label);
+}
+
+/** The same, as the properties' names and labels (Title is `title`). */
+function missingPropsFrom(
+  template: TemplateDef | undefined,
+  title: string,
+  fieldsByLang: Partial<Record<Language, AnyMetadataField[]>>,
+): { name: string; label: string }[] {
   const names = requiredNames(template);
-  const out: string[] = [];
-  if (!title.trim()) out.push(template?.commonProperties.find((p) => p.name === TITLE)?.label || "Title");
+  const out: { name: string; label: string }[] = [];
+  if (!title.trim()) out.push({ name: TITLE, label: template?.commonProperties.find((p) => p.name === TITLE)?.label || "Title" });
   if (names.size === 1) return out;
   const lists = Object.values(fieldsByLang).filter((l): l is AnyMetadataField[] => !!l);
   for (const p of template?.properties ?? []) {
@@ -116,7 +125,7 @@ export function missingFrom(
     const filled = lists.some((l) =>
       l.some((f) => (f.id === p.name || (f.type === "relationship" && f.keyAliases?.includes(p.name))) && hasValue(f)),
     );
-    if (!filled) out.push(p.label);
+    if (!filled) out.push({ name: p.name, label: p.label });
   }
   return out;
 }
@@ -148,6 +157,14 @@ export function missingRequired(entity: Entity): readonly string[] {
 }
 
 export const isIncomplete = (entity: Entity) => missingRequired(entity).length > 0;
+
+/** An entity's missing required properties by name (Title is `title`): the
+ *  List's columns to finish it in. Only read for an incomplete entity. */
+export function missingRequiredNames(entity: Entity): string[] {
+  if (!isIncomplete(entity)) return [];
+  const template = templatesMirror(entityCorpusOf(entity.id)).find((t) => t.id === entity.typeId);
+  return missingPropsFrom(template, entity.title, getEntityProfile(entity.id).metadata).map((p) => p.name);
+}
 
 /* ── Guard copy ─────────────────────────────────────────────────────────── */
 

@@ -309,7 +309,7 @@ export function metaColumn(col: PropertyColumn, source: DataSource): ListColumnS
             <HighlightedText text={text} query={ctx.query} fieldKey={col.name} />
           </span>
           {more > 0 ? (
-            <span data-part="more" className="shrink-0 text-meta text-ink-tertiary tabular-nums">
+            <span data-part="more" dir="ltr" className="shrink-0 text-meta text-ink-tertiary tabular-nums">
               +{more}
             </span>
           ) : null}

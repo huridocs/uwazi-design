@@ -114,7 +114,10 @@ import {
   setSelectionAnchorAtom,
   submitLibrarySearchAtom,
   toggleSelectionAtom,
+  listIncompleteColumnsAtom,
 } from "../atoms/library";
+import { missingRequiredNames } from "../utils/createRules";
+import { incompleteColumns } from "../utils/listCellEdit";
 import {
   EntitySelectBox,
   selectionIntent,
@@ -148,7 +151,7 @@ import { entityCardFields } from "../utils/entityFields";
 import { entityPropertyValues } from "../utils/propertyValues";
 import { parseDateValue } from "../utils/dateValue";
 import { MatchOrigin } from "../components/library/MatchOrigin";
-import { listColumnSpecs, buildListColumns } from "../components/library/listColumns";
+import { listColumnSpecs, buildListColumns, metaColumnId } from "../components/library/listColumns";
 import { LIBRARY_SORTS } from "../data/libraryDisplay";
 // Lazy: Leaflet and markercluster load with the map view, not with the Library.
 const LibraryMapView = lazy(() =>
@@ -1531,10 +1534,12 @@ export function LibraryView() {
         if ((isMobile || splitPane) && navigate) {
           openEntity(id);
         } else if (isMobile) {
-          // A phone opens the entity as a sheet on the stack (the connection
-          // overlay's, see MobileOverlayStack) over the list you are reading;
-          // its footer's "Open entity" is the route to the full view.
-          setOverlayEntity(id);
+          // A phone opens the entity in the Library's sheet (the drawer's
+          // preview, below) over the list you are reading: Edit opens its form
+          // there, and a connected entity stacks on top (MobileOverlayStack).
+          // "View entity" is the route to the full view.
+          focusForPreview(id);
+          setSelectedId(id);
         } else {
           // A Split pane's preview leaves the pane's focus alone: it is what
           // the pane's entity view opens on.
@@ -1550,7 +1555,6 @@ export function LibraryView() {
       guard,
       isMobile,
       openEntity,
-      setOverlayEntity,
       focusForPreview,
       setSelectedId,
       toggleSelection,
@@ -1581,7 +1585,7 @@ export function LibraryView() {
   );
   const clearNetworkSelection = useCallback(() => {
     if (isMobile) setOverlayEntity(null);
-    else guard(() => setSelectedId(null));
+    guard(() => setSelectedId(null));
   }, [isMobile, setOverlayEntity, setSelectedId, guard]);
   useTouchSelection(toggleSelection, splitPane?.root);
   useTapGuard();
@@ -1646,7 +1650,27 @@ export function LibraryView() {
     [hasQuery, fieldColumns, dataSource],
   );
   const listLabels = useMemo(() => Object.fromEntries(listSpecs.map((s) => [s.id, s.label])), [listSpecs]);
-  const tableColumns = buildListColumns(listSpecs, listColumnOn, {
+  // Finishing incomplete rows: with Status › Incomplete ticked, the desktop
+  // List adds the columns of the required properties the shown rows leave
+  // empty. They stay for as long as the value is ticked (a filled cell keeps
+  // its column, so the header does not move) and are not Display choices.
+  const finishing = wantIncomplete && viewMode === "list" && breakpoint === "desktop";
+  const [finishCols, setFinishCols] = useAtom(listIncompleteColumnsAtom);
+  const finishNames = useMemo(
+    () => (finishing ? incompleteColumns(finishCols, shown.map(missingRequiredNames), fieldColumns.map((c) => c.name)) : []),
+    [finishing, finishCols, shown, fieldColumns],
+  );
+  useEffect(() => {
+    if (!wantIncomplete) {
+      if (finishCols.length) setFinishCols([]);
+    } else if (finishing && finishNames !== finishCols) setFinishCols(finishNames);
+  }, [wantIncomplete, finishing, finishNames, finishCols, setFinishCols]);
+  const listColumnShown = useMemo(() => {
+    if (!finishNames.length) return listColumnOn;
+    const added = new Set(finishNames.map((n) => metaColumnId(n, dataSource)));
+    return (id: string) => listColumnOn(id) || added.has(id);
+  }, [finishNames, listColumnOn, dataSource]);
+  const tableColumns = buildListColumns(listSpecs, listColumnShown, {
     datesPrecise,
     query,
     language,
@@ -2375,6 +2399,7 @@ export function LibraryView() {
             total={filtered.length}
             rowOffset={(page - 1) * pageSize}
             language={language}
+            missingOf={finishing ? missingRequiredNames : undefined}
           />
         ) : (
           <DataTable {...listTableProps} />

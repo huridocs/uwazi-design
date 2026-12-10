@@ -1,8 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { overlayStackBase } from "../../atoms/rightPane";
 import { closeAllOverlaysAtom } from "../../atoms/entityPreview";
-import { libraryOpenEntityIdAtom } from "../../atoms/library";
+import { libraryEditRequestAtom, libraryOpenEntityIdAtom } from "../../atoms/library";
 import { openEntityAtom, focusEntityForPreviewAtom } from "../../atoms/focusedEntity";
 import { EntityDetailBody } from "../entity/EntityDetailBody";
 import { EntityPreviewSlideOver } from "../relationships/EntityPreviewSlideOver";
@@ -27,10 +27,15 @@ export function EntityDrawerPreview({ entityId, closeLabel = "Back to filters" }
      Relationships, and "View entity" for the rest, which opens the entity view
      in this pane. The preview leaves the pane's focus to that view. A new
      record (Create entity) is the exception: it is only a form, and the form
-     waits for the focus. */
+     waits for the focus. So is a preview asked to open on its form (the List's
+     "Edit in form", Edit with one selected): it keeps the focus until another
+     entity is previewed. */
   const inPane = !!useLibraryPane();
   const isDraft = useAtomValue(draftEntityIdAtom) === entityId;
-  const focuses = !inPane || isDraft;
+  const editAsked = useAtomValue(libraryEditRequestAtom) === entityId;
+  const [formFor, setFormFor] = useState<string | null>(null);
+  if (inPane && editAsked && formFor !== entityId) setFormFor(entityId);
+  const focuses = !inPane || isDraft || formFor === entityId;
 
   // Safety net: keep the focused entity in sync with the previewed one even if
   // selection changed without going through LibraryView's handler. The focus is

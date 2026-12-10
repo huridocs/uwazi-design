@@ -246,15 +246,19 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     Status value ANDed with Incomplete, the search and other filters cleared
     (`showBatchIncompleteAtom`). The card's action row wraps; a button's label does not.
 - In-place editing in the List (`components/library/ListGrid.tsx`, rules in
-  `utils/listCellEdit.ts`; creation proposal area 5, phases 1 and 2). Desktop only: a tablet's
-  List is the plain `DataTable` and the phone List has no editing.
+  `utils/listCellEdit.ts`; creation proposal area 5, phases 1 to 3). Desktop only: a tablet's
+  List is the plain `DataTable`. The phone List has no editing: a row opens the Library's
+  preview sheet (the drawer's preview, `EntityDrawerPreview`), whose Edit opens the form in the
+  sheet; a connected entity opened from it stacks on top (`MobileOverlayStack`). Bulk edit is
+  listed in the phone's Actions sheet, disabled ("Bulk edit needs a wider screen").
   - Where a cell edits (`listCellKind`): title, text, numeric, date, select and link in the cell
     (a link as `label|url` or the address, `linkParts`); multiselect (ticks with a search),
     relationship (the form's picker, `RelationshipFieldEditor compact`, on the connection) and
     markdown (a textarea) in a popover; every other property type, a select or multiselect
     bound to no thesaurus and a relationship to any template in the drawer's edit form ("Edit in
     form": the preview opens on its form, focused on that field through
-    `requestMetadataFocusAtom` with `edit`). `aria-readonly`: built-in columns (Template, Date
+    `requestMetadataFocusAtom` with `edit`; in a Split pane, whose preview leaves the pane's focus
+    alone, a preview asked for its form takes the focus until another entity is previewed). `aria-readonly`: built-in columns (Template, Date
     added, Relationships, Country), `listCells` columns, a property the row's template does not
     declare, and a relationship field the form shows read-only (CEJIL's projections). A
     relationship that inherits still edits its connection: the List prints the connected
@@ -285,11 +289,15 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   - A commit saves one field through `saveCellEditsAtom` (`saveEntityEditAtom` with that field
     alone): text and markdown in the reading language (CEJIL: the Spanish record), a number, a
     date, a link, a select's or multiselect's values in every language, a relationship's
-    connection under every field sharing it. It is one undo (`restore`) with the Beacon line "Case
-    number changed on Case 11.137" and Undo. Cmd/Ctrl+Z undoes the List's latest change while
-    the focus is not in a text box and no dialog is open; a later write to the entity refuses
-    it, as every restore undo, and a refused one stays the latest (the next Cmd/Ctrl+Z says so
-    again, never undoing an older change). The editor sits over the cell at the row's height,
+    connection under every field sharing it. A text or markdown editor whose other languages
+    hold a value says so on the line ("3 other languages are not changed", `otherLanguagesNote`);
+    there is no Auto-translate here, and the other types say nothing. A commit is one undo
+    (`restore`) with the Beacon line "Case number changed on Case 11.137" and Undo. Cmd/Ctrl+Z
+    undoes the List's latest change while the focus is not in a text box and no dialog is open:
+    with the focus in a List, that List's; with it on no control, the List that made the newest
+    change still undoable (Split draws two). A later write to the entity refuses it, as every
+    restore undo, and a refused one stays the latest (the next Cmd/Ctrl+Z says so again, never
+    undoing an older change). The editor sits over the cell at the row's height,
     so no row moves while a cell is edited.
   - After a commit the rows keep their places (the ids as they stood, for this page and sort)
     until the focus leaves the List or the page or sort changes, so a commit that re-sorts or
@@ -300,6 +308,14 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     on 10 of 12; 2 skipped: no Status property" (also skipped: read-only, being edited in the
     form, a value not in another template's thesaurus; a select matches by id, else by label).
     As Uwazi's multi-edit, it writes values only: no titles, no form-only types, never a clear.
+    Rows that already hold the value: "The 2 rows already hold this Status.", nothing to undo.
+  - Finishing incomplete rows: with Status › Incomplete ticked, the List adds the columns of the
+    required properties the shown rows leave empty (`incompleteColumns`, from
+    `missingRequiredNames`; `listIncompleteColumnsAtom`, per pane). They are not Display choices
+    and stay while the value is ticked, so a filled cell keeps its column and the header does
+    not move; unticking takes them away. An empty required cell says "required" on the seal
+    tint (`bg-seal-tint`, the editor's box), as Batch entry marks one. A fill updates the
+    Incomplete mark at once, and the row keeps its place (above) though it leaves the filter.
   - "Set <property> for N selected…" in the selection bar (`selectionActions`, the property of
     the cell last focused, `listActiveColumnAtom`; desktop, two or more selected) opens the bulk
     drawer with that field's control focused (`libraryBulkEditFocusAtom`).

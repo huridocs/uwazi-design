@@ -70,6 +70,17 @@ export function lockedEntityIds(forms: readonly { entityId?: string }[]): Readon
 
 export const LOCKED_HINT = "Being edited in the form";
 
+/** The kinds whose value is kept per language: a commit writes the reading
+ *  language's alone. */
+export const TRANSLATABLE_KINDS: ReadonlySet<ListCellKind> = new Set(["text", "markdown"]);
+
+/** What a translatable cell's editor says when other languages hold a value
+ *  (the commit leaves them as they are); null when none does. */
+export function otherLanguagesNote(n: number): string | null {
+  if (n <= 0) return null;
+  return `${n.toLocaleString()} other ${n === 1 ? "language is" : "languages are"} not changed`;
+}
+
 export interface CellParseInput {
   /** The column's label, as messages name it. */
   label: string;
@@ -304,4 +315,22 @@ export function fillSummary(label: string, total: number, plan: ReturnType<typeo
     .filter((k) => plan.skipped[k] > 0)
     .map((k) => `${plan.skipped[k]} skipped: ${SKIP_TEXT[k](label)}`);
   return [`Set ${label} on ${plan.writes.length} of ${total}`, ...parts].join("; ");
+}
+
+/* ── Finishing incomplete rows ─────────────────────────────────────────── */
+
+/** The property columns the List adds while Status › Incomplete is ticked:
+ *  the required properties the shown rows leave empty, kept once added (a
+ *  filled cell does not take its column away, so the header does not move)
+ *  and in the order the List offers them. Title is always a column. The same
+ *  array when nothing is new. */
+export function incompleteColumns(
+  prev: readonly string[],
+  missing: readonly (readonly string[])[],
+  offered: readonly string[],
+): readonly string[] {
+  const want = new Set(prev);
+  for (const names of missing) for (const n of names) if (n !== "title") want.add(n);
+  const next = offered.filter((n) => want.has(n));
+  return next.length === prev.length && next.every((n, i) => n === prev[i]) ? prev : next;
 }

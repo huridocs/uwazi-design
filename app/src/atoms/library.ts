@@ -396,6 +396,11 @@ export const libraryBulkEditFocusAtom = atom<string | null>(null);
  *  for it. Cleared when the List unmounts. */
 export const listActiveColumnAtom = atom<{ name: string; label: string } | null>(null);
 
+/** The property columns the desktop List added to finish incomplete rows
+ *  (Status › Incomplete ticked; `incompleteColumns`). Cleared when it is
+ *  unticked. Not a Display choice: the menu's toggles stay as they were. */
+export const listIncompleteColumnsAtom = atom<readonly string[]>([]);
+
 /** Close the open record. Callers put this behind the dirty guard: an edit
  *  with input asks first. (A draft is never the open record: it lives in the
  *  Create entity modal.) */
@@ -1679,4 +1684,5 @@ export const libraryPaneScopedAtoms = [
   focusMetadataFieldAtom,
   libraryBulkEditFocusAtom,
   listActiveColumnAtom,
+  listIncompleteColumnsAtom,
 ];

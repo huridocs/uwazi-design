@@ -9,9 +9,11 @@ import {
   cellValueOf,
   fillDownPlan,
   fillSummary,
+  incompleteColumns,
   listCellKind,
   lockedEntityIds,
   metaColumnName,
+  otherLanguagesNote,
   parseCell,
   parseSet,
   valueForOptions,
@@ -219,4 +221,25 @@ test("fill down writes values only: no titles, no form-only types, never a clear
   // Another kind under the same name (a text column where one template has a date).
   assert.equal(fillDownPlan("text", v, [t("date")]).skipped["read-only"], 1);
   assert.equal(fillDownPlan("text", v, [t("text")]).writes.length, 1);
+});
+
+test("finishing incomplete rows: the columns of the missing required properties", () => {
+  const offered = ["status", "country", "dateFiled", "victim"];
+  // The shown rows' missing properties, in the order the List offers them;
+  // Title is always a column.
+  const first = incompleteColumns([], [["title", "victim"], ["status"], []], offered);
+  assert.deepEqual(first, ["status", "victim"]);
+  // A filled cell does not take its column away; the next page adds its own.
+  const next = incompleteColumns(first, [["country"], []], offered);
+  assert.deepEqual(next, ["status", "country", "victim"]);
+  // Nothing new: the same array, so nothing redraws.
+  assert.equal(incompleteColumns(next, [[], ["status"]], offered), next);
+  // A property the List does not offer (not in the shown templates) adds nothing.
+  assert.deepEqual(incompleteColumns([], [["mandate"]], offered), []);
+});
+
+test("a text cell's editor names the other languages it leaves alone", () => {
+  assert.equal(otherLanguagesNote(0), null);
+  assert.equal(otherLanguagesNote(1), "1 other language is not changed");
+  assert.equal(otherLanguagesNote(3), "3 other languages are not changed");
 });
