@@ -210,7 +210,7 @@ export function ImportMappingModal({
         ? `A ZIP's files are read as the import runs, so it runs in the background. Rows that fail are listed on its page and can be opened in the grid.${file.nested ? ` ${plural(file.nested, "file")} in folders inside the ZIP ${file.nested === 1 ? "is" : "are"} not used.` : ""}`
         : `${total.toLocaleString()} rows are more than the grid holds (${IMPORT_GRID_ROWS.toLocaleString()}), so this import runs in the background. Rows that fail are listed on its page and can be opened in the grid.`
       : fits < total
-        ? `Batch entry already holds ${(BATCH_MAX_ROWS - room).toLocaleString()} rows: ${fits ? `the first ${fits.toLocaleString()} of these fit` : "no more fit"}. Create or discard that batch first to place them all.`
+        ? `Batch entry already holds ${(BATCH_MAX_ROWS - room).toLocaleString()} of its ${BATCH_MAX_ROWS.toLocaleString()} rows, new related entities included: ${fits ? `the first ${fits.toLocaleString()} of these fit` : "no more fit"}. Create or discard that batch first to place them all.`
         : "Nothing is created yet. The rows open in batch entry, where each can be fixed before Create.";
 
   return (

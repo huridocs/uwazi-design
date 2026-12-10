@@ -25,6 +25,7 @@ import { overlayRecord, type Corpus } from "../data/entityChanges";
 import type { Entity } from "../data/entities";
 import type { MetadataField } from "../data/metadata";
 import {
+  BATCH_MAX_ROWS,
   batchLabel,
   byTemplateText,
   checkRow,
@@ -43,6 +44,9 @@ import {
 } from "../utils/batchGrid";
 import { adapterFieldsOf, buildRecord, today } from "../utils/createEntity";
 import { foldLabel } from "../utils/createRules";
+import { relatedFirst } from "../utils/relatedRows";
+
+export { BATCH_MAX_ROWS };
 
 /** Batch entry's draft, its runs and their records.
  *
@@ -176,9 +180,6 @@ export const batchDraftSummaryAtom = atom((get) => {
 });
 
 export const BATCH_START_ROWS = 10;
-/** What one batch holds: an import of up to this many rows opens in the grid
- *  (`IMPORT_GRID_ROWS`, `utils/csvImport.ts`). */
-export const BATCH_MAX_ROWS = 1000;
 
 /** How many more rows the collection's kept draft takes (a new draft: all). */
 export const batchRoomAtom = atom((get) => BATCH_MAX_ROWS - (get(batchDraftAtom)?.rows.filter(rowHasContent).length ?? 0));
@@ -497,9 +498,10 @@ export interface CommitOut {
 }
 
 /** Write rows that passed their checks: the thesaurus values and related
- *  entities they name first, then one entity per row (or, for a row whose
- *  id names an entity of its template, that entity's values replaced), then
- *  their files. The one write behind Create in the grid and every chunk of
+ *  entities they name first (a title with no row of its own; in the grid,
+ *  the related rows it added, `utils/relatedRows.ts`), then one entity per
+ *  row (or, for a row whose id names an entity of its template, that
+ *  entity's values replaced), then their files. The one write behind Create in the grid and every chunk of
  *  a background import. Records no undo and says nothing: the caller does. */
 export const commitRowsAtom = atom(
   null,
@@ -591,7 +593,9 @@ export const commitRowsAtom = atom(
     // The thesauri and the library now hold them: the rows resolve against that.
     if (values.length || related.length) L = lookups();
 
-    const built = go.map(({ row, n }) => {
+    // The grid's related rows are written first: the rows that name them
+    // link to entities that already exist.
+    const built = relatedFirst(go).map(({ row, n }) => {
       const grid = gridOf(row.typeId);
       const get_ = valueOf(row);
       const relationIds = (col: BatchColumn & { kind: "relation" }) =>
@@ -604,19 +608,20 @@ export const commitRowsAtom = atom(
       const fields = corpus === "mock" ? null : adapterFieldsOf((anyByLang[language] ?? []).filter((f): f is MetadataField => f.type !== "relationship"));
       return { row, n, id, title: get_("title").trim(), fieldsByLang, fields };
     });
-    const entries = built
-      .filter((b) => !updates.has(b.row.key))
-      .map(({ row, n, id, title, fieldsByLang, fields }) => {
-        const entity: Entity = { id, title, typeId: row.typeId, createdAt: today(), published: false, intake: intakeNow(get, rowSource(row, n), { id: batchId, size }) };
-        if (fields) {
-          entity.fields = fields;
-          entity.searchFields = fields;
-        }
-        return { entity, record: buildRecord({ id, typeId: row.typeId, fieldsByLang }) };
-      });
+    const entryOf = ({ row, n, id, title, fieldsByLang, fields }: (typeof built)[number]) => {
+      const entity: Entity = { id, title, typeId: row.typeId, createdAt: today(), published: false, intake: intakeNow(get, rowSource(row, n), { id: batchId, size }) };
+      if (fields) {
+        entity.fields = fields;
+        entity.searchFields = fields;
+      }
+      return { entity, record: buildRecord({ id, typeId: row.typeId, fieldsByLang }) };
+    };
+    const relatedEntries = built.filter((b) => !updates.has(b.row.key) && b.row.related).map(entryOf);
+    const rowEntries = built.filter((b) => !updates.has(b.row.key) && !b.row.related).map(entryOf);
     // Newest first in the Library, so the rows are reversed on the way in and
     // read in the grid's order.
-    if (entries.length) set(createEntitiesAtom, { corpus, entries: [...entries].reverse() });
+    for (const list of [relatedEntries, rowEntries]) if (list.length) set(createEntitiesAtom, { corpus, entries: [...list].reverse() });
+    for (const e of relatedEntries) related.push({ id: e.entity.id, title: e.entity.title, typeName: typeName(e.entity.typeId) });
     // An updated entity's values are the row's: what it held is reset first
     // (Uwazi's `id` column). Its files and its place in the Library stay.
     const changed = built.filter((b) => updates.has(b.row.key));
@@ -634,7 +639,7 @@ export const commitRowsAtom = atom(
       ];
       if (list.length) files += set(bindStagedAtom, { corpus, entityId: ids.get(row.key)!, files: list });
     }
-    return { ids, created: [...entries.map((e) => e.entity.id), ...related.map((r) => r.id)], updated: [...updates.values()], related, values, files };
+    return { ids, created: [...rowEntries.map((e) => e.entity.id), ...related.map((r) => r.id)], updated: [...updates.values()], related, values, files };
   },
 );
 
@@ -676,7 +681,9 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
     const grid = gridOf(row.typeId);
     const at = (seenOf.get(row.typeId) ?? 0) + 1;
     seenOf.set(row.typeId, at);
-    if (only === "listed" && !listedRow(row)) return;
+    // A related row goes with the listed rows that name it (it is dropped
+    // below when none of them is created).
+    if (only === "listed" && !listedRow(row) && !row.related) return;
     const check = checkRow(row, grid, valueOf(row), L, false);
     if (!check.status) return;
     const n = several ? `${typeName(row.typeId)} ${at}` : String(at);
@@ -705,15 +712,22 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   // A row whose relationship cell names another row of the batch links to
   // that row's entity, so it waits for that row: it is left in the grid while
   // the named row is not created in this run.
+  // A related row the grid added goes with a row that names it: one that no
+  // row of this run names is left in the grid with them.
   for (let held = true; held; ) {
     held = false;
     const inRun = new Set(go.map((g) => g.row.key));
+    const named = new Set<string>();
     for (const g of [...go]) {
       const grid = gridOf(g.row.typeId);
-      const waits = grid.columns
+      const parts = grid.columns
         .filter((c): c is BatchColumn & { kind: "relation" } => c.kind === "relation")
-        .flatMap((c) => relationParts(g.row, c, valueOf(g.row)(c.id), L).filter((p) => p.rowKey && !inRun.has(p.rowKey)).map((p) => ({ c, p })));
-      if (!waits.length) continue;
+        .flatMap((c) => relationParts(g.row, c, valueOf(g.row)(c.id), L).map((p) => ({ c, p })));
+      const waits = parts.filter(({ p }) => p.rowKey && !inRun.has(p.rowKey));
+      if (!waits.length) {
+        for (const { p } of parts) if (p.rowKey) named.add(p.rowKey);
+        continue;
+      }
       go.splice(go.indexOf(g), 1);
       const { c, p } = waits[0];
       notCreated.push({
@@ -723,6 +737,17 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
       });
       held = true;
     }
+    if (held) continue;
+    for (const g of [...go])
+      if (g.row.related && !named.has(g.row.key)) {
+        go.splice(go.indexOf(g), 1);
+        notCreated.push({
+          row: several ? `${typeName(g.row.typeId)} ${g.n}` : String(g.n),
+          property: "",
+          message: "Left in the grid: a new related entity, and no row created in this run names it.",
+        });
+        held = true;
+      }
   }
   if (!go.length) {
     if (refused.size) set(batchDraftAtom, { ...d, rows: d.rows.map((r) => (refused.has(r.key) ? { ...r, refused: refused.get(r.key) } : r)) });
@@ -749,7 +774,9 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   // Counts are of entities created: a row that updated an entity is counted
   // as an update, the same in the grid's line, the notification and the log.
   const updatedIds = new Set(out.updated);
-  const made = go.filter((g) => !updatedIds.has(out.ids.get(g.row.key) ?? ""));
+  // Related rows are counted as related entities ("Also created"), as a
+  // related entity named by title has always been.
+  const made = go.filter((g) => !g.row.related && !updatedIds.has(out.ids.get(g.row.key) ?? ""));
   const runCounts = countOf(made.map((g) => g.row));
   const counts = [...(joined?.counts ?? [])];
   for (const [name, k] of runCounts) {
@@ -774,7 +801,7 @@ export const runBatchAtom = atom(null, (get, set, { language, typeName, only }: 
   };
   set(batchRecordsAtom, (prev) => [record, ...prev.filter((r) => r.id !== batchId)]);
 
-  const n = allRows.length - (record.updated ?? 0);
+  const n = allRows.filter((r) => !r.related).length - (record.updated ?? 0);
   const detail = [
     `${byTemplateText(record.counts) || "None created"}, ${sourceText(record.source)}.`,
     record.updated ? `${plural(record.updated, "row")} updated an existing entity.` : "",

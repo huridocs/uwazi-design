@@ -156,7 +156,10 @@ export const BatchGridRow = memo(function BatchGridRow({ row, n, grid, check, fo
     }
     const isLocked = !!first && locked.includes(c.id);
     const value = valueOf(c.id);
-    const fresh = !!info?.news?.length;
+    // "new" in words: a related row's title, a cell naming one, a title or
+    // value the run will add.
+    const newRow = c.kind === "title" && !!row.related;
+    const fresh = !!info?.news?.length || !!info?.made || newRow;
     const lead =
       fresh ? (
         <NewChip />
@@ -169,7 +172,7 @@ export const BatchGridRow = memo(function BatchGridRow({ row, n, grid, check, fo
           {lead}
           <input
             data-cell={`${row.key}:${c.id}`}
-            aria-label={label}
+            aria-label={newRow ? `${label}, new related entity` : info?.made ? `${label}, names a new related entity` : label}
             aria-invalid={invalid}
             aria-describedby={info?.message ? hintId : undefined}
             value={value}

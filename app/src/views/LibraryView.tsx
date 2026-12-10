@@ -591,7 +591,7 @@ export function LibraryView() {
       if (over || twice)
         notify(
           [
-            over ? `${over.toLocaleString()} ${over === 1 ? "file was" : "files were"} left out: a batch holds ${BATCH_MAX_ROWS.toLocaleString()} rows` : "",
+            over ? `${over.toLocaleString()} ${over === 1 ? "file was" : "files were"} left out: a batch holds ${BATCH_MAX_ROWS.toLocaleString()} rows, new related entities included` : "",
             twice ? `${twice.toLocaleString()} ${twice === 1 ? "file was" : "files were"} in the pick twice` : "",
           ]
             .filter(Boolean)

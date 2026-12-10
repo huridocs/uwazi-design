@@ -19,7 +19,8 @@
     "check:undo": "node --test scripts/check-undo-stack.ts",
     "check:match": "node --test scripts/check-title-match.ts",
     "check:prefill": "node --test scripts/check-filter-prefill.ts",
-    "check:cells": "node --test scripts/check-list-cells.ts"
+    "check:cells": "node --test scripts/check-list-cells.ts",
+    "check:related": "node --test scripts/check-related-rows.ts"
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.4",

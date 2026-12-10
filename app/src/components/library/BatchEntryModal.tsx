@@ -22,8 +22,8 @@ import { recentTemplatesAtom } from "../../atoms/entityChanges";
 import { retryUploadsAtom, stageUploadsAtom, stagedStatesAtom, type StagedState } from "../../atoms/fileUploads";
 import { thesauriAtom, thesaurusBindingsAtom } from "../../atoms/thesauri";
 import { fileKindOf, proposedTitle } from "../../utils/createEntity";
-import { foldLabel, requiredNames } from "../../utils/createRules";
-import { templateMirror } from "../../data/templates/mirror";
+import { foldLabel } from "../../utils/createRules";
+import { cellsNaming, removeBatchRows, syncRelatedRows } from "../../utils/relatedRows";
 import { dragHasFiles, droppedFiles, pickFiles, type PickedFile } from "../../utils/pickFiles";
 import {
   DOC,
@@ -98,13 +98,26 @@ interface Notice {
 const hasContent = (r: BatchRow) => !!r.doc || !!r.files?.length || Object.values(r.cells).some((v) => v.trim());
 const refOf = (key: string, f: File): BatchFileRef => ({ key, name: f.name, size: f.size, kind: fileKindOf(f.name, f.type) });
 const lowerFirst = (l: string) => l.charAt(0).toLowerCase() + l.slice(1);
+/** A title's "no row" mark cleared: its related row is made again. */
+function withoutUnmade(r: BatchRow, col: string, fold: string): BatchRow {
+  const m = r.unmade?.[col];
+  if (!m?.[fold]) return r;
+  const rest = Object.fromEntries(Object.entries(m).filter(([f]) => f !== fold));
+  const unmade = { ...r.unmade };
+  if (Object.keys(rest).length) unmade[col] = rest;
+  else delete unmade[col];
+  const next: BatchRow = { ...r, unmade };
+  if (!Object.keys(unmade).length) delete next.unmade;
+  return next;
+}
 
 /** Batch entry: many entities at once, as rows of a grid.
  *
  *  One row per new entity, a tab per template in the batch. Columns: row
  *  number, Status, Title, Document, the template's properties in template
  *  order (a relationship field names existing entities by title; a title
- *  that matches none is marked new and created with the batch), Supporting
+ *  that matches none gets a row of its own on its template's tab, marked
+ *  new and created with the batch: `utils/relatedRows.ts`), Supporting
  *  files. Row number, Status and Title stay put while the rest scrolls.
  *
  *  - Rows come from typing, from a pasted block (mapped to columns first),
@@ -163,7 +176,10 @@ function BatchGrid({
   const [failed, setFailed] = useState(false);
   const [lastRun, setLastRun] = useState<number | null>(null);
   const [drag, setDrag] = useState<{ count: number; row: string | null } | null>(null);
-  const [menu, setMenu] = useState<"move" | "entities" | "values" | null>(null);
+  const [menu, setMenu] = useState<"move" | "values" | null>(null);
+  /** The cell being typed in ("row:col"): related rows follow its titles
+   *  once the reader leaves it, not at every keystroke. */
+  const [typing, setTyping] = useState<string | null>(null);
   const [pick, setPick] = useState<"tab" | "move" | null>(null);
   const [pendingMove, setPendingMove] = useState<{ typeId: string; dropped: string[] } | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -204,7 +220,7 @@ function BatchGrid({
     // Per template, its rows' titles; a row's key holds those of the
     // templates its relationship columns link to.
     const titlesOf = new Map<string, string>();
-    for (const r of draft.rows) titlesOf.set(r.typeId, `${titlesOf.get(r.typeId) ?? ""}\u0001${r.key}\u0000${r.cells[TITLE] ?? ""}`);
+    for (const r of draft.rows) titlesOf.set(r.typeId, `${titlesOf.get(r.typeId) ?? ""}\u0001${r.key}\u0000${r.related ? "+" : ""}${r.cells[TITLE] ?? ""}`);
     const relKey = new Map<string, string>();
     for (const [t, g] of grids)
       relKey.set(t, g.columns.flatMap((c) => (c.kind === "relation" ? [titlesOf.get(c.targetTypeId) ?? ""] : [])).join("\u0002"));
@@ -277,7 +293,10 @@ function BatchGrid({
         }
     }
     const list = [...news.values()];
+    // The related rows, in tab order: what "new related entities" jumps to.
+    const related = draft.tabs.flatMap((t) => draft.rows.filter((r) => r.typeId === t && r.related && checks.get(r.key)?.status));
     return {
+      related,
       ready,
       incomplete,
       choice,
@@ -302,12 +321,14 @@ function BatchGrid({
   const push = (label: string, snap = snapNow()) => setHistory((h) => [...h.slice(-(HISTORY - 1)), { label, ...snap }]);
   const change = (label: string | null, fn: (d: BatchDraft) => BatchDraft) => {
     if (label) push(label);
+    setTyping(null);
     setDraft((prev) => (prev ? fn(prev) : prev));
   };
   const undo = () => {
     const last = history[history.length - 1];
     if (!last) return;
     setHistory((h) => h.slice(0, -1));
+    setTyping(null);
     setDraft((prev) => prev && { ...prev, rows: last.rows, same: last.same, tabs: last.tabs, active: last.active });
   };
   const patchRow = (d: BatchDraft, rowKey: string, fn: (r: BatchRow) => BatchRow) => ({ ...d, rows: d.rows.map((r) => (r.key === rowKey ? fn(r) : r)) });
@@ -322,6 +343,25 @@ function BatchGrid({
   useEffect(() => {
     if (!tabRows.length && !restoring) setDraft((prev) => prev && { ...prev, rows: [...prev.rows, ...Array.from({ length: 5 }, () => newBatchRow(prev.active))] });
   }, [tabRows.length, restoring, setDraft]);
+
+  // The related rows follow the relationship cells (`utils/relatedRows.ts`):
+  // a row per title that matches nothing, re-pointed when retitled, gone when
+  // nothing names it. Not a step of the history: Undo returns to a state
+  // where rows and cells already agreed.
+  useEffect(() => {
+    if (restoring || typing) return;
+    const next = syncRelatedRows({
+      rows: draft.rows,
+      tabs: draft.tabs,
+      relationCols: (t) => (grids.get(t) ?? templateGrid(corpus, t, language)).columns.flatMap((c) => (c.kind === "relation" ? [{ id: c.id, targetTypeId: c.targetTypeId }] : [])),
+      parts: (row, colId) => checks.get(row.key)?.infos[colId]?.parts,
+      titles: (row, colId) => relationTitles(row, colId, row.cells[colId] ?? ""),
+      fold: foldLabel,
+      max: BATCH_MAX_ROWS,
+      make: (typeId, title) => newBatchRow(typeId, { cells: { [TITLE]: title } }),
+    });
+    if (next) setDraft((prev) => (prev && prev.rows === draft.rows ? { ...prev, rows: next.rows, tabs: next.tabs } : prev));
+  }, [draft.rows, draft.tabs, checks, typing, restoring]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── Rows drawn ── Past `VIRTUAL_FROM` rows only those in view (and
      `OVERSCAN` either side, and the focused one) are drawn; spacer rows keep
@@ -429,7 +469,7 @@ function BatchGrid({
     }
     setNotice({
       tone: "info",
-      text: `Added ${plural(take.length, "row")}.${leftOut(dupes)}${over ? ` ${plural(over, "file")} ${over === 1 ? "was" : "were"} left out: the batch holds ${BATCH_MAX_ROWS} rows.` : ""}`,
+      text: `Added ${plural(take.length, "row")}.${leftOut(dupes)}${over ? ` ${plural(over, "file")} ${over === 1 ? "was" : "were"} left out: the batch holds ${BATCH_MAX_ROWS.toLocaleString()} rows, new related entities included.` : ""}`,
     });
   };
   /** Files onto a row: a PDF is its Document when it has none, anything else
@@ -484,6 +524,7 @@ function BatchGrid({
     // A column set to "All rows" is written on the tab's first row.
     const target = colId !== TITLE && lockedOf(row.typeId).includes(colId) ? (firstOf.get(row.typeId)?.key ?? rowKey) : rowKey;
     setDraft((prev) => prev && patchRow(prev, target, (r) => ({ ...r, cells: { ...r.cells, [colId]: value }, refused: undefined })));
+    setTyping(`${rowKey}:${colId}`);
     if (notice) setNotice(null);
     if (failed) setFailed(false);
   };
@@ -501,8 +542,15 @@ function BatchGrid({
     });
   };
   const removeRows = (keys: ReadonlySet<string>, label = "Remove row") => {
-    change(keys.size === 1 ? label : `Remove ${keys.size} rows`, (d) => ({ ...d, rows: d.rows.filter((r) => !keys.has(r.key)) }));
+    // A related row removed turns the cells that named it to fix.
+    const naming = cellsNaming(draft.rows, keys);
+    change(keys.size === 1 ? label : `Remove ${keys.size} rows`, (d) => ({ ...d, rows: removeBatchRows(d.rows, keys) }));
     setSelected((prev) => new Set([...prev].filter((k) => !keys.has(k))));
+    if (naming)
+      setNotice({
+        tone: "info",
+        text: `${plural(naming, "cell")} named the new ${keys.size === 1 ? "entity" : "entities"} removed, so ${naming === 1 ? "it is" : "they are"} to fix now. Undo brings ${keys.size === 1 ? "the row" : "the rows"} back.`,
+      });
   };
   const toggleSame = (colId: string) =>
     change("Same for all rows", (d) => {
@@ -550,7 +598,12 @@ function BatchGrid({
     const keep = new Set(valueColumns(templateGrid(corpus, typeId, language)).map((c) => c.id));
     const keys = new Set(selectedRows.map((r) => r.key));
     change(`Move ${plural(keys.size, "row")}`, (d) => {
-      const moved = d.rows.filter((r) => keys.has(r.key)).map((r) => ({ ...r, typeId, asNew: undefined, refused: undefined, cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => keep.has(k))) }));
+      const kept = <T,>(m?: Record<string, T>) => (m ? Object.fromEntries(Object.entries(m).filter(([k]) => keep.has(k))) : undefined);
+      // A moved related row becomes the reader's own: the cells that named
+      // it link to the template they target, which it no longer is.
+      const moved = d.rows
+        .filter((r) => keys.has(r.key))
+        .map((r) => ({ ...r, typeId, asNew: undefined, refused: undefined, related: undefined, cells: kept(r.cells)!, links: kept(r.links), unmade: kept(r.unmade) }));
       const there = d.rows.filter((r) => r.typeId === typeId);
       const last = there.reduce((at, r, i) => (hasContent(r) ? i : at), -1);
       return {
@@ -674,6 +727,7 @@ function BatchGrid({
         focusSnap.current = latest.current.snapNow();
       },
       blur: (_k, c, v) => {
+        setTyping(null);
         if (v === focusValue.current || !focusSnap.current) return;
         const col = latest.current.grid.columns.find((x) => x.id === c);
         // Read now: the updater runs after the next cell's focus has taken
@@ -732,7 +786,7 @@ function BatchGrid({
       const moved = [src.doc, ...(src.files ?? [])];
       change("Attach file to row", (d) => ({
         ...d,
-        rows: d.rows.filter((r) => r.key !== from).map((r) => (r.key === row ? { ...r, files: [...(r.files ?? []), ...moved], refused: undefined } : r)),
+        rows: removeBatchRows(d.rows, new Set([from])).map((r) => (r.key === row ? { ...r, files: [...(r.files ?? []), ...moved], refused: undefined } : r)),
       }));
       setNotice({ tone: "info", text: `${src.doc.name} is now a supporting file of row ${n > numberOf(from) ? n - 1 : n}. Its own row was removed.` });
       return;
@@ -745,9 +799,21 @@ function BatchGrid({
   };
 
   /* ── The focused cell's line ── */
+  /** The rows whose cells name a related row: its title cell's line. */
+  const namersOf = (key: string) =>
+    draft.rows.filter((r) => Object.values(r.links ?? {}).some((m) => Object.values(m).includes(key))).map((r) => `${typeName(r.typeId)} row ${numberOf(r.key, r.typeId)}`);
   const focusRow = focus ? (draft.rows.find((r) => r.key === focus.key) ?? null) : null;
   const focusColumn = focusRow && focus ? ((grids.get(focusRow.typeId)?.columns.find((c) => c.id === focus.col) as BatchColumn | undefined) ?? null) : null;
-  const focusInfo = focusRow && focusColumn ? checks.get(focusRow.key)?.infos[focusColumn.id] : undefined;
+  const cellInfoOf = focusRow && focusColumn ? checks.get(focusRow.key)?.infos[focusColumn.id] : undefined;
+  // A related row's title says which rows name it, and what editing it does.
+  const focusNamers = focusRow?.related && focusColumn?.kind === "title" && !cellInfoOf?.blocks ? namersOf(focusRow.key) : [];
+  const focusInfo =
+    cellInfoOf && focusNamers.length
+      ? {
+          ...cellInfoOf,
+          message: `a new ${typeName(focusRow!.typeId)}, named by ${focusNamers.length > 2 ? `${focusNamers.slice(0, 2).join(", ")} and ${focusNamers.length - 2} more` : focusNamers.join(" and ")}. Retitling it renames it in those cells; removing the row sends them back to fix.`,
+        }
+      : cellInfoOf;
   const focusCheck = focusRow ? checks.get(focusRow.key) : undefined;
   const runAction = (a: CellAction) => {
     if (!focusRow || !focusColumn) return;
@@ -765,7 +831,12 @@ function BatchGrid({
       focusValue.current = next;
     } else if (a.kind === "as-new" && a.to) {
       const label = foldLabel(a.to);
-      change(focusColumn.kind === "relation" ? "New related entity" : "Add value", (d) => patchRow(d, key, (r) => ({ ...r, asNew: { ...r.asNew, [col]: [...new Set([...(r.asNew?.[col] ?? []), label])] } })));
+      change(focusColumn.kind === "relation" ? "New related entity" : "Add value", (d) =>
+        patchRow(d, key, (r) => ({ ...withoutUnmade(r, col, label), asNew: { ...r.asNew, [col]: [...new Set([...(r.asNew?.[col] ?? []), label])] } })),
+      );
+    } else if (a.kind === "restore-row" && a.to) {
+      const label = foldLabel(a.to);
+      change("Add the row back", (d) => patchRow(d, key, (r) => withoutUnmade(r, col, label)));
     } else if (a.kind === "pick" && a.to && a.id) {
       const title = foldLabel(a.to);
       change("Choose entity", (d) => patchRow(d, key, (r) => ({ ...r, picks: { ...r.picks, [col]: { ...r.picks?.[col], [title]: a.id! } } })));
@@ -786,6 +857,8 @@ function BatchGrid({
     else if (a.kind === "choose") void choose(key, col);
     else if (a.kind === "remove-file" || a.kind === "remove-files")
       change(a.kind === "remove-file" ? "Remove file" : "Remove files", (d) => patchRow(d, key, (r) => (col === DOC ? { ...r, doc: undefined } : { ...r, files: [] })));
+    // An action settles the cell: related rows follow it now.
+    setTyping(null);
     requestAnimationFrame(() => focusCell(key, col));
   };
 
@@ -881,12 +954,25 @@ function BatchGrid({
   const otherTabs = draft.tabs.filter((t) => t !== draft.active);
   const moveExtras = [...new Set([...recents, ...types.map((t) => t.id)])].filter((t) => !draft.tabs.includes(t)).slice(0, 2);
 
-  const newList = (kind: "entities" | "values") => {
-    const list = totals[kind];
+  /** "new related entities": the next related row after the focused one,
+   *  else a cell naming a title still without its row. */
+  const nextRelated = () => {
+    const list = totals.related;
+    if (!list.length) {
+      const n = totals.entities[0];
+      return n ? { key: n.rowKey, col: n.colId, typeId: n.typeId } : null;
+    }
+    const at = focus ? list.findIndex((r) => r.key === focus.key) : -1;
+    const r = list[(at + 1) % list.length];
+    return { key: r.key, col: TITLE, typeId: r.typeId };
+  };
+
+  const newList = () => {
+    const list = totals.values;
     return (
       <div
         role="dialog"
-        aria-label={kind === "entities" ? "New related entities" : "New thesaurus values"}
+        aria-label="New thesaurus values"
         onKeyDown={(e) => {
           if (e.key !== "Escape") return;
           e.preventDefault();
@@ -896,24 +982,17 @@ function BatchGrid({
         className={`absolute bottom-full start-0 mb-3 z-30 w-80 max-h-64 overflow-auto ${MENU} text-start`}
       >
         <p className="px-2.5 pt-1.5 pb-1">
-          <SectionLabel as="span">Create will also {kind === "entities" ? "create" : "add"}</SectionLabel>
+          <SectionLabel as="span">Create will also add</SectionLabel>
         </p>
         {list.map(({ item, rowKey, colId, typeId }) => (
           <button key={`${item.groupId}:${item.label}`} type="button" autoFocus={list[0].item === item} onClick={() => goTo({ key: rowKey, col: colId, typeId })} className={MENU_ITEM}>
-            {kind === "entities" && <span aria-hidden className="w-2 h-2 shrink-0 rounded-[2px]" style={{ backgroundColor: targetColor(item.groupId) }} />}
             <span className="font-medium truncate">{item.label}</span>
             <span className="ms-auto ps-2 text-meta text-ink-tertiary whitespace-nowrap">
               {item.groupName} · row {numberOf(rowKey, typeId)}
             </span>
           </button>
         ))}
-        <p className="px-2.5 py-1.5 text-meta text-ink-tertiary text-pretty">
-          {kind === "entities"
-            ? list.some((x) => requiredNames(templateMirror(corpus, x.item.groupId)).size > 1)
-              ? "Created with a title only. One whose template requires more is marked Incomplete."
-              : "Created with a title only."
-            : "Added to its thesaurus when the batch is created, and removed again by the batch's Undo."}
-        </p>
+        <p className="px-2.5 py-1.5 text-meta text-ink-tertiary text-pretty">Added to its thesaurus when the batch is created, and removed again by the batch's Undo.</p>
       </div>
     );
   };
@@ -924,13 +1003,12 @@ function BatchGrid({
         { id: "ready", value: totals.ready, label: totals.updates ? `ready, ${totals.updates.toLocaleString()} ${totals.updates === 1 ? "updates" : "update"} an entity` : "ready" },
         { id: "incomplete", value: totals.incomplete, label: "incomplete", onClick: () => goTo(totals.firstIncomplete) },
         { id: "fix", value: totals.fix, label: "to fix", onClick: () => goTo(totals.firstBad) },
+        // Each a row of its own tab: the count jumps from one to the next.
         {
           id: "entities",
-          value: totals.entities.length,
-          label: totals.entities.length === 1 ? "new related entity" : "new related entities",
-          onClick: () => setMenu((m) => (m === "entities" ? null : "entities")),
-          expanded: menu === "entities",
-          popover: newList("entities"),
+          value: totals.related.length + totals.entities.length,
+          label: totals.related.length + totals.entities.length === 1 ? "new related entity" : "new related entities",
+          onClick: totals.related.length + totals.entities.length ? () => goTo(nextRelated()) : undefined,
         },
         {
           id: "values",
@@ -938,7 +1016,7 @@ function BatchGrid({
           label: totals.values.length === 1 ? "new thesaurus value" : "new thesaurus values",
           onClick: () => setMenu((m) => (m === "values" ? null : "values")),
           expanded: menu === "values",
-          popover: newList("values"),
+          popover: newList(),
         },
         {
           id: "files",

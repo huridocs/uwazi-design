@@ -259,14 +259,39 @@ Part 5 (the Create menu, the modal and the grid).
     (* on Required), Supporting files. Row number, Status and Title are pinned. A relationship
     field has a column where the form can edit connections (the Sample); properties that share a
     `connectionKey` are one column. A cell names existing entities by title, several with ";". A
-    title that matches none is marked `NewChip` and counted; a title that is part of other titles
+    title that matches none gets a related row (below); a title that is part of other titles
     is "to fix" until the reader picks one or chooses "Create … as a new …". A title several
     entities share exactly is "to fix" with one "Use the Person created 2026-11-30" per entity
     (`BatchRow.picks`, by folded title); nothing is chosen in silence. A title that is another
     row of the batch (`GridLookups.rowTargets`) links to the entity that row becomes, and the
     line says which row; a row whose named row is not created in the run stays in the grid.
-    New related entities are created only by Create, through `createEntityAtom` with a title
-    only and `batch`, so they set no Undo of their own: the run's Undo owns them.
+  - Related rows (creation proposal step 6, option B; `utils/relatedRows.ts`). When the reader
+    leaves a relationship cell, each title in it that matches no entity and no row gets a row on
+    the target template's tab (the tab is added if needed), title filled, `BatchRow.related`. One
+    row per folded title, however many cells name it. The row's Title cell shows `NewChip` and
+    its accessible name ends "new related entity"; a cell naming it shows `NewChip` and its line
+    reads "“Ana” is new: Person row 1 of this batch, created with it." with "Use …" for close
+    existing titles. The row is reviewed as any typed row: its columns, "required", "to fix".
+    Its Title line names the rows that name it. Each naming row keeps a link per title to the
+    row's key (`BatchRow.links`), so the link holds while the row is retitled or rows move.
+    - Retitling the row rewrites the naming cells to the new title (and accepts it as new).
+    - Removing it turns the naming cells to fix ("its new row was removed", `BatchRow.unmade`)
+      with "Add its row back" and "Use …"; Undo brings the row back. The line says how many
+      cells are to fix now.
+    - A cell that comes to name an existing entity ("Use …", a twin chosen, another title)
+      no longer names the row; a row nothing names goes if it holds only its title, and stays
+      as the reader's own row otherwise. A title several entities share exactly never makes a
+      row: it is a twin choice. Moving a related row to another template makes it the reader's.
+    - Related rows count toward the 1,000 rows. Empty rows give way first; with no room the cell
+      is to fix ("the batch is full … new related entities included") until there is. The cap
+      messages (drop, Upload, import) say "new related entities included".
+    - The rows follow the cells after each settled change (a cell left, an action, paste, Undo),
+      not at every keystroke; the sync is not a history step. About 50 ms at 1,000 rows (dev
+      server, 2026-12-09).
+    - Only grids with relationship columns get them: the Sample. CEJIL and Nepal have none.
+  - A title with no row of its own (a background import's) is still created only by Create,
+    through `createEntityAtom` with a title only and `batch`, so it sets no Undo of its own: the
+    run's Undo owns it.
   - A thesaurus value its thesaurus lacks is "to fix" with near matches and "Add … to
     <thesaurus>". Add marks the cell new and counts it; the value is written by Create and taken
     back by the batch's Undo.
@@ -289,8 +314,9 @@ Part 5 (the Create menu, the modal and the grid).
     focused row: page 1, "Page 1 of 34 · Spanish · 2.1 MB" and the first lines
     (`utils/pdfFacts.ts`, read from the file's bytes).
   - The counts strip is the review; there is no review step. Ready, incomplete, to fix, new
-    related entities, new thesaurus values, files. "To fix" and "incomplete" go to the first; the
-    two "new" counts open the list of what Create will also create. The footer's "Also create the
+    related entities, new thesaurus values, files. "To fix" and "incomplete" go to the first;
+    "new related entities" counts the related rows and goes to the next one (its Title cell, on
+    its tab); "new thesaurus values" opens the list of what Create will also add. The footer's "Also create the
     N incomplete rows" is ticked by default and shown only for rows from files or an import.
   - Create makes what can be made and removes those rows; rows to fix stay and the line reads "13
     entities created as Diligencia and Documento. 3 rows are left to fix." with Show them. With
@@ -331,7 +357,8 @@ Part 5 (the Create menu, the modal and the grid).
     replaced. `batchRoomAtom` says how many more rows fit. "Fix N rows in the grid" switches to
     the import's collection first.
   - One write, `commitRowsAtom`, is behind Create and behind every chunk of a background import:
-    thesaurus values and related entities first, then the entities, then their files. It
+    thesaurus values and title-only related entities first, then the related rows (one a related
+    row names before it, `relatedFirst`), then the other rows' entities, then their files. It
     records no undo and says nothing; the caller does. Create passes the draft's rows, so
     row-to-row links resolve; an import's chunks do not.
   - Typed text a display string cannot hold is checked and written by its property type
@@ -355,7 +382,10 @@ Part 5 (the Create menu, the modal and the grid).
     Its template change moves only the rows it lists, keeping the values the new template has a
     column for. A grid draft resumed on a phone opens a sheet saying "Batch entry needs a wider
     screen. Your draft is kept." with Close and Discard draft. A list draft that a desktop
-    Upload or import joins becomes a grid draft.
+    Upload or import joins becomes a grid draft. The sheet edits titles only, so it makes no
+    related rows; ones the grid made go with the listed rows that name them ("Also creates 1 new
+    related entity that these rows name."), and the rest are counted as waiting for a wider
+    screen. A run creates a related row only with a row that names it.
 - Every path creates through the entity store: the relationship picker's New entity uses
   `createEntityAtom` (template record, intake, recents, Undo) in the Relationships tab's dialog,
   which creates from a title alone. The edit form's relationship field (`RelationshipFieldEditor`)

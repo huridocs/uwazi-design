@@ -15,6 +15,7 @@ import { geoParts, linkParts, rangeParts, scalarCellMessage, typedFromText } fro
 import { entityCardLine } from "./entityFields";
 import { asNewLabel, closeMessage, homonymNotes, nearLabels, resolveTitle, titleKey, twinLabel, twinsMessage, useLabel } from "./titleMatch";
 import { blankRelationship } from "./templateProjection";
+import { relatedRowFor, type RowTarget } from "./relatedRows";
 
 /** Batch entry's rules, apart from its drawing: what a template's grid holds,
  *  what each cell's value means, each row's status, and the fields a row
@@ -65,6 +66,16 @@ export interface BatchRow {
   /** An imported row's place in its file, kept for the entity's intake facts
    *  and for the import's failed rows. `row` counts the header as row 1. */
   src?: { name: string; row: number };
+  /** Added by the grid for a title a relationship cell named that matches
+   *  nothing (`utils/relatedRows.ts`): a new related entity, reviewed as a
+   *  row. Cleared when the reader moves it to another template. */
+  related?: true;
+  /** Per relationship column, folded title → the key of the related row it
+   *  names: the link holds while that row is retitled or moved in the grid. */
+  links?: Record<string, Record<string, string>>;
+  /** Per relationship column, folded titles left without their related row:
+   *  the reader removed it, or the batch had no room for it. */
+  unmade?: Record<string, Record<string, "removed" | "full">>;
 }
 
 /** A row handed to the grid from outside (Upload with several files, an
@@ -207,7 +218,7 @@ export interface GridLookups {
   /** The batch's own titled rows of a template, numbered as their tab shows
    *  them: a relationship cell naming one links to the entity that row
    *  becomes. */
-  rowTargets: (typeId: string) => { key: string; fold: string; n: number }[];
+  rowTargets: (typeId: string) => RowTarget[];
   entity: (id: string) => Entity | undefined;
   file: (key: string) => StagedState | undefined;
 }
@@ -244,7 +255,7 @@ export function gridLookups({
 }): GridLookups {
   const optionCache = new Map<string, ThesaurusValue[]>();
   const targetCache = new Map<string, GridTarget[]>();
-  const rowCache = new Map<string, { key: string; fold: string; n: number }[]>();
+  const rowCache = new Map<string, RowTarget[]>();
   let rowsSeen: BatchRow[] | null = null;
   // An import checks thousands of cells: labels and titles are folded once.
   const optionIndex = new Map<string, Map<string, ThesaurusValue>>();
@@ -339,8 +350,9 @@ export function gridLookups({
       if (!hit) {
         hit = list
           .filter((r) => r.typeId === typeId)
-          .map((r, i) => ({ key: r.key, fold: foldLabel(r.cells[TITLE] ?? ""), n: i + 1 }))
-          .filter((r) => r.fold);
+          .map((r, i) => ({ key: r.key, fold: foldLabel(r.cells[TITLE] ?? ""), n: i + 1, ...(r.related ? { related: true } : {}) }))
+          // A related row stays a link's target while its title is cleared.
+          .filter((r) => r.fold || r.related);
         rowCache.set(typeId, hit);
       }
       return hit;
@@ -351,6 +363,11 @@ export function gridLookups({
 }
 
 /* ── Values ─────────────────────────────────────────────────────────────── */
+
+/** What one batch holds, rows the grid adds for new related entities
+ *  included: an import of up to this many rows opens in the grid
+ *  (`IMPORT_GRID_ROWS`, `utils/csvImport.ts`). */
+export const BATCH_MAX_ROWS = 1000;
 
 /** "a; b" → ["a", "b"]. */
 export const splitValues = (v: string) =>
@@ -377,6 +394,8 @@ export interface RelationPart {
    *  entity that row becomes. */
   rowKey?: string;
   rowN?: number;
+  /** `rowKey` is a related row: a new entity the grid added for the title. */
+  made?: boolean;
   /** Several entities with the text as their exact title, none chosen yet. */
   twins?: GridTarget[];
 }
@@ -393,16 +412,21 @@ export function relationParts(row: BatchRow, col: BatchColumn & { kind: "relatio
     const q = foldLabel(text);
     // The batch's own row first: creating it as a related entity as well
     // would make it twice.
-    const own = L.rowTargets(col.targetTypeId).find((r) => r.fold === q && r.key !== row.key);
+    const rowTargets = L.rowTargets(col.targetTypeId);
+    const own = rowTargets.find((r) => r.fold === q && r.key !== row.key && !r.related);
     if (own) return { text, rowKey: own.key, rowN: own.n };
     // The picker's "Add several" resolves a name the same way.
     const r = resolveTitle(text, L.targets(col.targetTypeId), L.titled(col.targetTypeId, q), suggest);
     if (r.kind === "existing") return { text, id: r.target.id };
-    if (r.kind === "twins") {
-      // Never picked in silence: the reader chooses which one.
-      const picked = row.picks?.[col.id]?.[q];
-      return picked && r.twins.some((t) => t.id === picked) ? { text, id: picked } : { text, twins: r.twins };
-    }
+    const picked = r.kind === "twins" ? row.picks?.[col.id]?.[q] : undefined;
+    if (picked && r.kind === "twins" && r.twins.some((t) => t.id === picked)) return { text, id: picked };
+    // The related row the grid added for this title (`utils/relatedRows.ts`),
+    // with the existing titles it is close to, for "Use …".
+    const made = relatedRowFor(row, col.id, q, rowTargets);
+    if (made)
+      return { text, rowKey: made.key, rowN: made.n, made: true, near: r.kind === "close" ? r.close.slice(0, 3).map((t) => t.title) : r.kind === "new" && r.near ? [r.near] : [] };
+    // Never picked in silence: the reader chooses which one.
+    if (r.kind === "twins") return { text, twins: r.twins };
     if (accepted(row, col.id, text)) return { text, isNew: true };
     if (r.kind === "close") return { text, close: r.close.slice(0, 3).map((t) => t.title), closeCount: r.close.length };
     return { text, isNew: true, near: r.near ? [r.near] : [] };
@@ -420,7 +444,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 /** What the focused cell's line offers. The grid runs it by `kind`. */
 export interface CellAction {
-  kind: "use" | "as-new" | "pick" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files" | "clear-id" | "drop-wanted";
+  kind: "use" | "as-new" | "pick" | "retry" | "remove-file" | "add-again" | "choose" | "remove-files" | "clear-id" | "drop-wanted" | "restore-row";
   label: string;
   /** `use`: the text to replace and what replaces it. `as-new`: the label. */
   from?: string;
@@ -453,6 +477,11 @@ export interface CellInfo {
   message?: string;
   actions?: CellAction[];
   news?: NewItem[];
+  /** A relationship cell's titles, resolved: what the grid's related rows
+   *  follow (`utils/relatedRows.ts`). */
+  parts?: RelationPart[];
+  /** A relationship cell that names a related row: marked new. */
+  made?: boolean;
 }
 
 const OK: CellInfo = { tint: "", blocks: false, missing: false };
@@ -556,51 +585,7 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
   }
   if (col.kind === "relation") {
     const parts = relationParts(row, col, v, L, suggest);
-    const target = L.typeName(col.targetTypeId);
-    const twin = parts.find((p) => p.twins);
-    if (twin) {
-      const notes = homonymNotes(
-        twin.twins!.map((t) => {
-          const e = L.entity(t.id);
-          return { id: t.id, detail: e ? entityCardLine(e, L.language) : undefined, createdAt: t.createdAt ? formatDate(t.createdAt) : undefined };
-        }),
-      );
-      return {
-        tint: "warn",
-        blocks: true,
-        missing: false,
-        message: twinsMessage(twin.twins!.length, target, twin.text),
-        actions: twin.twins!.map((t) => ({
-          kind: "pick" as const,
-          label: twinLabel(target, notes.get(t.id)),
-          to: twin.text,
-          id: t.id,
-        })),
-      };
-    }
-    const open = parts.find((p) => p.close);
-    if (open)
-      return {
-        tint: "warn",
-        blocks: true,
-        missing: false,
-        message: closeMessage(open.closeCount!, target, open.text),
-        actions: [
-          ...open.close!.map((t) => ({ kind: "use" as const, label: useLabel(t), from: open.text, to: t })),
-          { kind: "as-new", label: asNewLabel(open.text, target), to: open.text, adds: true },
-        ],
-      };
-    const fresh = parts.filter((p) => p.isNew);
-    const ownRow = parts.find((p) => p.rowKey);
-    if (!fresh.length)
-      return ownRow ? { ...OK, message: `“${ownRow.text}” is ${target} row ${ownRow.rowN} of this batch: it links to the entity that row becomes.` } : OK;
-    const first = fresh[0];
-    return {
-      ...OK,
-      message: `“${first.text}” matches no ${target}. Creating this batch will also create it as a new ${target}.`,
-      actions: (first.near ?? []).map((t) => ({ kind: "use" as const, label: useLabel(t), from: first.text, to: t })),
-      news: fresh.map((p) => ({ kind: "entity", label: p.text, groupId: col.targetTypeId, groupName: target })),
-    };
+    return { ...relationInfo(row, col, parts, L), parts, ...(parts.some((p) => p.made) ? { made: true } : {}) };
   }
   const f = col.field;
   if (f.type === "select" || f.type === "multiselect") {
@@ -631,6 +616,79 @@ export function cellInfo(row: BatchRow, col: BatchColumn, value: string, L: Grid
   // Warnings (a far-off date, an http link) do not hold a row back.
   const message = scalarCellMessage(f, v);
   return message ? { tint: "warn", blocks: true, missing: false, message } : OK;
+}
+
+/** A relationship cell's state, from its titles resolved. */
+function relationInfo(row: BatchRow, col: BatchColumn & { kind: "relation" }, parts: RelationPart[], L: GridLookups): CellInfo {
+  const target = L.typeName(col.targetTypeId);
+  const twin = parts.find((p) => p.twins);
+  if (twin) {
+    const notes = homonymNotes(
+      twin.twins!.map((t) => {
+        const e = L.entity(t.id);
+        return { id: t.id, detail: e ? entityCardLine(e, L.language) : undefined, createdAt: t.createdAt ? formatDate(t.createdAt) : undefined };
+      }),
+    );
+    return {
+      tint: "warn",
+      blocks: true,
+      missing: false,
+      message: twinsMessage(twin.twins!.length, target, twin.text),
+      actions: twin.twins!.map((t) => ({
+        kind: "pick" as const,
+        label: twinLabel(target, notes.get(t.id)),
+        to: twin.text,
+        id: t.id,
+      })),
+    };
+  }
+  const open = parts.find((p) => p.close);
+  if (open)
+    return {
+      tint: "warn",
+      blocks: true,
+      missing: false,
+      message: closeMessage(open.closeCount!, target, open.text),
+      actions: [
+        ...open.close!.map((t) => ({ kind: "use" as const, label: useLabel(t), from: open.text, to: t })),
+        { kind: "as-new", label: asNewLabel(open.text, target), to: open.text, adds: true },
+      ],
+    };
+  // A title whose related row the reader removed, or that had no room.
+  const lost = parts.find((p) => p.isNew && row.unmade?.[col.id]?.[foldLabel(p.text)]);
+  if (lost) {
+    const removed = row.unmade![col.id][foldLabel(lost.text)] === "removed";
+    return {
+      tint: "warn",
+      blocks: true,
+      missing: false,
+      message: removed
+        ? `“${lost.text}” matches no ${target}, and its new row was removed. Use an existing ${target}, or add the row back.`
+        : `“${lost.text}” matches no ${target}, and the batch is full: it holds ${BATCH_MAX_ROWS.toLocaleString()} rows, new related entities included. Remove rows to make room for its row, or use an existing ${target}.`,
+      actions: [
+        ...(lost.near ?? []).map((t) => ({ kind: "use" as const, label: useLabel(t), from: lost.text, to: t })),
+        ...(removed ? [{ kind: "restore-row" as const, label: "Add its row back", to: lost.text, adds: true }] : []),
+      ],
+    };
+  }
+  const fresh = parts.filter((p) => p.isNew);
+  const made = parts.find((p) => p.made);
+  const ownRow = parts.find((p) => p.rowKey && !p.made);
+  if (!fresh.length && made)
+    return {
+      ...OK,
+      message: `“${made.text}” is new: ${target} row ${made.rowN} of this batch, created with it.`,
+      actions: (made.near ?? []).map((t) => ({ kind: "use" as const, label: useLabel(t), from: made.text, to: t })),
+    };
+  if (!fresh.length)
+    return ownRow ? { ...OK, message: `“${ownRow.text}” is ${target} row ${ownRow.rowN} of this batch: it links to the entity that row becomes.` } : OK;
+  const first = fresh[0];
+  return {
+    ...OK,
+    message: `“${first.text}” matches no ${target}. Creating this batch will also create it as a new ${target}.`,
+    actions: (first.near ?? []).map((t) => ({ kind: "use" as const, label: useLabel(t), from: first.text, to: t })),
+    news: fresh.map((p) => ({ kind: "entity", label: p.text, groupId: col.targetTypeId, groupName: target })),
+  };
 }
 
 /* ── Rows' status ───────────────────────────────────────────────────────── */

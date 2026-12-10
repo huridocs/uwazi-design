@@ -125,11 +125,25 @@ function ListSheet({
   const uploaded = rows.filter((r) => r.doc && staged.get(r.doc.key)?.state === "uploaded").length;
   // Rows the grid made on a wider screen: kept, not shown, not created here.
   const waiting = draft.rows.filter((r) => !listedRow(r) && rowHasContent(r));
-  const typed = waiting.filter((r) => r.origin === "typed").length;
-  const imported = waiting.length - typed;
-  const waitLine = waiting.length
-    ? `${[typed ? plural(typed, "typed row") : "", imported ? plural(imported, "imported row") : ""].filter(Boolean).join(" and ")} ${waiting.length === 1 ? "waits" : "wait"} for a wider\u00a0screen.`
-    : "";
+  // The grid's related rows (`utils/relatedRows.ts`): one a listed row names
+  // and that is ready is created with it; the rest wait.
+  const namedHere = new Set(rows.flatMap((r) => Object.values(r.links ?? {}).flatMap((m) => Object.values(m))));
+  const relatedGo = waiting.filter((r) => {
+    if (!r.related || !namedHere.has(r.key)) return false;
+    const k = checkRow(r, templateGrid(corpus, r.typeId, language), (c) => r.cells[c] ?? "", L).status?.kind;
+    return k === "ready" || k === "incomplete";
+  });
+  const related = waiting.filter((r) => r.related && !relatedGo.includes(r)).length;
+  const typed = waiting.filter((r) => r.origin === "typed" && !r.related).length;
+  const imported = waiting.length - typed - related - relatedGo.length;
+  const waitParts = [typed ? plural(typed, "typed row") : "", imported ? plural(imported, "imported row") : "", related ? plural(related, "new related entity", "new related entities") : ""].filter(Boolean);
+  const waitCount = waiting.length - relatedGo.length;
+  const waitLine = [
+    relatedGo.length ? `Also creates ${plural(relatedGo.length, "new related entity", "new related entities")} that these rows\u00a0name.` : "",
+    waitCount ? `${waitParts.length > 1 ? `${waitParts.slice(0, -1).join(", ")} and ${waitParts[waitParts.length - 1]}` : waitParts[0]} ${waitCount === 1 ? "waits" : "wait"} for a wider\u00a0screen.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   // New files join the open template's group, or the last group.
   const addTo = groups.includes(draft.active) ? draft.active : (groups[groups.length - 1] ?? draft.active);
 
