@@ -321,14 +321,16 @@ function FilesActionBar({
         {folded ? (
           <Hint text="Add file" describe={false}>
             {(hint) => (
-              <button {...hint} type="button" onClick={onAddFile} aria-label="Add file" className={`${icon} ${BAR_LEAD}`}>
+              <button {...hint} type="button" onClick={onAddFile} aria-label="Add file" data-gutter-align="box" className={`${icon} ${BAR_LEAD}`}>
                 <Plus size={15} aria-hidden />
               </button>
             )}
           </Hint>
         ) : (
+          // Its box meets the gutter, as the Library footer's first action.
           <button
             onClick={onAddFile}
+            data-gutter-align="box"
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium ${BAR_LEAD} rounded-md transition-colors cursor-pointer`}
           >
             <span className="text-ink-tertiary">+</span> Add file

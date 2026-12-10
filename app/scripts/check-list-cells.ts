@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import {
   cellEditResult,
   cellValueOf,
+  checkedField,
   fillDownPlan,
   fillScope,
   fillSummary,
@@ -14,6 +15,7 @@ import {
   incompleteColumns,
   listCellKind,
   lockedEntityIds,
+  markdownLine,
   metaColumnName,
   otherLanguagesNote,
   parseCell,
@@ -302,6 +304,38 @@ test("Cmd/Ctrl+Z reaches only the collection shown", () => {
   assert.equal(latestFor(list, "mock", alive)?.ref, "r1");
   // A collection with no change: nothing, never the other one's.
   assert.equal(latestFor(list, "nepal", alive), undefined);
+});
+
+test("a link cell is checked as Batch entry checks it, also on a record with no link yet", () => {
+  // The field to check: the record's own, else a link stand-in; other kinds
+  // without a field are not checked.
+  const held = { type: "link", label: "URL", value: "https://a.org" };
+  assert.equal(checkedField("link", held, "URL"), held);
+  assert.deepEqual(checkedField("link", undefined, "URL"), { type: "link", label: "URL" });
+  assert.equal(checkedField("text", undefined, "Notes"), undefined);
+  // What ListGrid passes as `issue` refuses a value that is not a link, with
+  // Batch entry's wording (scalarCellMessage, utils/cellValues.ts).
+  const notALink = (t: string) => {
+    const url = t.includes("|") ? t.slice(t.indexOf("|") + 1).trim() : t.trim();
+    return /^(https?:\/\/)?[^\s/]+\.[^\s]+$/.test(url) ? null : `“${t}” is not a link; use label|https://… or the address alone.`;
+  };
+  const o = { ...base, label: "URL", before: "", issue: notALink, link: (t: string) => ({ label: "", url: t }) };
+  assert.deepEqual(parseCell("link", "not a url at all", o), {
+    kind: "refused",
+    message: "“not a url at all” is not a link; use label|https://… or the address alone.",
+  });
+  assert.deepEqual(parseCell("link", "example.org", o), { kind: "link", label: "", url: "example.org" });
+});
+
+test("a markdown column prints its first line as plain text and edits in its popover", () => {
+  assert.equal(listCellKind("meta:mock:bench", { type: "markdown" }), "markdown");
+  assert.equal(markdownLine("## Judges\n\n- **Rafael** Nieto"), "Judges");
+  assert.equal(markdownLine("\n\n> Article *4* of the [Convention](https://oas.org) and `art_5`"), "Article 4 of the Convention and art_5");
+  assert.equal(markdownLine("![seal](x.png)\n---\n1. First_name stays"), "First_name stays");
+  assert.equal(markdownLine("<p>Plain <b>text</b></p>"), "Plain text");
+  assert.equal(markdownLine("  \n "), "");
+  // The popover commits the textarea: its line breaks stay.
+  assert.deepEqual(parseCell("markdown", "Line one\n\nLine two\n", { ...base, before: "" }), { kind: "value", value: "Line one\n\nLine two" });
 });
 
 test("finishing incomplete rows: the columns of the missing required properties", () => {

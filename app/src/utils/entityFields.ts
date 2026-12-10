@@ -198,9 +198,10 @@ const COMPATIBLE: Record<string, string> = {
   markdown: "text",
 };
 const family = (t: string) => COMPATIBLE[t] ?? t;
-/** Not a column: a picture, a preview, a table, a recording, a paragraph
- *  (spec §2.1: too long for a cell). */
-const NOT_A_COLUMN = new Set(["image", "preview", "nested", "media", "markdown"]);
+/** Not a column: a picture, a preview, a table, a recording. A paragraph
+ *  (markdown) is one: its cell prints the first line as plain text and edits
+ *  in a popover, off until ticked in Display. */
+const NOT_A_COLUMN = new Set(["image", "preview", "nested", "media"]);
 
 /** The columns a corpus's templates offer, in template order: properties
  *  with the same name and a compatible type are one column, labelled as the
@@ -221,7 +222,8 @@ export function propertyColumns(templates: TemplateDef[]): PropertyColumn[] {
       }
       if (seen) continue; // same name, another type: the first one keeps the column
       byName.set(p.name, {
-        col: { name: p.name, label: p.label, sortable: !!p.prioritySorting, templates: [t.name], type: family(p.type) },
+        // A markdown column keeps its own type: its cell prints plain text.
+        col: { name: p.name, label: p.label, sortable: !!p.prioritySorting, templates: [t.name], type: p.type === "markdown" ? "markdown" : family(p.type) },
         family: family(p.type),
       });
     }

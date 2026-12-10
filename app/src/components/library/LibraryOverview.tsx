@@ -84,11 +84,11 @@ const HERO_NETWORK_H = 280;
 /** Records shown as cards under "Most connected records". */
 const FEATURED = 6;
 const FEATURED_PER_TEMPLATE = 2;
-const FEATURED_TITLE = { connected: "Most connected records", recent: "Recently modified", cited: "Most cited records", manual: "Featured records", none: "" };
+const FEATURED_TITLE = { connected: "Most connected entities", recent: "Recently modified", cited: "Most cited entities", manual: "Featured entities", none: "" };
 const FEATURED_COPY = {
-  connected: "The records linked to the most others. Sources are left out: they are cited by many records they say little about.",
-  recent: "The records changed most recently.",
-  cited: "The records other records refer to most often.",
+  connected: "The entities linked to the most others. Sources are left out: they are cited by many entities they say little about.",
+  recent: "The entities changed most recently.",
+  cited: "The entities other entities refer to most often.",
   manual: undefined,
   none: undefined,
 };
@@ -407,7 +407,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
     top.length === 0
       ? null
       : bindSentences(
-          `${top[0].name} is the largest, with ${plural(top[0].count, "record")}` +
+          `${top[0].name} is the largest, with ${plural(top[0].count, "entity", "entities")}` +
             (top.length > 1 ? `, then ${listWords(top.slice(1).map((t) => t.name))}.` : "."),
         );
   const contentLanguages = summary.languages.filter(([l]) => l !== "Other").map(([l]) => l);
@@ -418,19 +418,19 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
     ? null
     : bindSentences(
         datesFocus
-          ? `${pct(dated.length - datesFocus.outside, dated.length)} of the dated records fall ${
+          ? `${pct(dated.length - datesFocus.outside, dated.length)} of the dated entities fall ${
               sameDay(datesFocus.min, datesFocus.max) ? `on ${windowWords(datesFocus.min, datesFocus.max)}` : `between ${longDay(datesFocus.min)} and ${longDay(datesFocus.max)}`
             }.` +
               (datesFocus.outside > 0 ? ` The other ${n(datesFocus.outside)} run from ${spanWords(summary.extent.min, summary.extent.max)}.` : "")
-          : `Dated records run ${rangePhrase(summary.extent.min, summary.extent.max)}.` +
-              (total - dated.length > 0 ? ` ${plural(total - dated.length, "record has", "records have")} no date.` : ""),
+          : `Dated entities run ${rangePhrase(summary.extent.min, summary.extent.max)}.` +
+              (total - dated.length > 0 ? ` ${plural(total - dated.length, "entity has", "entities have")} no date.` : ""),
       );
   const whereCopy = bindSentences(`${pct(summary.located, total)} of the ${plural(total, "entity", "entities")} in the collection.`);
   const firstCommunity = network?.communities[0];
   const connectsCopy =
     network && firstCommunity
       ? bindSentences(
-          `The largest, with ${plural(firstCommunity.size, "record")}, gathers around ${firstCommunity.name}` +
+          `The largest, with ${plural(firstCommunity.size, "entity", "entities")}, gathers around ${firstCommunity.name}` +
             (firstCommunity.with.length ? `, with ${listWords(firstCommunity.with)}.` : "."),
         )
       : null;
@@ -527,13 +527,13 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
         >
           {ready ? (
             <BarList
-              label="Records per template"
+              label="Entities per template"
               rows={summary.byType.slice(0, templatesShown).map(([id, count]) => ({
                 key: id,
                 label: typeOf(id).name,
                 color: typeOf(id).color,
                 count,
-                action: `Show the ${n(count)} ${typeOf(id).name} records`,
+                action: `Show the ${n(count)} ${typeOf(id).name} entities`,
                 onClick: () => enter("cards", () => setTypes({ [id]: true })),
               }))}
               more={
@@ -565,13 +565,13 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                   {showContains && (
                     <Group title="Contains" note={`of ${plural(total, "entity", "entities")}`}>
                       <BarList
-                        label="Records by what they contain"
+                        label="Entities by what they contain"
                         scaleTo={total}
                         rows={containsRows.map((r) => ({
                           key: `contains:${r.id}`,
                           label: r.label,
                           count: r.count,
-                          action: `Show the ${n(r.count)} records with ${r.label.toLowerCase()}`,
+                          action: `Show the ${n(r.count)} entities with ${r.label.toLowerCase()}`,
                           onClick: () => enter("cards", () => setContent({ contains: { [r.id]: true } })),
                         }))}
                       />
@@ -580,14 +580,14 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                   {summary.quoted > 0 && (
                     <Group title="Passages" note={`of ${plural(total, "entity", "entities")}`}>
                       <BarList
-                        label="Records with quoted passages"
+                        label="Entities with quoted passages"
                         scaleTo={total}
                         rows={[
                           {
                             key: "quotes:has",
                             label: "Quoted passages",
                             count: summary.quoted,
-                            action: `Show the ${n(summary.quoted)} records with quoted passages`,
+                            action: `Show the ${n(summary.quoted)} entities with quoted passages`,
                             onClick: () => enter("cards", () => setContent({ quotes: { has: true } })),
                           },
                         ]}
@@ -599,13 +599,13 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
               {showLanguages && (
                 <Group title="Language" note={`of ${plural(total, "entity", "entities")}`}>
                   <BarList
-                    label="Records by the language of their content"
+                    label="Entities by the language of their content"
                     scaleTo={total}
                     rows={summary.languages.map(([l, count]) => ({
                       key: `language:${l}`,
                       label: l,
                       count,
-                      action: `Show the ${n(count)} records in ${l}`,
+                      action: `Show the ${n(count)} entities in ${l}`,
                       onClick: () => enter("cards", () => setContent({ language: { [l]: true } })),
                     }))}
                   />
@@ -627,8 +627,8 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
               datesFocus
                 ? sameDay(datesFocus.min, datesFocus.max)
                   ? { value: `${clock(Math.floor(datesFocus.min / 60_000) * 60_000, "minute")}–${clock(Math.floor(datesFocus.max / 60_000) * 60_000, "minute")}`, label: longDay(datesFocus.min) }
-                  : { value: spanFigure(datesFocus.min, datesFocus.max), label: `${pct(dated.length - datesFocus.outside, dated.length)} of the dated records` }
-                : { value: spanFigure(summary.extent.min, summary.extent.max), label: plural(dated.length, "dated record") }
+                  : { value: spanFigure(datesFocus.min, datesFocus.max), label: `${pct(dated.length - datesFocus.outside, dated.length)} of the dated entities` }
+                : { value: spanFigure(summary.extent.min, summary.extent.max), label: plural(dated.length, "dated entity", "dated entities") }
             }
             copy={whenCopy}
             action={{ label: "Open Timeline", onClick: () => setView("timeline") }}
@@ -643,7 +643,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
       <>
         {/* ── Where ── unless the hero is the map. */}
         {showMap && heroKind !== "map" && (
-          <Band number={nextBand()} title="Where" figure={{ value: n(summary.located), label: summary.located === 1 ? "record with a location" : "records with a location" }} copy={whereCopy} action={{ label: "Open Map", onClick: () => setView("map") }}>
+          <Band number={nextBand()} title="Where" figure={{ value: n(summary.located), label: summary.located === 1 ? "entity with a location" : "entities with a location" }} copy={whereCopy} action={{ label: "Open Map", onClick: () => setView("map") }}>
             <div className="relative h-[18rem] @3xl:h-[22rem] rounded-md overflow-hidden bg-vellum">{mapView}</div>
           </Band>
         )}
@@ -656,7 +656,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
           <Band
           number={nextBand()}
             title="How it connects"
-            figure={ready && network ? { value: n(network.communities.length), label: network.communities.length === 1 ? "community of linked records" : "communities of linked records" } : undefined}
+            figure={ready && network ? { value: n(network.communities.length), label: network.communities.length === 1 ? "community of linked entities" : "communities of linked entities" } : undefined}
             copy={ready ? connectsCopy : null}
             action={ready ? { label: "Open Network", onClick: () => setView("network") } : undefined}
            
@@ -670,7 +670,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                   color: mixedTemplates ? typeOf(c.typeId).color : undefined,
                   sub: c.with.length ? `with ${c.with.join(", ")}` : undefined,
                   count: c.size,
-                  action: `Open the Network on ${c.name}'s community, ${plural(c.size, "record")}`,
+                  action: `Open the Network on ${c.name}'s community, ${plural(c.size, "entity", "entities")}`,
                   onClick: () => {
                     setCentre(c.id);
                     setView("network");
@@ -754,7 +754,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
           <Band
           number={nextBand()}
             title="Most used values"
-            copy={bindSentences(`The values the records share most often, in ${listWords(facets.map((f) => f.title))}.`)}
+            copy={bindSentences(`The values the entities share most often, in ${listWords(facets.map((f) => f.title))}.`)}
            
           >
             <div className={`grid grid-cols-1 gap-x-8 gap-y-6 ${facets.length === 1 ? "" : "@3xl:grid-cols-2"}`}>
@@ -766,7 +766,7 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                       key: v,
                       label: v,
                       count,
-                      action: `Show the ${n(count)} records with ${f.title} ${v}`,
+                      action: `Show the ${n(count)} entities with ${f.title} ${v}`,
                       onClick: () =>
                         enter("cards", () => {
                           if (f.kind === "country") setCountries({ [v]: true });
@@ -896,10 +896,10 @@ export function LibraryOverview({ loading }: { loading: boolean }) {
                   : heroKind === "sync" && syncModel
                     ? `${plural(syncModel.lanes.filter((l) => l.start !== undefined).length, "recording")} on one clock, with the ${plural(syncModel.volleys.length, "volley")} numbered. Bars are the recordings known to run in each ten seconds.`
                     : heroKind === "map"
-                      ? `${plural(summary.located, "record")} with a location`
+                      ? `${plural(summary.located, "entity", "entities")} with a location`
                       : heroKind === "network"
                         ? network
-                          ? `${plural(network.communities.length, "community", "communities")} of linked records. Each dot is a record, in its template's colour.`
+                          ? `${plural(network.communities.length, "community", "communities")} of linked entities. Each dot is an entity, in its template's colour.`
                           : " "
                         : whenCopy ?? scaleNote}
               </span>
@@ -1387,7 +1387,7 @@ export function overviewFactsText(entities: Entity[], source: DataSource): strin
     ...(located > 0 ? [`${n(located)} with a place on the map`] : []),
   ];
   return (
-    plural(entities.length, "record") +
+    plural(entities.length, "entity", "entities") +
     (focus ? `, most of them from ${windowWords(focus.min, focus.max)}` : extent ? ` ${rangePhrase(extent.min, extent.max)}` : "") +
     (langs.length ? `, in ${listWords(langs)}` : "") +
     (withParts.length ? `; ${listWords(withParts)}` : "") +
@@ -1565,7 +1565,7 @@ function OverviewLanes({
                 <button
                   type="button"
                   onClick={() => onLane(lane.typeId)}
-                  aria-label={`Open Timeline on ${type.name}, ${plural(lane.total, "dated record")}`}
+                  aria-label={`Open Timeline on ${type.name}, ${plural(lane.total, "dated entity", "dated entities")}`}
                   className={`shrink-0 flex items-center gap-1.5 pe-2 rounded-md text-start hover:bg-warm cursor-pointer
                     focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-carbon/40 ${stacked ? "h-5 w-full" : "h-full"}`}
                   style={stacked ? undefined : { width: labelW + countW }}
@@ -1592,7 +1592,7 @@ function OverviewLanes({
                         <div key={c.key} className="relative shrink-0 h-full" style={{ width: colW }}>
                           <button
                             type="button"
-                            aria-label={`${type.name}, ${c.label}: ${plural(v, "record")}. Open Timeline on it`}
+                            aria-label={`${type.name}, ${c.label}: ${plural(v, "entity", "entities")}. Open Timeline on it`}
                             onClick={() => onCell(lane.typeId, c, fine)}
                             onMouseEnter={() => setHover(id)}
                             onMouseLeave={() => setHover(null)}
@@ -1613,7 +1613,7 @@ function OverviewLanes({
                           </button>
                           {hover === id && (
                             <ChartTip anchor="above">
-                              {type.name} · {c.label} · {plural(v, "record")}
+                              {type.name} · {c.label} · {plural(v, "entity", "entities")}
                             </ChartTip>
                           )}
                         </div>
@@ -1640,7 +1640,7 @@ function OverviewLanes({
             </div>
           </div>
           <p className="mt-auto pt-1 text-xs text-ink-tertiary">
-            Dot area is the number of dated records per {unit}.
+            Dot area is the number of dated entities per {unit}.
             {more > 0 && ` ${plural(more, "more template")} in Timeline.`}
           </p>
         </>

@@ -39,6 +39,7 @@ import {
   otherLanguagesNote,
   POPOVER_KINDS,
   cellEditResult,
+  checkedField,
   cellValueOf,
   fillDownPlan,
   fillScope,
@@ -357,7 +358,11 @@ export function ListGrid({ columns, data, labels, total, rowOffset, language, mi
           return d && !Number.isNaN(d.getTime()) ? asRecordDate(d) : null;
         },
         datePattern: datePatternLabel(activeDatePattern()),
-        issue: (t) => (field && kind !== "link" ? scalarCellMessage(field, t) : null),
+        // Batch entry's checks, links included.
+        issue: (t) => {
+          const f = checkedField(kind, field, label);
+          return f ? scalarCellMessage(f as MetadataField, t) : null;
+        },
         link: linkParts,
       }),
     );

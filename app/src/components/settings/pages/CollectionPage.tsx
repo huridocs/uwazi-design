@@ -107,7 +107,7 @@ const OVERVIEW_LABEL: Record<keyof OverviewConfig, string> = {
   heroVisual: "Hero visual",
   sections: "Overview sections",
   valueFacets: "Most used values",
-  featured: "Featured records",
+  featured: "Featured entities",
   actions: "Primary actions",
   savedViewId: "Saved view action",
 };
@@ -477,7 +477,7 @@ export function CollectionPage() {
       <SettingsSection
         title="Overview"
         aside
-        description="What a visitor lands on, and what the Library's Overview shows: the introduction, the picture under it, the sections and their order, the featured records and the buttons."
+        description="What a visitor lands on, and what the Library's Overview shows: the introduction, the picture under it, the sections and their order, the featured entities and the buttons."
         action={<PreviewOverviewButton onClick={previewOverview} />}
       >
         <OverviewSettings

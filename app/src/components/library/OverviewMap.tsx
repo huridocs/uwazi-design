@@ -78,7 +78,7 @@ export default function OverviewMap({
         const size = n < 10 ? 28 : n < 100 ? 32 : 38;
         return labelledDivIcon(
           { html: `<span>${n.toLocaleString()}</span>`, className: "map-cluster", iconSize: [size, size] },
-          `Open the map on these ${n.toLocaleString()} records`,
+          `Open the map on these ${n.toLocaleString()} entities`,
         );
       },
     });

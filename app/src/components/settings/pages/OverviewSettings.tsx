@@ -39,29 +39,29 @@ import { SettingsButton } from "../SettingsButton";
  * through `onChange`; the page saves it with the rest. */
 
 const SECTION_META: Record<OverviewSectionId, { label: string; description: string }> = {
-  contents: { label: "What's in it", description: "Records per template." },
-  content: { label: "Content", description: "The documents, images and recordings the records carry, and their languages." },
-  when: { label: "When", description: "Dated records over time." },
-  where: { label: "Where", description: "Records with a location, on a map." },
-  connections: { label: "How it connects", description: "Communities of linked records." },
+  contents: { label: "What's in it", description: "Entities per template." },
+  content: { label: "Content", description: "The documents, images and recordings the entities carry, and their languages." },
+  when: { label: "When", description: "Dated entities over time." },
+  where: { label: "Where", description: "Entities with a location, on a map." },
+  connections: { label: "How it connects", description: "Communities of linked entities." },
   sync: { label: "Sync quality", description: "How closely the recordings agree on each moment's time." },
-  values: { label: "Most used values", description: "The values the records share most often." },
-  featured: { label: "Featured records", description: "A few records, shown as the Library's cards." },
+  values: { label: "Most used values", description: "The values the entities share most often." },
+  featured: { label: "Featured entities", description: "A few entities, shown as the Library's cards." },
 };
 
 const HERO_OPTIONS: { id: OverviewHeroVisual; label: string; help: string }[] = [
-  { id: "auto", label: "Auto", help: "Chosen from what the collection holds: the Sync strip, the map where a fifth of the records have a location, else the time chart." },
-  { id: "map", label: "Map", help: "The records with a location, across the page." },
+  { id: "auto", label: "Auto", help: "Chosen from what the collection holds: the Sync strip, the map where a fifth of the entities have a location, else the time chart." },
+  { id: "map", label: "Map", help: "The entities with a location, across the page." },
   { id: "timeline", label: "Timeline", help: "The time chart of the largest templates, across the page." },
-  { id: "network", label: "Network", help: "The communities of linked records, across the page." },
+  { id: "network", label: "Network", help: "The communities of linked entities, across the page." },
   { id: "none", label: "None", help: "No picture under the introduction; the sections follow it." },
 ];
 
 const FEATURED_OPTIONS: { id: OverviewFeaturedMode; label: string; hint: string }[] = [
-  { id: "connected", label: "Most connected", hint: "The records linked to the most others, at most two per template. Sources are left out." },
-  { id: "recent", label: "Most recent", hint: "The records changed most recently." },
-  { id: "cited", label: "Most cited", hint: "The records the most references point to." },
-  { id: "manual", label: "Hand-picked", hint: `Up to ${OVERVIEW_MAX_FEATURED} records you choose, in your order.` },
+  { id: "connected", label: "Most connected", hint: "The entities linked to the most others, at most two per template. Sources are left out." },
+  { id: "recent", label: "Most recent", hint: "The entities changed most recently." },
+  { id: "cited", label: "Most cited", hint: "The entities the most references point to." },
+  { id: "manual", label: "Hand-picked", hint: `Up to ${OVERVIEW_MAX_FEATURED} entities you choose, in your order.` },
 ];
 
 const ACTION_LABEL: Record<OverviewActionId, string> = {
@@ -163,7 +163,7 @@ export function OverviewSettings({
           onChange={(id) => set({ landing: id as OverviewConfig["landing"] })}
           options={[
             { id: "overview", label: "Overview", hint: "The collection's landing page in the Library: what it holds, when, where, and how it connects." },
-            { id: "library", label: "Library", hint: "The Library's records, in the default view." },
+            { id: "library", label: "Library", hint: "The Library's entities, in the default view." },
             { id: "page", label: "Custom page", hint: "A page, a filtered view, an entity or a document, by its address." },
           ]}
         />
@@ -184,13 +184,13 @@ export function OverviewSettings({
       <SettingsField
         label="Introduction"
         htmlFor={introId}
-        description="The sentence under the collection's name and description. Leave it empty to use the one written from the records, shown here in grey."
+        description="The sentence under the collection's name and description. Leave it empty to use the one written from the entities, shown here in grey."
       >
         <textarea
           id={introId}
           rows={3}
           value={value.intro}
-          placeholder={placeholder || "Written from the records once the collection has loaded."}
+          placeholder={placeholder || "Written from the entities once the collection has loaded."}
           onChange={(e) => set({ intro: e.target.value })}
           className="w-full px-3 py-2 text-sm text-ink bg-warm border border-border rounded-md resize-y placeholder:text-ink-tertiary focus:outline-none focus:ring-2 focus:ring-carbon/20 focus:border-carbon/40 transition-colors"
         />
@@ -462,10 +462,10 @@ function FeaturedChoice({
   const [announce, setAnnounce] = useState("");
   const byId = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities]);
   return (
-    <SettingsField label="Featured records" group>
+    <SettingsField label="Featured entities" group>
       <RadioGroup
         name="overview-featured"
-        ariaLabel="Featured records"
+        ariaLabel="Featured entities"
         value={mode}
         onChange={(id) => onChange({ mode: id as OverviewFeaturedMode, ids })}
         options={FEATURED_OPTIONS.map((o) => ({ id: o.id, label: o.label, hint: o.hint }))}
@@ -473,7 +473,7 @@ function FeaturedChoice({
       {mode === "manual" && (
         <div className="mt-2 flex flex-col gap-1.5">
           {ids.length > 0 && (
-            <ol aria-label="Hand-picked records" className="flex flex-col gap-1.5">
+            <ol aria-label="Hand-picked entities" className="flex flex-col gap-1.5">
               {ids.map((id, i) => {
                 const e = byId.get(id);
                 const title = e?.title ?? id;
@@ -530,7 +530,7 @@ function FeaturedChoice({
               disabled={ids.length >= OVERVIEW_MAX_FEATURED}
               onClick={() => setPicking(true)}
             >
-              Add records
+              Add entities
             </SettingsButton>
             <span className="text-xs text-ink-tertiary tabular-nums">
               {ids.length} of {OVERVIEW_MAX_FEATURED}
@@ -585,7 +585,7 @@ function RecordPicker({
   return (
     <Modal
       component="FeaturedRecordPicker"
-      title="Add featured records"
+      title="Add featured entities"
       subtitle={`${picked.length} of ${max}`}
       size="md"
       height="34rem"
@@ -601,10 +601,10 @@ function RecordPicker({
         </>
       }
     >
-      <ModalSearchRow value={q} onChange={setQ} placeholder="Search records by title" ariaLabel="Search records by title" autoFocus />
-      <ModalList aria-label="Records">
+      <ModalSearchRow value={q} onChange={setQ} placeholder="Search entities by title" ariaLabel="Search entities by title" autoFocus />
+      <ModalList aria-label="Entities">
         {rows.length === 0 ? (
-          <li className="py-6 text-center text-xs text-ink-tertiary">No record matches.</li>
+          <li className="py-6 text-center text-xs text-ink-tertiary">No entity matches.</li>
         ) : (
           rows.map((e) => {
             const on = picked.includes(e.id);

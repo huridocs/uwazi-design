@@ -6,6 +6,7 @@ import { UploadStateMark } from "./UploadStateMark";
 import { HighlightedText } from "../shared/HighlightedText";
 import { EntityTypeTag } from "../shared/EntityTypeTag";
 import { entityPropertyValue, type PropertyColumn } from "../../utils/entityFields";
+import { markdownLine } from "../../utils/listCellEdit";
 import type { Entity } from "../../data/entities";
 import type { Language } from "../../atoms/language";
 import type { Column } from "../shared/DataTable";
@@ -68,6 +69,7 @@ const META_TRACK: Record<string, string> = {
   text: LIST_TRACK.long,
   link: LIST_TRACK.long,
   geolocation: LIST_TRACK.long,
+  markdown: LIST_TRACK.long,
 };
 
 /** A cut value names itself on hover: the native tooltip, set only when the
@@ -301,7 +303,11 @@ export function metaColumn(col: PropertyColumn, source: DataSource): ListColumnS
       // Several values: the first two, then "+N" (a relationship, its first
       // title). A paragraph: its first line.
       const two = field.kind !== "relationship" && (field.values?.length ?? 0) > 1;
-      const text = two ? field.values!.slice(0, 2).join(", ") : field.value.split("\n")[0];
+      const text = two
+        ? field.values!.slice(0, 2).join(", ")
+        : col.type === "markdown"
+          ? markdownLine(field.value)
+          : field.value.split("\n")[0];
       const more = (field.more ?? 0) - (two ? 1 : 0);
       return (
         <span data-part="meta" className="flex items-baseline gap-1 min-w-0 text-ink-secondary">

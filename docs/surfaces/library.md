@@ -151,7 +151,7 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   the key facts as one generated sentence, Browse / Search / one more view), a hero visual from the
   collection's data (the Sync strip, the map from 20% located, else the time lanes), then bands
   divided by thin ink rules, each a heading, a large figure, a sentence and its Open link beside one
-  visual, and featured records as Library cards (most connected, two per template at most,
+  visual, and featured entities as Library cards (most connected, two per template at most,
   thumbnails by the Auto rule over the set). It reads the whole collection and has nothing applied: a search, a filter or an open
   record leaves it for Cards, and choosing it clears all three. Each chart is an entry point
   that applies its filter and opens a view; `libraryOverviewOriginAtom` then brings the reader
@@ -271,7 +271,8 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   sheet; a connected entity opened from it stacks on top (`MobileOverlayStack`). Bulk edit is
   listed in the phone's Actions sheet, disabled ("Bulk edit needs a wider screen").
   - Where a cell edits (`listCellKind`): title, text, numeric, date, select and link in the cell
-    (a link as `label|url` or the address, `linkParts`); multiselect (ticks with a search),
+    (a link as `label|url` or the address, `linkParts`, refused with Batch entry's message when
+    it is not a link, also on a record with no link yet, `checkedField`); multiselect (ticks with a search),
     relationship (the form's picker, `RelationshipFieldEditor compact`, on the connection) and
     markdown (a textarea) in a popover; every other property type, a select or multiselect
     bound to no thesaurus and a relationship to any template in the drawer's edit form ("Edit in
@@ -291,7 +292,9 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     to the cell only when it fell to the page. A picked entity stays in the picker for the next
     one.
   - Cells print several values as "A, B +2" (a relationship: its first title "+4") and a
-    paragraph's first line.
+    paragraph's first line. A markdown property is a column, off by default in Display: its
+    cell prints the first line that holds text, without the markup (`markdownLine`). The
+    Sample's Court Case has two (Articles invoked, Bench).
   - The table is a `grid` (`DataTable`'s `grid` prop: `aria-rowcount`/`colcount` for the whole
     list, row and column indexes). The row is one tab stop: its preview button. The select box
     is not a stop (`EntitySelectBox tabIndex -1`); Space on the row's button toggles the row while

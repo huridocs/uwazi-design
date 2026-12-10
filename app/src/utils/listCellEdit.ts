@@ -115,6 +115,38 @@ export type CellParse = CellValue | { kind: "same" } | { kind: "refused"; messag
 
 const requiredMessage = (o: { label: string; templateName: string }) => `${o.label} is required by the ${o.templateName} template.`;
 
+/** A markdown value as one line of plain text, for its List cell: the first
+ *  line that holds text, without the markup (heading, quote and list marks,
+ *  emphasis, code ticks, HTML tags; a link prints its text, an image
+ *  nothing). */
+export function markdownLine(md: string): string {
+  for (const raw of md.split("\n")) {
+    const line = raw
+      .replace(/<[^>]+>/g, "")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)+/, "")
+      .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
+      .replace(/(^|[^\w*])[*_](\S(?:.*?\S)?)[*_](?=[^\w*]|$)/g, "$1$2")
+      .replace(/`([^`]*)`/g, "$1")
+      .trim();
+    if (line && !/^[-*_=]{3,}$/.test(line)) return line;
+  }
+  return "";
+}
+
+/** The field a typed value is checked against with Batch entry's checks
+ *  (`scalarCellMessage`). A link cell on a record that holds no value yet
+ *  has no field to read; a stand-in link field takes its place, so the link
+ *  is checked there too. Other kinds without a field are not checked. */
+export function checkedField<F extends { type: string; label: string }>(
+  kind: ListCellKind,
+  field: F | undefined,
+  label: string,
+): F | { type: "link"; label: string } | undefined {
+  return field ?? (kind === "link" ? { type: "link", label } : undefined);
+}
+
 /** What committing `text` in a cell edited in place does. Markdown is text
  *  here: its popover commits the textarea's text. */
 export function parseCell(kind: ListCellKind, text: string, o: CellParseInput): CellParse {

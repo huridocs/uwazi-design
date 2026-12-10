@@ -309,11 +309,13 @@ function keptDraftNote(
   const keys = fileKeys(rows);
   const sending = keys.filter((k) => ["queued", "uploading"].includes(staged.get(k)?.state ?? "")).length;
   const held = `${plural(rows.length, "row")}${keys.length ? ` and ${plural(keys.length, "file")}` : ""}`;
+  // "1 row stays", "1 row and 1 file stay".
+  const stay = rows.length + keys.length === 1 ? "stays" : "stay";
   return {
     id: draftNote(d.corpus),
     kind: "info",
     title: d.list ? "Upload kept as a draft" : "Batch entry kept as a draft",
-    detail: `${held} stay for this session.${sending ? ` ${plural(sending, "file")} ${sending === 1 ? "keeps" : "keep"} uploading.` : ""}`,
+    detail: `${held} ${stay} for this session.${sending ? ` ${plural(sending, "file")} ${sending === 1 ? "keeps" : "keep"} uploading.` : ""}`,
     time,
     read,
     actions: [

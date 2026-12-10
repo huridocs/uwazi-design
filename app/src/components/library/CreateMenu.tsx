@@ -113,6 +113,8 @@ export function CreateMenu({
             {...hint}
             type="button"
             data-part="create"
+            // Its box meets the gutter: the footer's first action.
+            data-gutter-align="box"
             onClick={() => (presetType ? onCreate(presetType.id) : onAll())}
             aria-label={label}
             aria-haspopup={presetType ? undefined : "dialog"}

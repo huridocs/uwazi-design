@@ -64,7 +64,9 @@ export function AuthLayout({ component, children }: { component: string; childre
             src={loginArtFallback(art)}
             alt=""
             decoding="async"
-            fetchPriority="high"
+            // React 18 does not know the camelCase prop and warns; the DOM
+            // attribute is lowercase.
+            {...{ fetchpriority: "high" }}
             onLoad={() => setLoaded(true)}
             data-art={art.id}
             className={`login-art absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-out motion-reduce:transition-none ${

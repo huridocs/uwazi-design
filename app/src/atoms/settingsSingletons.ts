@@ -168,7 +168,7 @@ const OVERVIEW_LABEL: Record<keyof OverviewConfig, string> = {
   heroVisual: "Overview hero visual",
   sections: "Overview sections",
   valueFacets: "Overview values",
-  featured: "Overview featured records",
+  featured: "Overview featured entities",
   actions: "Overview actions",
   savedViewId: "Overview saved view",
 };

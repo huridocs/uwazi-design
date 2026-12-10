@@ -256,6 +256,8 @@ function BarButton({
           aria-label={label}
           aria-disabled={disabled || undefined}
           onClick={disabled ? undefined : onClick}
+          // The first one's box meets the gutter, as the idle bar's Create.
+          data-gutter-align="box"
           className={`hidden sm:flex shrink-0 items-center justify-center ${text ? "gap-1.5 px-2 text-xs font-medium" : "w-8"} h-8 ${
             tone === "lead" ? BAR_LEAD : tone === "danger" ? BAR_DANGER : BAR_GHOST
           } rounded-md transition-colors ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
