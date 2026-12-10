@@ -41,6 +41,7 @@ import { openEntityAtom, focusEntityForPreviewAtom } from "../atoms/focusedEntit
 import { scrollToPageAtom } from "../atoms/selection";
 import { useNotify } from "../hooks/useNotify";
 import { useDirtyGuard } from "../hooks/useDirtyGuard";
+import { editSessionOpenAtom } from "../atoms/dirtyGuard";
 import {
   ALL_MATCH_TYPES,
   clearLibraryFacetsAtom,
@@ -499,6 +500,7 @@ export function LibraryView() {
   const searchMatch = useAtomValue(librarySearchMatchAtom);
   const notify = useNotify();
   const guard = useDirtyGuard();
+  const editSessionOpen = useAtomValue(editSessionOpenAtom);
 
   /* ── Footer actions ───────────────────────────────────────────────────── */
   const store = useStore();
@@ -2809,6 +2811,12 @@ export function LibraryView() {
         bare
         defaultSnap={viewMode === "network" || viewMode === "sync" ? "low" : "full"}
         nonModalBelowFull={viewMode === "network" || viewMode === "sync"}
+        // An open form takes the sheet to full height: at the low detent the
+        // keyboard left it no room.
+        raised={editSessionOpen}
+        // The page swaps the record under the open sheet (another node, another
+        // lane): the focus goes back to the latest one on close.
+        contentKey={selectedId}
         ariaLabel="Entity"
         onClose={() =>
           guard(() => {

@@ -31,6 +31,15 @@ interface MobileBottomSheetProps {
    *  Network or Sync canvas, which stays the thing being read). At full
    *  height, or under another layer, it is modal as any sheet. */
   nonModalBelowFull?: boolean;
+  /** The sheet holds a form: it goes to full height (and so modal) when this
+   *  turns true. A sheet that is passive below full does the same when a text
+   *  field in it takes the focus: the keyboard's inset is taken out of the
+   *  sheet's height, and at 40dvh that left the form no room. */
+  raised?: boolean;
+  /** What the sheet shows, when the page can swap it while the sheet stays
+   *  open (the record over the Network canvas): on close the focus goes back
+   *  to what opened this content, not the first (`useFocusTrap`). */
+  contentKey?: unknown;
 }
 
 type Snap = "low" | "half" | "full";
@@ -67,12 +76,21 @@ export function MobileBottomSheet({
   ariaLabel,
   footer,
   nonModalBelowFull = false,
+  raised = false,
+  contentKey,
 }: MobileBottomSheetProps) {
   /* Its place on the phone's sheet stack (atoms/sheetStack). The first layer
      keeps its own height; while something is stacked on it, it rises so its top
      edge peeks above the next one. Every later layer is near full height, its
      top a stagger step below the layer under it. Only the top layer is live. */
-  const layer = useSheetLayer(open, { onClose, label: title ?? ariaLabel });
+  const passiveRef = useRef(false);
+  const panelBox = useRef<{ current: HTMLDivElement | null } | null>(null);
+  const layer = useSheetLayer(open, {
+    onClose,
+    label: title ?? ariaLabel,
+    passive: () => passiveRef.current,
+    contains: (n) => !!n && !!panelBox.current?.current?.contains(n),
+  });
   const stacked = layer.stacked && layer.count > 1;
   const live = open && layer.isTop;
   /* On the app's layer stack too (atoms/layerStack): Bert is not a sheet, and
@@ -85,21 +103,28 @@ export function MobileBottomSheet({
      frame of scrim. A touch tap that opens it on pointer-up (the Network
      canvas) is followed by the browser's click at the same point, and that
      click landed on the scrim and closed the sheet again. */
-  const [snapFor, setSnapFor] = useState({ open, defaultSnap });
-  if (snapFor.open !== open || snapFor.defaultSnap !== defaultSnap) {
-    setSnapFor({ open, defaultSnap });
-    if (open) setSnap(defaultSnap);
+  const [snapFor, setSnapFor] = useState({ open, defaultSnap, raised });
+  if (snapFor.open !== open || snapFor.defaultSnap !== defaultSnap || snapFor.raised !== raised) {
+    setSnapFor({ open, defaultSnap, raised });
+    if (open && (snapFor.open !== open || snapFor.defaultSnap !== defaultSnap)) setSnap(raised ? "full" : defaultSnap);
+    else if (open && raised) setSnap("full");
   }
   /* Not modal: the first layer below full height, with nothing stacked on it,
      where the caller asked for it. The scrim is gone, the page behind is
      live, and the dialog drops `aria-modal`. */
   const passive = nonModalBelowFull && live && snap !== "full" && layer.index <= 0;
+  passiveRef.current = passive;
+  /* A sheet the page opened over it (Filters, a Select in the masthead) does
+     not stack on it (`sheetDetachedAtom`): this one keeps its place and its
+     look under that sheet's scrim, inert, and draws no scrim of its own. */
+  const parked = nonModalBelowFull && open && !live && snap !== "full" && layer.index <= 0 && layer.depth === 0;
   /* The sheet is `role="dialog"` + `aria-modal`, so it traps focus while open
      and gives it back to whatever opened it (the navbar hamburger, a split
      view's sheet trigger). A passive sheet takes and returns the focus the
      same way but does not hold Tab. The same ref drives the drag transform
      below. */
-  const sheetRef = useFocusTrap<HTMLDivElement>(open, undefined, { trap: !passive });
+  const sheetRef = useFocusTrap<HTMLDivElement>(open, contentKey, { trap: !passive });
+  panelBox.current = sheetRef;
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(0);
   const titleId = useId();
@@ -136,12 +161,20 @@ export function MobileBottomSheet({
     if (!live) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || !isTopNow()) return;
+      /* A passive sheet shares the page: Escape is its own only while the
+         focus is in it, or on nothing (then nothing else will take the key).
+         In the search box or on the canvas the key belongs to that control. */
+      if (passive) {
+        const at = document.activeElement;
+        const nowhere = !at || at === document.body;
+        if (!nowhere && !sheetRef.current?.contains(at)) return;
+      }
       e.preventDefault();
       onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [live, onClose, isTopNow]);
+  }, [live, onClose, isTopNow, passive, sheetRef]);
 
   // One detent per drag: low ↔ half ↔ full, and down from the lowest closes.
   const hasLow = defaultSnap === "low";
@@ -232,9 +265,9 @@ export function MobileBottomSheet({
           backgroundColor: "color-mix(in srgb, var(--text-primary) 30%, transparent)",
           // One scrim for the stack: the first layer's. The ones above it are
           // clear, but still take the tap that closes their own layer.
-          opacity: open && layer.index <= 0 && !passive ? 1 : 0,
-          pointerEvents: open && !passive ? "auto" : "none",
-          zIndex: sheetZ(Math.max(0, layer.index)),
+          opacity: open && layer.index <= 0 && !passive && !parked ? 1 : 0,
+          pointerEvents: open && !passive && !parked ? "auto" : "none",
+          zIndex: sheetZ(Math.max(0, layer.z)),
         }}
         onClick={onClose}
         aria-hidden="true"
@@ -244,8 +277,21 @@ export function MobileBottomSheet({
       <div
         ref={sheetRef}
         role="dialog"
-        aria-modal={passive ? undefined : "true"}
-        data-modal={passive ? "false" : "true"}
+        aria-modal={passive || parked ? undefined : "true"}
+        data-modal={passive || parked ? "false" : "true"}
+        onFocusCapture={
+          passive
+            ? (e) => {
+                const t = e.target as HTMLElement;
+                const typed =
+                  t instanceof HTMLTextAreaElement ||
+                  t.isContentEditable ||
+                  (t instanceof HTMLInputElement &&
+                    !["checkbox", "radio", "button", "submit", "range", "file", "color"].includes(t.type));
+                if (typed) setSnap("full");
+              }
+            : undefined
+        }
         aria-labelledby={title && !bare ? titleId : undefined}
         aria-label={bare ? ariaLabel : undefined}
         data-component="MobileBottomSheet"
@@ -262,7 +308,7 @@ export function MobileBottomSheet({
           // Only while open: a closed sheet waits just below the viewport, and
           // its shadow drew a grey band along the bottom edge.
           boxShadow: open ? "0 -8px 24px rgba(0,0,0,0.15)" : "none",
-          zIndex: sheetZ(Math.max(0, layer.index)) + 1,
+          zIndex: sheetZ(Math.max(0, layer.z)) + 1,
           // Clear of the on-screen keyboard too (`--kb`, useKeyboardInset).
           paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + var(--kb, 0px))",
         }}

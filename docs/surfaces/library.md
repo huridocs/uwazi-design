@@ -120,6 +120,23 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   not held in it (`useFocusTrap` with `trap: false`; the dialog drops `aria-modal` and keeps its
   label). Escape and × close it and the focus goes back to what opened it. Dragged to full
   height, or with another sheet stacked on it, it is modal again, with the scrim and the trap.
+  While it is passive:
+  - Escape closes it only when the focus is inside it or on nothing; in the search box or on
+    another control the key is that control's. On the canvas Escape ends the selection, which
+    closes the sheet through the canvas's own rule.
+  - A sheet the page opens (View, Display, Views, Filters, the navbar's menu, Notebook, any
+    `Select` outside it) does not stack on it: it is a first layer of its own
+    (`sheetDetachedAtom`), with no "Back to Entity" and a × that closes only itself, and the
+    record stays parked under its scrim, inert, at its detent. Parking was chosen over closing
+    the record first: closing would lose the reader's place, and with unsaved edits it would
+    raise the dirty guard for a record they did not close. What is opened from inside the
+    sheet (its own Select, a dialog, a connected record) stacks on it as before; the test is
+    where the press or key landed.
+  - Opening the form (`editSessionOpenAtom`, the sheet's `raised`), or focusing a text field in
+    it, takes it to full height, where it is modal: the keyboard's inset comes out of the
+    sheet's height, and at 40dvh the form had no room left.
+  - The sheet passes the record's id as `contentKey`, so after the record is swapped the focus
+    goes back to the last node or lane on close, not the first.
   It takes its height in the render that opens it: the canvas selects on pointer-up, and one
   frame of scrim took the browser's follow-up click and closed the sheet. Like the map, the canvas fills its pane
   (a `bleed-flush` lane with `data-gutter-bleed`, no frame); its controls sit on the 12px gutter

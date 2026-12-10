@@ -312,7 +312,7 @@ export function ActionsSheet({
     <div
       data-component="SelectionActionsSheet"
       className="fixed inset-0 z-50 flex items-end bg-ink/20"
-      style={layer.stacked ? { zIndex: sheetZ(layer.index) } : undefined}
+      style={layer.stacked ? { zIndex: sheetZ(layer.z) } : undefined}
       onClick={onClose}
     >
       <div

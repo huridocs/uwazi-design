@@ -237,7 +237,7 @@ export function Modal({
         }
         // A stacked sheet's scrim is clear (the first layer's dims the page) but
         // still takes the tap that closes it.
-        style={layer.stacked ? { zIndex: sheetZ(layer.index) } : undefined}
+        style={layer.stacked ? { zIndex: sheetZ(layer.z) } : undefined}
         onMouseDown={(e) => {
           if (!dismissOnScrim || e.target !== e.currentTarget) return;
           // The press's default action would move focus to <body> after

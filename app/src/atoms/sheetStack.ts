@@ -11,6 +11,12 @@ import { atom } from "jotai";
  *  Desktop never registers: nothing here changes it. */
 export const sheetStackAtom = atom<string[]>([]);
 
+/** Layers that start a stack of their own instead of going on top of the one
+ *  under them: a sheet the PAGE opened while a passive sheet was up (Filters
+ *  over the Library's record at its low detent). It has no "Back to …", its ×
+ *  closes only itself, and the passive sheet under it is left as it was. */
+export const sheetDetachedAtom = atom<string[]>([]);
+
 /** How a layer is drawn, from its place in the stack. Lengths in rem. */
 export const SHEET_STACK = {
   /** Top edge of the lowest staggered layer, below the navbar's reach. */

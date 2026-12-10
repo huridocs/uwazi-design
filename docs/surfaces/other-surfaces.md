@@ -141,7 +141,9 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   and `useSheetLayer` registers one. `MobileBottomSheet` and `Modal` both register, so a dialog
   opened from a sheet is the next layer. Desktop never registers. A sheet is modal (scrim, focus
   trap, `aria-modal`) except the first layer below full height where the caller passes
-  `nonModalBelowFull` (the Library's record over Network and Sync, `library.md`).
+  `nonModalBelowFull` (the Library's record over Network and Sync, `library.md`). A layer
+  opened from outside a passive sheet starts its own stack (`sheetDetachedAtom`): a layer's
+  `index`, `count` and `depth` are within its stack, `z` and `isTop` across all of them.
 - Phone targets are 44px (`touch-target`, an invisible ::after that changes no drawing): the
   navbar's menu, Beacon, Notebook and Bert, every toolbar button (`TOOL_SHAPE`) and `Select`
   trigger, search tips, the Library footer's Actions and Filters, Pin, and the Files tab's
