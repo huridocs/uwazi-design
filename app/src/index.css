@@ -2,6 +2,10 @@
 @import "./tokens.css";
 @import "./print.css";
 
+/* `phone:` is a phone's screen, not narrow paper: a printed page is under
+   48rem wide too, and print keeps the desktop drawing (the record's cards). */
+@custom-variant phone (@media screen and (width < 48rem));
+
 @theme {
   --color-parchment: var(--bg-primary);
   --color-paper: var(--bg-surface);

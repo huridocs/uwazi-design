@@ -66,8 +66,9 @@ export interface MultiLanguageFieldProps {
    *  template.") has the line. */
   hasMessage?: boolean;
   /** The entity form's flavour: the disclosure is a compact chip in the
-   *  field's label row (drawn into the `[data-part="lang-slot"]` of the
-   *  section this sits in), and the field has no Auto-translate of its own:
+   *  field's label row ("+3 languages", drawn into the
+   *  `[data-part="lang-slot"]` of the section this sits in), and the field
+   *  has no Auto-translate of its own:
    *  the form's bar has one for every field. The line under the field then
    *  holds only the message, at its reserved height. */
   chip?: boolean;
@@ -134,6 +135,8 @@ export function MultiLanguageField({
   const emptyText = `${Math.max(empties.length, 1)} of ${others.length} other languages empty`;
   const summary = empties.length === 0 ? setText : emptyText;
   const shortSummary = `${others.length - empties.length}/${others.length}`;
+  const setCount = others.length - empties.length;
+  const chipText = setCount === 0 ? "Languages" : `+${setCount} ${setCount === 1 ? "language" : "languages"}`;
   /** A language holds a machine-written value no one has edited. */
   const unreviewed = working.length === 0 && others.some((l) => !!machine[l] && !!values[l]?.trim());
 
@@ -344,7 +347,10 @@ export function MultiLanguageField({
                 }`}
             >
               <Languages size={11} className="shrink-0" aria-hidden />
-              {shortSummary}
+              {/* How many other languages hold a value, in words: "+3
+                  languages". With none set it is the bare noun; the tooltip
+                  and the accessible name carry the full count either way. */}
+              {chipText}
               {/* The panel's own mark, while a language holds a machine
                   value nobody has edited. */}
               {unreviewed && (

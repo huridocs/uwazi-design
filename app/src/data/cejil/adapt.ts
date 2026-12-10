@@ -275,6 +275,21 @@ function hasAnyValue(type: string, vals: { value?: unknown; label?: unknown }[])
  *  and print the same excerpt twice under two labels. */
 const HOISTED_KEYS = new Set(["pa_s", "descriptores"]);
 
+/** The template's labels for the hoisted keys, one object per template. */
+const hoistedLabelCache = new Map<string, { country?: string; descriptors?: string }>();
+function hoistedLabelsOf(template: string) {
+  let labels = hoistedLabelCache.get(template);
+  if (!labels) {
+    const props = propsByTemplate.get(template) || [];
+    labels = {
+      country: props.find((p) => p.name === "pa_s")?.label,
+      descriptors: props.find((p) => p.name === "descriptores")?.label,
+    };
+    hoistedLabelCache.set(template, labels);
+  }
+  return labels;
+}
+
 /** All of a property's values as searchable text — every value, full length.
  *
  *  The search counterpart of `formatVals`: a card has a width, so it takes the
@@ -572,6 +587,7 @@ export function cejilLibraryEntities(): Entity[] {
           .map((v) => (typeof v.label === "string" ? v.label : ""))
           .filter(Boolean),
         inherited: inheritedOf(e),
+        hoistedLabels: hoistedLabelsOf(e.template),
       };
     });
   return _libraryEntities;

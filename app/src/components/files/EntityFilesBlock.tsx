@@ -118,7 +118,9 @@ export function EntityFilesBlock({ profile }: { profile: EntityProfile }) {
     <section
       data-component="EntityFilesBlock"
       aria-label="Files"
-      className="bg-paper border border-border/40 rounded-md overflow-hidden"
+      // Phones: the record above is rows with no gutter between items, so the
+      // block brings its own gap.
+      className="bg-paper border border-border/40 rounded-md overflow-hidden phone:mt-3"
     >
       <div className="flex items-center gap-2 min-h-8 max-md:min-h-11 px-4 pt-2">
         <h3 className="flex-1 min-w-0 text-meta font-semibold uppercase tracking-wider text-ink-secondary">Files</h3>

@@ -131,9 +131,9 @@ export function MasonryItem({
       ref={ref}
       data-part="item"
       data-span={full ? "full" : wide ? "wide" : "single"}
-      className={
-        full ? "col-span-full" : wide ? "@[66rem]:col-span-2" : undefined
-      }
+      // Phones: the cards are rows with a hairline between them
+      // (`MetadataCard`), so the item's gutter is left out.
+      className={`phone:pb-0! ${full ? "col-span-full" : wide ? "@[66rem]:col-span-2" : ""}`}
       style={{
         paddingBottom: `${ctx.gutter}px`,
         gridRowEnd: span ? `span ${span}` : undefined,

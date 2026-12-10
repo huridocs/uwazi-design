@@ -3,11 +3,15 @@
 Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibility apply here too).
 
 - `views/RelationshipsView.tsx` (main tab) and `RelationshipsDrawerSection.tsx` (drawer) render
-  the same body, `RelationshipsPanelBody.tsx`, switched on `relViewAtom` (`list | tree | graph`).
+  the same body, `RelationshipsPanelBody.tsx`, switched on `relViewAtom` (`list | tree | graph | when | outline`).
 - Filtering happens only in `useFilteredReferences.ts` (cluster → facets → search → sort). No view
   body filters on its own.
 - Toolbar: `SearchBar` with `ActiveFilterChips` inline, then `ViewControls`,
-  `RelationshipsDisplayMenu` (zoom, group-by, sort) and `FiltersButton`. Zoom applies to grouped
+  `RelationshipsDisplayMenu` (zoom, group-by, sort) and `FiltersButton`. `ViewControls` names
+  every view in words: the Library's labelled `Select` ("View: List", a sheet on phones), and
+  in a toolbar of 42rem or more (the Relationships tab's main pane) the five names as a
+  segment. The measure is the toolbar's own width (`@container/toolbar` on `SearchBar`), not
+  the viewport's. Zoom applies to grouped
   and tree views. In the Relationships tab the toolbar is the first block of the warm lane, under
   DocMeta's rule, so the header has the same shape as on every other tab; it sits outside the
   scroller and stays at the lane's top. The search field and every control (the view switcher,

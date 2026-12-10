@@ -171,6 +171,10 @@ export interface Entity {
   searchFields?: { key?: string; label: string; value: string }[];
   /** Adapter-supplied keyword facet values (e.g. CEJIL "descriptores"/violations). */
   descriptors?: string[];
+  /** The template's own labels for the properties hoisted to `country` and
+   *  `descriptors` (CEJIL: "País", "Descriptores"), so search evidence names
+   *  them as the record and the card do. Absent: "Country", "Descriptors". */
+  hoistedLabels?: { country?: string; descriptors?: string };
   /** Adapter-supplied INHERITED relationship-property values, keyed by propId
    *  (e.g. CEJIL `mecanismo` → the connected body's name). Drives the dynamic
    *  inherited-property filters for sources without a mock entityMetadata

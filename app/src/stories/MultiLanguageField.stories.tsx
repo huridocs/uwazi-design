@@ -52,7 +52,7 @@ function Harness({
         authored={TITLES}
         multiline={multiline}
       />
-      <div className="pt-2 text-meta text-ink-muted">
+      <div className="pt-2 text-meta text-ink-tertiary">
         Everything below this line stays put whether the panel is open or shut.
       </div>
     </div>

@@ -14,6 +14,11 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   shows in the UI; code keeps `agent*`. Identity is `BertMark` (two squares); `UwaziLoader` means
   working. Replies are mocked and streamed. Context is a narrowing chain (`agentScopeAtom`,
   `agentChainAtom`). Dropdowns portal because the modal clips.
+- On phones Bert is a `MobileBottomSheet` on the sheet stack (`bare`, full height, its own
+  header with the mark and the name): the composer sits at the sheet's foot, above the
+  keyboard. The sheet owns the scrim, the focus trap, Escape and the drag handle, and stays
+  mounted while closed; the composer does not take focus on open there. Tablets and desktops
+  keep the landscape panel.
 - Bert's subject is the record open in the entity view, or the one the Library previews in its
   drawer (`libraryOpenEntityIdAtom`), or an entity attached with + Add. With none, the chain ends at
   the view ("View › Library"), the Document chip is left out, the suggestions are the Library's

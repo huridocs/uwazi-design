@@ -40,8 +40,15 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     reference for a quote (`MetadataSnippet.refId`). Later records read "↳ Same passage as …"
     with their page tags; Spine names the earliest record on the axis.
   - What a record leaves out: the title's snippet; section labels unless it mixes properties and
-    pages; a field label after the first line of its run; identical quote text (printed once with
+    pages; a field label after the first line of its run, and every field label where its
+    matches are in one property (the `WhereBadge` names it; beside pages that property's name
+    is the section label in place of "Properties"); identical quote text (printed once with
     "N references"); template · country · year unless the set mixes templates.
+  - A record names a property once per place, with one name: the `WhereBadge` and the label
+    over the excerpts both read `MetadataSnippet.field`, which is the template's label. The
+    properties an adapter hoists (`country`, `descriptors`) take it from `Entity.hoistedLabels`
+    (CEJIL: "País", "Descriptores"). No line between the badge and the excerpts repeats the
+    fields: `MatchedTerms` there is `missedOnly`, the terms the record does not hold.
   - A record's head carries a `WhereBadge` (where it matched: Title, field names, the best pages
     "p.2, p.13 +6"; under 28rem on a line of its own), `UploadStateMark`, `headSlot` and
     `PinToggle`.
@@ -526,6 +533,10 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     sets the column width (`cardGridCols`: 11 / 14 / 18rem, always narrower than landscape's
     21.5rem, never fewer than two columns), and Columns defaults to Auto in every layout.
     Landscape defaults to 3 columns in the Drawer layout (`cardColumnsDefault(layout, frame)`).
+  - Phones draw landscape and side cards in one column, whatever Columns says: at 390px two
+    columns wrapped every label, made a card about 550px tall and dropped the template's name
+    from its footer. Portrait keeps its two columns. Display › Columns reports the count in
+    effect.
   - Fit (`libraryThumbFitAtom`): `auto` covers when the image's orientation matches the frame
     and mats otherwise; `cover` fills; `contain` mats.
   - Every box has a definite size before load. The list chip is always square.

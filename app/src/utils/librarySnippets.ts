@@ -151,7 +151,9 @@ export function entitySearchFields(
   language: Language,
 ): { field: string; fieldKey: string; text: string }[] {
   const out = [{ field: "Title", fieldKey: "title", text: e.title }];
-  if (e.country) out.push({ field: "Country", fieldKey: "country", text: e.country });
+  // Hoisted properties take the template's own label where the adapter has it
+  // (CEJIL's "País", "Descriptores"), the name the record and the card print.
+  if (e.country) out.push({ field: e.hoistedLabels?.country ?? "Country", fieldKey: "country", text: e.country });
   // Prefer `searchFields` (the full projection) over `fields` (the card summary,
   // truncated to three fields), or later properties and values are unsearchable.
   const adapterFields = e.searchFields ?? e.fields;
@@ -169,7 +171,7 @@ export function entitySearchFields(
     }
   }
   if (e.descriptors?.length) {
-    out.push({ field: "Descriptors", fieldKey: "descriptors", text: e.descriptors.join(", ") });
+    out.push({ field: e.hoistedLabels?.descriptors ?? "Descriptors", fieldKey: "descriptors", text: e.descriptors.join(", ") });
   }
   return out;
 }

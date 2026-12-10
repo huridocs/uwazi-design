@@ -409,7 +409,7 @@ export function LibraryView() {
      Landscape Size sets the band's height and leaves the count alone.
      A chosen count (Display › Columns) is a ceiling: each column is the larger
      of the pane's 1/N share and a floor, so the grid draws N while cards stay
-     readable and fewer when they would not. Phones stay at 1–2. The 0.5px
+     readable and fewer when they would not. Phones stay at 1 (portrait 2). The 0.5px
      keeps rounding from turning N into N−1. Static class strings for Auto
      (Tailwind reads class names); the count path is an inline style. */
   const portrait = !cardSide && thumbFrame === "portrait" && cardInfo.preview;
@@ -427,7 +427,10 @@ export function LibraryView() {
         }[thumbSize]
       : "grid-cols-[repeat(auto-fill,minmax(min(21.5rem,100%),1fr))]";
   const phone = useAtomValue(breakpointAtom) === "mobile";
-  const colCount = cardColumns === "auto" ? null : phone ? Math.min(cardColumns, 2) : cardColumns;
+  /* Phones draw one column: at 390px two columns wrapped every label, made a
+     card about 550px tall and dropped the template's name from its footer.
+     Portrait keeps its two (a one-column portrait slot is a 490px picture). */
+  const colCount = cardColumns === "auto" ? null : phone ? (portrait ? Math.min(cardColumns, 2) : 1) : cardColumns;
   const colFloor = phone ? (portrait ? "8rem" : "10.5rem") : cardSide ? "20rem" : portrait ? "9.5rem" : "15rem";
   const cardGridStyle = colCount
     ? { gridTemplateColumns: `repeat(auto-fill, minmax(max(min(${colFloor}, 100%), calc((100% - ${colCount - 1} * 0.75rem) / ${colCount} - 0.5px)), 1fr))` }

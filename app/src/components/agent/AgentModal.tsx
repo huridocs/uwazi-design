@@ -49,6 +49,9 @@ import { relationTypes, type Reference } from "../../data/references";
 import type { MetadataField } from "../../data/metadata";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { useOverlayLayer } from "../../hooks/useOverlayLayer";
+import { breakpointAtom } from "../../atoms/viewport";
+import { MobileBottomSheet } from "../layout/MobileBottomSheet";
+import { CloseAllButton } from "../layout/CloseAllButton";
 
 interface Chip {
   source: ContextSource;
@@ -58,8 +61,11 @@ interface Chip {
 
 export function AgentModal() {
   const [open, setOpen] = useAtom(agentOpenAtom);
-  const trapRef = useFocusTrap<HTMLDivElement>(open);
-  const { isTopNow } = useOverlayLayer(open);
+  // Phones draw Bert as a bottom sheet, which brings its own focus trap,
+  // layer and Escape.
+  const mobile = useAtomValue(breakpointAtom) === "mobile";
+  const trapRef = useFocusTrap<HTMLDivElement>(open && !mobile);
+  const { isTopNow } = useOverlayLayer(open && !mobile);
   const [scope, setScope] = useAtom(agentScopeAtom);
   const [chainNodes, setChainNodes] = useAtom(agentChainAtom);
   const [messages, setMessages] = useAtom(agentMessagesAtom);
@@ -86,13 +92,13 @@ export function AgentModal() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setOpen((o) => !o);
-      } else if (e.key === "Escape" && open && isTopNow()) {
+      } else if (e.key === "Escape" && open && !mobile && isTopNow()) {
         setOpen(false);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, setOpen, isTopNow]);
+  }, [open, mobile, setOpen, isTopNow]);
 
   useEffect(() => {
     if (open) threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight });
@@ -356,7 +362,7 @@ export function AgentModal() {
     }, delay);
   };
 
-  if (!open) return null;
+  if (!open && !mobile) return null;
 
   // A record's suggestions when there is one; the Library's otherwise.
   const libraryCountry = libraryEntities.find((e) => e.country)?.country;
@@ -368,15 +374,261 @@ export function AgentModal() {
         "Which filters narrow this down?",
       ];
 
+  const contextRow = (
+    <div data-part="context" className="flex items-center gap-1.5 flex-wrap pb-2.5">
+      <Dropdown
+        trigger={
+          <span
+            data-gutter-align="box"
+            className="inline-flex items-center gap-1 h-6 px-1.5 text-meta font-medium text-ink-secondary rounded-md hover:bg-warm transition-colors"
+          >
+            <span className="text-ink-tertiary">Context</span>
+            <span className="text-ink font-semibold">{scopeText}</span>
+            <ChevronDown size={11} className="text-ink-muted" aria-hidden />
+          </span>
+        }
+      >
+        {(close) => (
+          <div data-part="scope-menu" className="py-1">
+            {(Object.keys(scopePresets) as ScopeId[]).map((id) => (
+              <button
+                type="button"
+                key={id}
+                data-state={id === scope ? "active" : "inactive"}
+                onClick={() => {
+                  setScope(id);
+                  close();
+                }}
+                className={`flex w-full px-3 py-1.5 text-xs transition-colors ${
+                  id === scope ? "font-semibold text-ink bg-warm" : "text-ink-secondary hover:bg-warm"
+                }`}
+              >
+                {scopeLabels[id]}
+              </button>
+            ))}
+          </div>
+        )}
+      </Dropdown>
+
+      {chain.length > 0 && <span className="w-px h-3.5 bg-border" aria-hidden />}
+
+      {/* The full context chain (scope spine + appended nodes), broad →
+          narrow. Appended nodes can be removed; scope nodes follow the
+          selector. */}
+      {chain.map((chip, i) => (
+        <Fragment key={chip.key}>
+          {i > 0 && <ChevronRight size={12} className="text-ink-muted shrink-0" aria-hidden />}
+          <span
+            data-part="context-chip"
+            title={`${chip.label}: ${chip.value}`}
+            className={`inline-flex items-center gap-1 h-6 ps-2 text-meta rounded-md bg-carbon-tint/50 ${
+              chip.uid ? "pe-0.5" : "pe-2"
+            }`}
+          >
+            <span className="text-carbon font-semibold">{chip.label}</span>
+            <span className="text-ink-secondary truncate max-w-[10rem]">{chip.value}</span>
+            {chip.uid && (
+              <button
+                type="button"
+                data-part="context-chip-remove"
+                onClick={() => removeNode(chip.uid!)}
+                className="flex items-center justify-center w-4 h-4 rounded text-carbon/50 hover:text-carbon hover:bg-carbon/10 transition-colors"
+                aria-label={`Remove ${chip.label}`}
+              >
+                <X size={11} aria-hidden />
+              </button>
+            )}
+          </span>
+        </Fragment>
+      ))}
+
+      {/* Dynamic chaining: append a deeper scope step, a facet, or an item. */}
+      <Dropdown
+        trigger={
+          <span className="inline-flex items-center gap-0.5 h-6 px-1.5 text-meta font-medium text-ink-tertiary rounded-md hover:bg-warm hover:text-ink-secondary transition-colors">
+            <Plus size={12} aria-hidden /> Add
+          </span>
+        }
+      >
+        {(close) => (
+          <AddMenu
+            close={close}
+            hasKind={hasKind}
+            hasSelection={selectedRefIds.size > 0}
+            entities={entities}
+            files={files}
+            onAdd={(kind, extra) => addNode(kind, extra)}
+          />
+        )}
+      </Dropdown>
+    </div>
+  );
+
+  const thread = (
+    <>
+      {/* Thread — role="log" + polite live region so streamed replies are
+          announced to screen readers as they arrive. */}
+      <div
+        ref={threadRef}
+        role="log"
+        aria-live="polite"
+        data-part="thread"
+        className="bleed flex-1 overflow-y-auto py-4 min-h-[11rem]"
+      >
+        {messages.length === 0 ? (
+          <div data-part="empty" className="h-full flex flex-col items-center justify-center text-center gap-2.5 py-6">
+            <div className="flex items-center justify-center w-9 h-9 rounded-full bg-warm">
+              <BertMark px={10} gap={3} />
+            </div>
+            <p className="text-sm font-semibold text-ink">Hi, I'm Bert.</p>
+            <p className="text-xs text-ink-tertiary max-w-[19rem] leading-relaxed">
+              A friendly hand for serious work — I'll act in the context shown above.
+            </p>
+            <div data-part="suggestions" className="flex flex-col gap-1 w-full max-w-[20rem] mt-1">
+              {suggestions.map((s) => (
+                <button
+                  type="button"
+                  key={s}
+                  onClick={() => send(s)}
+                  className="px-3 py-2 text-tab text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-lg transition-colors text-start"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <ol data-part="messages" className="flex flex-col gap-4">
+            {messages.map((m) => (
+              <MessageBubble key={m.id} message={m} />
+            ))}
+            {thinking && (
+              <li data-part="thinking" className="flex items-center gap-2">
+                <div className="flex items-center justify-center w-6 h-6 rounded-full bg-warm shrink-0">
+                  <BertMark px={6} gap={2} />
+                </div>
+                <div className="flex items-center gap-1 px-3 h-9 bg-warm/60 rounded-2xl rounded-tl-md">
+                  {[0, 0.15, 0.3].map((d) => (
+                    <span
+                      key={d}
+                      className="agent-dot w-1.5 h-1.5 rounded-full bg-carbon"
+                      style={{ animationDelay: `${d}s` }}
+                    />
+                  ))}
+                </div>
+              </li>
+            )}
+          </ol>
+        )}
+      </div>
+    </>
+  );
+
+  const composer = (
+    <div data-part="composer" className="pt-2 pb-5 shrink-0">
+      <div className="flex items-center gap-2 bg-warm border border-border-soft rounded-xl pl-3.5 pr-2 py-2 focus-within:ring-2 focus-within:ring-carbon/20 focus-within:border-carbon/30 transition-shadow">
+        <textarea
+          // Not on phones: the sheet is mounted while closed, and focus there
+          // would raise the keyboard over the suggestions.
+          autoFocus={!mobile}
+          aria-label="Message Bert"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send(input);
+            }
+          }}
+          rows={1}
+          placeholder="Ask Bert anything, or describe a task…"
+          className="flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted resize-none focus:outline-none max-h-32 py-0.5"
+        />
+        {/* Send: active while the input is focused or has text; the Uwazi
+            mark animates while Bert is thinking. preventDefault on mousedown
+            keeps the textarea focused through the click. */}
+        <button
+          type="button"
+          data-part="send"
+          data-state={thinking ? "thinking" : "idle"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => send(input)}
+          className={`flex items-center justify-center w-7 h-7 rounded-lg transition-colors shrink-0 ${
+            sendActive ? "bg-ink hover:bg-ink/90" : "bg-vellum"
+          }`}
+          aria-label="Send"
+        >
+          {thinking ? (
+            <UwaziLoader size="xs" color={sendActive ? "white" : "muted"} animate />
+          ) : (
+            <ArrowUp size={15} className={sendActive ? "text-paper" : "text-ink-muted"} aria-hidden />
+          )}
+        </button>
+      </div>
+      <p data-part="note" className="mt-1.5 flex items-center gap-1 text-meta text-ink-tertiary">
+        <Bell size={10} aria-hidden /> Long-running tasks keep running in notifications after you close this.
+      </p>
+    </div>
+  );
+
+  const identity = (
+    /* Bert's mark, the two Uwazi squares (seal above carbon), in a tight
+       lockup with the name. */
+    <div data-part="identity" className="flex items-center gap-1.5">
+      <span className="flex items-center">
+        <BertMark px={6} gap={2} entrance />
+      </span>
+      <h2 id="agent-modal-title" data-part="title" className="text-sm font-semibold text-ink leading-none">Bert</h2>
+    </div>
+  );
+
+  /* Phones: a bottom sheet on the sheet stack, as every nested view there.
+     It opens at full height, so the thread has room above the keyboard, and
+     the composer sits at the sheet's foot. The sheet owns the scrim, the
+     focus trap, Escape and the drag handle; it stays mounted while closed
+     (inert), so it slides both ways. */
+  if (mobile)
+    return (
+      <MobileBottomSheet open={open} onClose={() => setOpen(false)} bare ariaLabel="Bert" defaultSnap="full">
+        {(chrome) => (
+          <div data-component="AgentModal" data-variant="sheet" data-gutter-host className="gutter-host-rail h-full flex flex-col">
+            <div data-part="header" className="bleed shrink-0 border-b border-border-soft">
+              <div data-part="title-bar" className="flex items-center gap-2 h-11">
+                {chrome.back}
+                {identity}
+                {chrome.upper ? (
+                  <span className="ms-auto flex"><CloseAllButton onClick={chrome.close} /></span>
+                ) : (
+                  <button
+                    type="button"
+                    data-part="close"
+                    onClick={chrome.close}
+                    className="touch-target ms-auto flex items-center justify-center w-7 h-7 rounded-md text-ink-muted hover:bg-warm hover:text-ink-secondary transition-colors"
+                    aria-label="Close Bert"
+                    data-gutter-align="box"
+                  >
+                    <X size={17} aria-hidden />
+                  </button>
+                )}
+              </div>
+              {contextRow}
+            </div>
+            {thread}
+            {composer}
+          </div>
+        )}
+      </MobileBottomSheet>
+    );
+
   return (
-    // Anchored to the lower third, and lifted above the on-screen keyboard
-    // (`--kb`) so the composer stays in view while typing on a phone.
+    // Tablets and desktops: a landscape panel anchored to the lower third.
     <div data-component="AgentModal" className="fixed inset-0 z-[80] flex items-end justify-center p-4 pb-[calc(8vh+var(--kb,0px))]">
       {/* Scrim */}
       <div data-part="scrim" className="absolute inset-0 bg-ink/30 animate-agent-scrim" onClick={() => setOpen(false)} aria-hidden />
 
-      {/* Panel. "Bert" — named in tribute to a long-time HURIDOCS member.
-          Landscape on desktop, anchored to the lower third. */}
+      {/* Panel. "Bert" — named in tribute to a long-time HURIDOCS member. */}
       <div
         ref={trapRef}
         role="dialog"
@@ -391,14 +643,7 @@ export function AgentModal() {
         {/* Header + context (one calm top zone) */}
         <div data-part="header" className="bleed shrink-0 border-b border-border-soft">
           <div data-part="title-bar" className="flex items-center gap-2 h-11">
-            {/* Bert's mark — the two Uwazi squares: Seal above Carbon, drop-in.
-                Kept in a tight lockup with the wordmark. */}
-            <div data-part="identity" className="flex items-center gap-1.5">
-              <span className="flex items-center">
-                <BertMark px={6} gap={2} entrance />
-              </span>
-              <h2 id="agent-modal-title" data-part="title" className="text-sm font-semibold text-ink leading-none">Bert</h2>
-            </div>
+            {identity}
             <kbd data-part="shortcut" className="[@media(pointer:coarse)]:hidden px-1.5 py-0.5 text-meta font-medium text-ink-tertiary bg-warm rounded leading-none">{shortcutLabel}</kbd>
             <button
               type="button"
@@ -411,198 +656,10 @@ export function AgentModal() {
               <X size={17} aria-hidden />
             </button>
           </div>
-
-          {/* Context row */}
-          <div data-part="context" className="flex items-center gap-1.5 flex-wrap pb-2.5">
-            <Dropdown
-              trigger={
-                <span
-                  data-gutter-align="box"
-                  className="inline-flex items-center gap-1 h-6 px-1.5 text-meta font-medium text-ink-secondary rounded-md hover:bg-warm transition-colors"
-                >
-                  <span className="text-ink-tertiary">Context</span>
-                  <span className="text-ink font-semibold">{scopeText}</span>
-                  <ChevronDown size={11} className="text-ink-muted" aria-hidden />
-                </span>
-              }
-            >
-              {(close) => (
-                <div data-part="scope-menu" className="py-1">
-                  {(Object.keys(scopePresets) as ScopeId[]).map((id) => (
-                    <button
-                      type="button"
-                      key={id}
-                      data-state={id === scope ? "active" : "inactive"}
-                      onClick={() => {
-                        setScope(id);
-                        close();
-                      }}
-                      className={`flex w-full px-3 py-1.5 text-xs transition-colors ${
-                        id === scope ? "font-semibold text-ink bg-warm" : "text-ink-secondary hover:bg-warm"
-                      }`}
-                    >
-                      {scopeLabels[id]}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </Dropdown>
-
-            {chain.length > 0 && <span className="w-px h-3.5 bg-border" aria-hidden />}
-
-            {/* The full context chain (scope spine + appended nodes), broad →
-                narrow. Appended nodes can be removed; scope nodes follow the
-                selector. */}
-            {chain.map((chip, i) => (
-              <Fragment key={chip.key}>
-                {i > 0 && <ChevronRight size={12} className="text-ink-muted shrink-0" aria-hidden />}
-                <span
-                  data-part="context-chip"
-                  title={`${chip.label}: ${chip.value}`}
-                  className={`inline-flex items-center gap-1 h-6 ps-2 text-meta rounded-md bg-carbon-tint/50 ${
-                    chip.uid ? "pe-0.5" : "pe-2"
-                  }`}
-                >
-                  <span className="text-carbon font-semibold">{chip.label}</span>
-                  <span className="text-ink-secondary truncate max-w-[10rem]">{chip.value}</span>
-                  {chip.uid && (
-                    <button
-                      type="button"
-                      data-part="context-chip-remove"
-                      onClick={() => removeNode(chip.uid!)}
-                      className="flex items-center justify-center w-4 h-4 rounded text-carbon/50 hover:text-carbon hover:bg-carbon/10 transition-colors"
-                      aria-label={`Remove ${chip.label}`}
-                    >
-                      <X size={11} aria-hidden />
-                    </button>
-                  )}
-                </span>
-              </Fragment>
-            ))}
-
-            {/* Dynamic chaining: append a deeper scope step, a facet, or an item. */}
-            <Dropdown
-              trigger={
-                <span className="inline-flex items-center gap-0.5 h-6 px-1.5 text-meta font-medium text-ink-tertiary rounded-md hover:bg-warm hover:text-ink-secondary transition-colors">
-                  <Plus size={12} aria-hidden /> Add
-                </span>
-              }
-            >
-              {(close) => (
-                <AddMenu
-                  close={close}
-                  hasKind={hasKind}
-                  hasSelection={selectedRefIds.size > 0}
-                  entities={entities}
-                  files={files}
-                  onAdd={(kind, extra) => addNode(kind, extra)}
-                />
-              )}
-            </Dropdown>
-          </div>
+          {contextRow}
         </div>
-
-        {/* Thread — role="log" + polite live region so streamed replies are
-            announced to screen readers as they arrive. */}
-        <div
-          ref={threadRef}
-          role="log"
-          aria-live="polite"
-          data-part="thread"
-          className="bleed flex-1 overflow-y-auto py-4 min-h-[11rem]"
-        >
-          {messages.length === 0 ? (
-            <div data-part="empty" className="h-full flex flex-col items-center justify-center text-center gap-2.5 py-6">
-              <div className="flex items-center justify-center w-9 h-9 rounded-full bg-warm">
-                <BertMark px={10} gap={3} />
-              </div>
-              <p className="text-sm font-semibold text-ink">Hi, I'm Bert.</p>
-              <p className="text-xs text-ink-tertiary max-w-[19rem] leading-relaxed">
-                A friendly hand for serious work — I'll act in the context shown above.
-              </p>
-              <div data-part="suggestions" className="flex flex-col gap-1 w-full max-w-[20rem] mt-1">
-                {suggestions.map((s) => (
-                  <button
-                    type="button"
-                    key={s}
-                    onClick={() => send(s)}
-                    className="px-3 py-2 text-tab text-ink-secondary bg-warm hover:bg-parchment hover:text-ink rounded-lg transition-colors text-start"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <ol data-part="messages" className="flex flex-col gap-4">
-              {messages.map((m) => (
-                <MessageBubble key={m.id} message={m} />
-              ))}
-              {thinking && (
-                <li data-part="thinking" className="flex items-center gap-2">
-                  <div className="flex items-center justify-center w-6 h-6 rounded-full bg-warm shrink-0">
-                    <BertMark px={6} gap={2} />
-                  </div>
-                  <div className="flex items-center gap-1 px-3 h-9 bg-warm/60 rounded-2xl rounded-tl-md">
-                    {[0, 0.15, 0.3].map((d) => (
-                      <span
-                        key={d}
-                        className="agent-dot w-1.5 h-1.5 rounded-full bg-carbon"
-                        style={{ animationDelay: `${d}s` }}
-                      />
-                    ))}
-                  </div>
-                </li>
-              )}
-            </ol>
-          )}
-        </div>
-
-        {/* Input */}
-        <div data-part="composer" className="pt-2 pb-5 shrink-0">
-          <div className="flex items-center gap-2 bg-warm border border-border-soft rounded-xl pl-3.5 pr-2 py-2 focus-within:ring-2 focus-within:ring-carbon/20 focus-within:border-carbon/30 transition-shadow">
-            <textarea
-              autoFocus
-              aria-label="Message Bert"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send(input);
-                }
-              }}
-              rows={1}
-              placeholder="Ask Bert anything, or describe a task…"
-              className="flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted resize-none focus:outline-none max-h-32 py-0.5"
-            />
-            {/* Send: active while the input is focused or has text; the Uwazi
-                mark animates while Bert is thinking. preventDefault on mousedown
-                keeps the textarea focused through the click. */}
-            <button
-              type="button"
-              data-part="send"
-              data-state={thinking ? "thinking" : "idle"}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => send(input)}
-              className={`flex items-center justify-center w-7 h-7 rounded-lg transition-colors shrink-0 ${
-                sendActive ? "bg-ink hover:bg-ink/90" : "bg-vellum"
-              }`}
-              aria-label="Send"
-            >
-              {thinking ? (
-                <UwaziLoader size="xs" color={sendActive ? "white" : "muted"} animate />
-              ) : (
-                <ArrowUp size={15} className={sendActive ? "text-paper" : "text-ink-muted"} aria-hidden />
-              )}
-            </button>
-          </div>
-          <p data-part="note" className="mt-1.5 flex items-center gap-1 text-meta text-ink-tertiary">
-            <Bell size={10} aria-hidden /> Long-running tasks keep running in notifications after you close this.
-          </p>
-        </div>
+        {thread}
+        {composer}
       </div>
     </div>
   );

@@ -46,7 +46,7 @@ export function ConnectionGroupCard({ group, span = "full" }: { group: Connectio
           the main Metadata view, the Library drawer preview and the entity
           overlay, so what decides the layout is how wide THE CARD is, not how
           wide the window is. */}
-      <div className={`-mx-1 ${TABLE_MIN.container}`}>
+      <div className={`-mx-1 phone:mx-0 ${TABLE_MIN.container}`}>
       <div data-part="table-view" className={TABLE_MIN.tableOnly}>
         {/* A native table on table layout: the cell merges are `rowSpan`, which
             only a table box honours, so these elements are NOT re-displayed the

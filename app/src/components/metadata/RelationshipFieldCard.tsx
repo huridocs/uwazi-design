@@ -65,7 +65,7 @@ export function RelationshipFieldCard({ field, span = "wide" }: { field: Relatio
 
       {inherits ? (
         // Container query, not a viewport breakpoint — see ConnectionGroupCard.
-        <div className={`-mx-1 mt-1.5 ${TABLE_MIN.container}`}>
+        <div className={`-mx-1 phone:mx-0 mt-1.5 ${TABLE_MIN.container}`}>
         <div data-part="table-view" className={TABLE_MIN.tableOnly}>
           {/* Native table layout, not re-displayed — see ConnectionGroupCard. */}
           <table data-part="table" className="w-full text-sm border-collapse">

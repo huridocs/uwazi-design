@@ -3,6 +3,12 @@
 Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibility apply here too).
 
 - Drawer tabs: Relationships, Files, Template, Filters.
+- The record on phones is rows, not boxed cards: `MetadataCard` under the `phone:` variant (a screen below `md`, so print keeps the cards) draws its label over
+  its value on the pane's ground, inside the gutter, with a hairline under each row and no gap
+  between rows (`MasonryItem` drops its gutter there). About eleven rows fit a screen where
+  seven cards did. A relationship field's per-record cards stay boxed inside their row, at the
+  row's width; `EntityFilesBlock` stays a box and brings its own gap. Tablets and desktops keep
+  the cards.
 - Click-to-fill: focusing an input arms it (`fillTargetAtom`), and the arm survives blur. The
   label row shows `ListeningChip`. A value is committed only by a click: "Fill <Field>" in
   `FloatingMenu`, or a value row in the record. Selecting text alone never writes.

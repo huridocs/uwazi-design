@@ -98,8 +98,10 @@ Part 5 (the Create menu, the modal and the grid).
     percent (`aria-valuetext` "Form 50% of the width"). A drag ends on release, on a
     cancelled pointer and when the modal unmounts. The form applies the same column rule to its own
     width, so two columns and the outline appear beside a document only when dragged that wide.
-  - A text field's languages are a chip in its label row ("0/3", `MultiLanguageField` `chip`),
-    which opens the per-language panel under the field. The line under the field holds only
+  - A text field's languages are a chip in its label row (`MultiLanguageField` `chip`): the
+    number of other languages that hold a value, in words ("+3 languages", "+1 language",
+    "Languages" with none), with the full count in its tooltip and accessible name. It opens
+    the per-language panel under the field. The line under the field holds only
     its message, at a reserved height. The chip is drawn 16px high with a 24px hit box, 44px
     on phones. One Auto-translate for the form sits in the bar beside Copy from; it fills
     every text field's empty languages from the one being read and is dimmed when there is

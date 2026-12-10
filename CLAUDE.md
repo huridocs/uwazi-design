@@ -321,7 +321,8 @@ One recipe per role; the full table is `handoff/TYPOGRAPHY.md` §3.
   Relationships Display and Connect use it; `SegmentedControl` is paper. These are paper controls
   and keep their border on warm or parchment; the no-edge rule is for warm-filled buttons and the
   bar ladder.
-- Every dialog is `components/shared/Modal.tsx`; the one exception is Bert's `AgentModal`.
+- Every dialog is `components/shared/Modal.tsx`; the one exception is Bert's `AgentModal`
+  (a `MobileBottomSheet` on phones).
   - Widths: `sm` 28rem, `md` 32, `lg` 40, `xl` 48 (full screen below md), `grid` up to 80rem for
     spreadsheet bodies, `full` the viewport less the same 1rem inset on all four sides (full
     screen below md) for panes side by side: the Create entity modal, which draws no Beacon.

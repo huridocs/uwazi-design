@@ -63,9 +63,15 @@ export function MetadataCard({
        itself, so a record of twelve cards is not twelve regions. */
     <section
       data-component={component}
-      className={`bg-paper border border-border/40 rounded-md overflow-hidden ${className}`}
+      /* Phones: a row, not a box. The record is a list of label-over-value
+         rows with a hairline between them (the body's bottom border), on the
+         pane's ground and inside its gutter: about eleven to a screen where
+         boxed cards showed seven. The section reaches 4px into the gutter and
+         pads it back, so a focus ring at the row's edge is not clipped. */
+      className={`bg-paper border border-border/40 rounded-md overflow-hidden
+        phone:bg-transparent phone:border-0 phone:rounded-none phone:-mx-1 phone:px-1 ${className}`}
     >
-      <div data-part="body" className="flex flex-col gap-2 px-4 py-3">
+      <div data-part="body" className="flex flex-col gap-2 px-4 py-3 phone:gap-1 phone:px-0 phone:py-2 phone:border-b phone:border-border-soft">
         <header data-part="header" className={hideTitle ? "sr-only" : "flex items-center gap-1.5"}>
           {icon}
           <Heading

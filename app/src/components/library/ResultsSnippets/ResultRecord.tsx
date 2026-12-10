@@ -144,7 +144,8 @@ export function ResultRecord({
   /** With `onToggle`, the head carries a disclosure and the body folds. */
   expanded?: boolean;
   onToggle?: () => void;
-  /** Multi-term queries: which field carried each term (`MatchedTerms`). */
+  /** Multi-term queries: the terms the record does not hold (`MatchedTerms`,
+   *  `missedOnly`). */
   relevance?: RelevanceBreakdown | null;
   /** More marks for the head, after the upload state. */
   headSlot?: ReactNode;
@@ -214,7 +215,10 @@ export function ResultRecord({
           {/* A narrow card (the drawer, the rail, a phone) gives the badge its
               own line, so the title keeps the width. */}
           <WhereBadge snippets={snippets} className="@md:hidden self-start max-w-full" />
-          <MatchedTerms relevance={relevance ?? null} query={query} />
+          {/* Only the terms the record lacks. The fields that carried the
+              others are in the badge and over the excerpts; a third line
+              naming them repeated both. */}
+          <MatchedTerms relevance={relevance ?? null} query={query} missedOnly />
         </header>
         {open && children}
       </div>
@@ -299,8 +303,8 @@ export interface EvidenceHandlers {
  *  the sheet use it.
  *
  *  - Section labels ("Properties", "Document") only where the record has both.
- *  - A field label once over its snippets: a run of one label (Nepal's quotes,
- *    one field per quote) prints it once.
+ *  - A field label once over its snippets (a run of one label prints it
+ *    once), and only where the record matched in more than one property.
  *  - Pages another record already shows become one "↳ Same passage as …" line.
  *  - "5 of 23 pages · Show all" when the excerpts were capped. */
 export function ResultEvidence({
@@ -324,14 +328,19 @@ export function ResultEvidence({
   const hasPages = snippets.fullText.length > 0;
   if (!props.length && !hasPages && !shared.length) return null;
   const mixed = props.length > 0 && hasPages;
+  /* One property: the badge names it, so its excerpts carry no label. Beside
+     pages, the section's label is that property's name in place of
+     "Properties". */
+  const fields = new Set(props.map((l) => l.group.field));
+  const oneField = fields.size === 1 ? props[0].group.field : null;
   const capped = snippets.fullTextTotal > snippets.fullText.length || showAll;
 
   return (
     <div data-component="ResultEvidence" className="flex flex-col gap-2 px-3 pb-2.5">
       {props.length > 0 && (
         <section data-part="properties" className="flex flex-col gap-1">
-          {mixed && <SectionLabel as="h3">Properties</SectionLabel>}
-          <PropertyRuns entity={entity} lines={props} query={query} onFocusProperty={handlers.onFocusProperty} />
+          {mixed && <SectionLabel as="h3">{oneField ?? "Properties"}</SectionLabel>}
+          <PropertyRuns entity={entity} lines={props} query={query} onFocusProperty={handlers.onFocusProperty} labels={!oneField} />
         </section>
       )}
       {hasPages && (
@@ -590,25 +599,30 @@ export function SharedLines({
 }
 
 /** Property lines under their labels: a label once over a run of lines that
- *  share it, each line opening its field. */
+ *  share it, each line opening its field. `labels` off where every line is
+ *  the same property and the record's head already names it. */
 export function PropertyRuns({
   entity,
   lines,
   query,
   onFocusProperty,
+  labels = true,
 }: {
   entity: Entity;
   lines: PropLine[];
   query: string;
   onFocusProperty: (id: string, fieldKey: string) => void;
+  labels?: boolean;
 }) {
   return (
     <>
       {labelRuns(lines).map((run) => (
         <div key={run.lines[0].group.fieldKey} data-part="property" className="flex flex-col">
-          <SectionLabel as="h3" className="px-2">
-            {run.field}
-          </SectionLabel>
+          {labels && (
+            <SectionLabel as="h3" className="px-2">
+              {run.field}
+            </SectionLabel>
+          )}
           <ul className="flex flex-col">
             {run.lines.map((l) => (
               <li key={`${l.group.fieldKey}|${l.text}`}>
