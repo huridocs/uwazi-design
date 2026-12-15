@@ -7,7 +7,7 @@ import { noStrayWords } from "./typography";
  *  What it is: length first, counted in Unicode code points (NIST SP 800-63B
  *  counts each code point as one character), measured against the one policy
  *  number, `PASSWORD_POLICY.minLength`. Every boundary and every line of copy
- *  derives from it (`passwordLevels`, `passwordGuidance`); nothing else here
+ *  derives from it (`passwordLevels`); nothing else here
  *  is a length. Two checks override length: the password is on a short local
  *  list of the most common ones, or it is one character repeated. Both read
  *  Weak at any minimum ("password" is 8 characters and Weak at a minimum of 8).
@@ -60,16 +60,9 @@ export function passwordLevels(policy: PasswordPolicy = PASSWORD_POLICY) {
   return { fair: Math.ceil((strong * 2) / 3), strong };
 }
 
-const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? "character" : "characters"}`;
-
-/** Shown before anything is typed: "At least 15 characters. A short phrase
- *  works well." */
-export function passwordGuidance(policy: PasswordPolicy = PASSWORD_POLICY): string {
-  return noStrayWords(`At least ${count(passwordLevels(policy).strong)}. A short phrase works well.`);
-}
-
-/** The guidance at the collection's policy. */
-export const PASSWORD_GUIDANCE = passwordGuidance();
+/** Shown before anything is typed. It names no number: the minimum is
+ *  unsettled, and the reader sees strength, not a length to reach. */
+export const PASSWORD_GUIDANCE = "A short phrase works well.";
 
 /** The most common passwords of the public breach lists, lower case. Compared
  *  after trimming and lowering, so "Password" and " qwerty " match. Short on
@@ -93,7 +86,7 @@ export function estimatePassword(password: string, policy: PasswordPolicy = PASS
   const points = [...password];
   const length = points.length;
   const at = passwordLevels(policy);
-  if (length === 0) return { level: "empty", score: 0, length, label: "", detail: passwordGuidance(policy), reason: "length" };
+  if (length === 0) return { level: "empty", score: 0, length, label: "", detail: PASSWORD_GUIDANCE, reason: "length" };
   const weak = (detail: string, reason: PasswordEstimate["reason"]): PasswordEstimate => ({
     level: "weak",
     score: 1,

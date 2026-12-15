@@ -869,28 +869,26 @@ tint; colour is never the only signal (the chip and the line say it in words).
 For huridocs/Internal-Issues#591. Where a password is set (Account › Change
 Password, Users › the user form, the set-password page from the welcome and
 recovery emails), `PasswordStrength` sits under the field: three segments and
-one line. Before anything is typed the line is guidance: "At least N
-characters. A short phrase works well." Then "Weak.", "Fair." or "Strong." and
+one line. Before anything is typed the line is guidance: "A short phrase
+works well." Then "Weak.", "Fair." or "Strong." and
 what to do ("Make it longer. A short phrase works well.", "A little longer
 reads as strong."); Strong has no second sentence. The line never shows the
-password's character count: the minimum appears only in the guidance.
+password's character count or the minimum: no number appears on screen.
 
 - It blocks nothing: no minimum, no error, Save stays enabled. The 72-byte
   bcrypt truncation is unchanged and not mentioned.
 - N is the one policy number, `PASSWORD_POLICY.minLength` in
   `app/src/utils/passwordStrength.ts`. The team has not settled it (the issue
   proposes 15, OWASP ASVS L1 allows 8), so nothing else is a length: every
-  boundary and every line of copy derives from it, and changing it changes
-  only that line.
+  boundary derives from it, and changing it changes only that line.
 - The estimate is length first, counted in Unicode code points: N or more is
-  Strong (the guidance says "at least N"), the last third of the way to N
+  Strong, the last third of the way to N
   (two thirds of N, rounded up) is Fair, shorter is Weak. At 8, 12, 15 and 20
   Fair starts at 6, 8, 10 and 14. A fixed Fair floor would collide with a low
   minimum; half of N would call 4 characters Fair at 8. A password on a short
   local list of the most common ones, or one character repeated, is Weak at
   any length and any minimum ("password" is Weak at a minimum of 8).
-- The guidance counts correctly ("At least 1 character") and binds the
-  word after each full stop, and the last two words, with a no-break space, so
+- The copy binds the word after each full stop, and the last two words, with a no-break space, so
   no wrap strands a word.
 - It is not an entropy measure, not a breach check (nothing leaves the
   browser) and not a composition rule: it never asks for a digit, a capital or
