@@ -27,7 +27,8 @@ export interface PasswordEstimate {
   length: number;
   /** "Weak", "Fair", "Strong"; empty for no password. */
   label: string;
-  /** The reason, one short sentence. */
+  /** The reason or advice, one short sentence; empty for Strong. Never a
+   *  character count. */
   detail: string;
   /** What decided the level. */
   reason: "length" | "common" | "repeat";
@@ -103,8 +104,9 @@ export function estimatePassword(password: string, policy: PasswordPolicy = PASS
   });
   if (COMMON.has(password.trim().toLowerCase())) return weak("One of the most common passwords.", "common");
   if (length > 1 && points.every((c) => c === points[0])) return weak("One character repeated.", "repeat");
-  const more = noStrayWords(`${count(length)}. ${at.strong.toLocaleString()} or more reads as strong.`);
-  if (length < at.fair) return weak(more, "length");
-  if (length < at.strong) return { level: "fair", score: 2, length, label: "Fair", detail: more, reason: "length" };
-  return { level: "strong", score: 3, length, label: "Strong", detail: noStrayWords(`${count(length)}.`), reason: "length" };
+  // The line names the level and what to do, never the count: strength is
+  // what the reader sees, not a number to reach.
+  if (length < at.fair) return weak("Make it longer. A short phrase works well.", "length");
+  if (length < at.strong) return { level: "fair", score: 2, length, label: "Fair", detail: noStrayWords("A little longer reads as strong."), reason: "length" };
+  return { level: "strong", score: 3, length, label: "Strong", detail: "", reason: "length" };
 }

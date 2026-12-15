@@ -13,8 +13,9 @@ const WORD: Record<string, string> = {
 };
 
 /** How strong a new password reads, under its field: three segments and one
- *  line ("Fair. 11 characters. 15 or more reads as strong.", the number being
- *  the policy's minimum). Before anything is typed the line is the guidance.
+ *  line ("Fair. A little longer reads as strong."), with no character count.
+ *  Before anything is typed the line is the guidance, which names the
+ *  policy's minimum.
  *  It advises only: nothing is refused.
  *
  *  The verdict is a word and a count of filled segments, never colour alone
