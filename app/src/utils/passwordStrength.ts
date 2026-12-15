@@ -1,11 +1,16 @@
+import { noStrayWords } from "./typography";
+
 /** A password strength estimate for the indicator under a new-password field
  *  (`components/shared/PasswordStrength.tsx`). It advises and never blocks:
  *  no surface refuses a password because of it.
  *
  *  What it is: length first, counted in Unicode code points (NIST SP 800-63B
- *  counts each code point as one character). 15 or more reads Strong, 8 to 14
- *  Fair, fewer Weak. Two checks override length: the password is on a short
- *  local list of the most common ones, or it is one character repeated.
+ *  counts each code point as one character), measured against the one policy
+ *  number, `PASSWORD_POLICY.minLength`. Every boundary and every line of copy
+ *  derives from it (`passwordLevels`, `passwordGuidance`); nothing else here
+ *  is a length. Two checks override length: the password is on a short local
+ *  list of the most common ones, or it is one character repeated. Both read
+ *  Weak at any minimum ("password" is 8 characters and Weak at a minimum of 8).
  *
  *  What it is not: a measure of entropy, a breach check (nothing leaves the
  *  browser), or a composition rule (digits, capitals and symbols are neither
@@ -28,13 +33,42 @@ export interface PasswordEstimate {
   reason: "length" | "common" | "repeat";
 }
 
-/** Length that reads Strong (NIST's single-factor minimum). */
-export const STRONG_LENGTH = 15;
-/** Below this a password reads Weak whatever it holds. */
-export const FAIR_LENGTH = 8;
+/** What the collection asks of a new password. Advisory: nothing enforces it.
+ *  The team has not settled the number (huridocs/Internal-Issues#591 proposes
+ *  15, NIST's single-factor minimum; OWASP ASVS L1 allows 8). Change it here
+ *  and only here: the meter, the guidance and the reasons follow. */
+export interface PasswordPolicy {
+  /** Code points. 1 or more. */
+  minLength: number;
+}
 
-/** Shown before anything is typed. */
-export const PASSWORD_GUIDANCE = `At least ${STRONG_LENGTH} characters. A short phrase works well.`;
+export const PASSWORD_POLICY: PasswordPolicy = { minLength: 15 };
+
+/** Where the levels change, from the minimum alone.
+ *  - Strong: the minimum or more. The guidance says "at least N", so N reads
+ *    as meeting it, at any N.
+ *  - Fair: the last third of the way to the minimum (two thirds of it,
+ *    rounded up). It says "nearly there" and keeps its meaning as the minimum
+ *    moves: 6–7 at 8, 8–11 at 12, 10–14 at 15, 14–19 at 20.
+ *  - Weak: anything shorter.
+ *  A fixed Fair floor (the old 8) would make Fair start at the minimum itself
+ *  when the minimum is 8, and leave Fair 12 characters wide at 20. Half the
+ *  minimum would read 4 characters as Fair at a minimum of 8. */
+export function passwordLevels(policy: PasswordPolicy = PASSWORD_POLICY) {
+  const strong = Math.max(1, Math.round(policy.minLength));
+  return { fair: Math.ceil((strong * 2) / 3), strong };
+}
+
+const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? "character" : "characters"}`;
+
+/** Shown before anything is typed: "At least 15 characters. A short phrase
+ *  works well." */
+export function passwordGuidance(policy: PasswordPolicy = PASSWORD_POLICY): string {
+  return noStrayWords(`At least ${count(passwordLevels(policy).strong)}. A short phrase works well.`);
+}
+
+/** The guidance at the collection's policy. */
+export const PASSWORD_GUIDANCE = passwordGuidance();
 
 /** The most common passwords of the public breach lists, lower case. Compared
  *  after trimming and lowering, so "Password" and " qwerty " match. Short on
@@ -54,24 +88,23 @@ const COMMON = new Set([
   "contraseña", "contrasena", "clave123", "hola1234", "motdepasse", "azerty", "azerty123", "passwort", "senha123",
 ]);
 
-const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? "character" : "characters"}`;
-
-export function estimatePassword(password: string): PasswordEstimate {
+export function estimatePassword(password: string, policy: PasswordPolicy = PASSWORD_POLICY): PasswordEstimate {
   const points = [...password];
   const length = points.length;
-  if (length === 0) return { level: "empty", score: 0, length, label: "", detail: PASSWORD_GUIDANCE, reason: "length" };
+  const at = passwordLevels(policy);
+  if (length === 0) return { level: "empty", score: 0, length, label: "", detail: passwordGuidance(policy), reason: "length" };
   const weak = (detail: string, reason: PasswordEstimate["reason"]): PasswordEstimate => ({
     level: "weak",
     score: 1,
     length,
     label: "Weak",
-    detail,
+    detail: noStrayWords(detail),
     reason,
   });
-  if (COMMON.has(password.trim().toLowerCase())) return weak("One of the most common passwords.", "common");
-  if (length > 1 && points.every((c) => c === points[0])) return weak("One character repeated.", "repeat");
-  const more = `${count(length)}. ${STRONG_LENGTH} or more reads as strong.`;
-  if (length < FAIR_LENGTH) return weak(more, "length");
-  if (length < STRONG_LENGTH) return { level: "fair", score: 2, length, label: "Fair", detail: more, reason: "length" };
-  return { level: "strong", score: 3, length, label: "Strong", detail: `${count(length)}.`, reason: "length" };
+  if (COMMON.has(password.trim().toLowerCase())) return weak("One of the most common passwords.", "common");
+  if (length > 1 && points.every((c) => c === points[0])) return weak("One character repeated.", "repeat");
+  const more = noStrayWords(`${count(length)}. ${at.strong.toLocaleString()} or more reads as strong.`);
+  if (length < at.fair) return weak(more, "length");
+  if (length < at.strong) return { level: "fair", score: 2, length, label: "Fair", detail: more, reason: "length" };
+  return { level: "strong", score: 3, length, label: "Strong", detail: noStrayWords(`${count(length)}.`), reason: "length" };
 }
