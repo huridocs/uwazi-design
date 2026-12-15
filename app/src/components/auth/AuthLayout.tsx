@@ -221,12 +221,12 @@ export function AuthPasswordField({
           onClick={() => setShow((v) => !v)}
           aria-label={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
           aria-controls={id}
-          className={`absolute end-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-8 h-8 rounded-md text-ink-tertiary hover:text-ink hover:bg-warm transition-colors ${AUTH_FOCUS_RING}`}
+          className={`touch-target absolute end-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-8 h-8 rounded-md text-ink-tertiary hover:text-ink hover:bg-warm transition-colors ${AUTH_FOCUS_RING}`}
         >
           {show ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
         </button>
       </div>
-      {strength && <PasswordStrength id={strengthId} value={value} className="mt-2" />}
+      {strength && <PasswordStrength id={strengthId} value={value} className="mt-1.5" />}
     </div>
   );
 }

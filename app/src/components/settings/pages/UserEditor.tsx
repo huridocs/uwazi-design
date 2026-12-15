@@ -210,13 +210,17 @@ export function UserEditor({
             : "Leave empty to keep the current password."
         }
       >
-        <SettingsField label="Password" issue={passwordIssue} description={<PasswordStrength value={password} />}>
-          <PasswordInput
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => update({ password: e.target.value })}
-          />
-        </SettingsField>
+        {/* Half width, as on Account: the field and its meter line up with
+            Username above instead of running the whole pane. */}
+        <SettingsFieldRow>
+          <SettingsField label="Password" issue={passwordIssue} description={<PasswordStrength value={password} />}>
+            <PasswordInput
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => update({ password: e.target.value })}
+            />
+          </SettingsField>
+        </SettingsFieldRow>
         {!isNew && (
           <div>
             <SettingsButton variant="secondary" size="sm" onClick={sendReset}>

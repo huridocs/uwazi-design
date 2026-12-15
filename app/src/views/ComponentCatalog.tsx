@@ -154,6 +154,8 @@ function CatalogTemplateSelect() {
   return <TemplateSelect quiet label="Template" value={value} onChange={setValue} types={catalogEntityTypes} recent={[]} note="Changing it keeps the values both templates share." />;
 }
 import { PasswordStrength } from "../components/shared/PasswordStrength";
+import { SegmentedControl } from "../components/shared/SegmentedControl";
+import { PASSWORD_POLICY, passwordLevels } from "../utils/passwordStrength";
 
 /** Demo data for the Copy From entry — a plan with matches AND refusals, so the
  *  half that explains itself is visible in the catalog too. */
@@ -2288,14 +2290,10 @@ const textColor = typeLabelColor(type.color);`}
               <div id="sh-password-strength" ref={reg("sh-password-strength")}>
                 <CatalogEntry
                   name="PasswordStrength"
-                  description="How strong a new password reads, under its field: three segments and one line. It advises and never blocks. Length first (15 or more characters reads Strong, 8 to 14 Fair), with the most common passwords and one repeated character marked Weak. Weak and Fair share amber and differ by word and by segments. Not for fields that check an existing password."
+                  description="How strong a new password reads, under its field: three segments and one line. It advises and never blocks. Length first, against one number, the policy's minimum (PASSWORD_POLICY.minLength): the minimum or more reads Strong, the last third of the way to it Fair, shorter Weak. The most common passwords and one repeated character read Weak at any minimum. Weak and Fair share amber and differ by word and by segments. Not for fields that check an existing password. The minimum below is a demo control."
                   code={`<SettingsField label="New password" description={<PasswordStrength value={password} />}>\n  <PasswordInput value={password} onChange={…} />\n</SettingsField>`}
                 >
-                  <div className="flex flex-col gap-5 max-w-[22rem]">
-                    {["", "password", "river stone 42", "correct horse battery staple"].map((v) => (
-                      <PasswordStrength key={v} value={v} />
-                    ))}
-                  </div>
+                  <PasswordStrengthDemo />
                 </CatalogEntry>
               </div>
 
@@ -2954,6 +2952,36 @@ function TypedConfirmDemo() {
         onCancel={() => setOpen(false)}
       />
     </>
+  );
+}
+
+/** The same passwords at the minimums under discussion: 8 (OWASP ASVS L1),
+ *  12, 15 (huridocs/Internal-Issues#591) and 20. */
+function PasswordStrengthDemo() {
+  const [min, setMin] = useState(String(PASSWORD_POLICY.minLength));
+  const minLength = Number(min);
+  const at = passwordLevels({ minLength });
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <span className="text-xs text-ink-tertiary">Minimum</span>
+        <SegmentedControl
+          ariaLabel="Minimum length"
+          value={min}
+          onChange={setMin}
+          options={[8, 12, 15, 20].map((n) => ({ id: String(n), label: String(n) }))}
+        />
+        <span className="text-xs text-ink-tertiary tabular-nums">Fair from {at.fair}</span>
+      </div>
+      <div className="flex flex-col gap-5 max-w-[22rem]">
+        {["", "password", "river stone", "river stone 42", "correct horse battery staple"].map((v) => (
+          <div key={v} className="flex flex-col gap-1">
+            <code className="text-xs text-ink-secondary">{v ? `“${v}”` : "(empty)"}</code>
+            <PasswordStrength value={v} policy={{ minLength }} />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

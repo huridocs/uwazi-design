@@ -33,10 +33,13 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   auth screens' `DemoAccounts` note, Users & Groups and the Dev panel.
 - Password strength (huridocs/Internal-Issues#591): where a password is set (Account, the user
   form, `SetPasswordView`), `PasswordStrength` (`components/shared/`) sits under the field: three
-  segments and one line, with guidance when empty ("At least 15 characters. A short phrase works
+  segments and one line, with guidance when empty ("At least N characters. A short phrase works
   well."). It advises and blocks nothing; Save stays enabled. The estimate
-  (`utils/passwordStrength.ts`) is length in code points (15+ Strong, 8–14 Fair), with a short list
-  of common passwords and one repeated character marked Weak; no composition rules. Weak and Fair
+  (`utils/passwordStrength.ts`) is length in code points against one number,
+  `PASSWORD_POLICY.minLength` (unsettled: the issue proposes 15, OWASP L1 allows 8). Every boundary
+  and line of copy derives from it: the minimum or more is Strong, the last third of the way to it
+  (two thirds, rounded up) Fair, shorter Weak. A short list of common passwords and one repeated
+  character read Weak at any minimum; no composition rules. Weak and Fair
   are amber, Strong green, never seal. Those fields have Show / Hide (`PasswordInput` in Settings,
   `AuthPasswordField` on the auth screens). Log in and `PasswordConfirmModal` show nothing.
   Detail: `handoff/PATTERNS.md` Part 6.
