@@ -34,8 +34,8 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
 - Password strength (huridocs/Internal-Issues#591): where a password is set (Account, the user
   form, `SetPasswordView`), `PasswordStrength` (`components/shared/`) sits under the field: three
   segments and one line, with guidance when empty ("At least N characters. A short phrase works
-  well."). It advises and blocks nothing; Save stays enabled. The estimate
-  (`utils/passwordStrength.ts`) is length in code points against one number,
+  well."); typed, the line is the level and advice, never the character count. It advises and
+  blocks nothing; Save stays enabled. The estimate (`utils/passwordStrength.ts`) is length in code points against one number,
   `PASSWORD_POLICY.minLength` (unsettled: the issue proposes 15, OWASP L1 allows 8). Every boundary
   and line of copy derives from it: the minimum or more is Strong, the last third of the way to it
   (two thirds, rounded up) Fair, shorter Weak. A short list of common passwords and one repeated

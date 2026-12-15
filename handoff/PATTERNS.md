@@ -871,7 +871,9 @@ Password, Users › the user form, the set-password page from the welcome and
 recovery emails), `PasswordStrength` sits under the field: three segments and
 one line. Before anything is typed the line is guidance: "At least N
 characters. A short phrase works well." Then "Weak.", "Fair." or "Strong." and
-the reason ("11 characters. N or more reads as strong.").
+what to do ("Make it longer. A short phrase works well.", "A little longer
+reads as strong."); Strong has no second sentence. The line never shows the
+password's character count: the minimum appears only in the guidance.
 
 - It blocks nothing: no minimum, no error, Save stays enabled. The 72-byte
   bcrypt truncation is unchanged and not mentioned.
@@ -887,7 +889,7 @@ the reason ("11 characters. N or more reads as strong.").
   minimum; half of N would call 4 characters Fair at 8. A password on a short
   local list of the most common ones, or one character repeated, is Weak at
   any length and any minimum ("password" is Weak at a minimum of 8).
-- The copy counts correctly ("1 character", "11 characters") and binds the
+- The guidance counts correctly ("At least 1 character") and binds the
   word after each full stop, and the last two words, with a no-break space, so
   no wrap strands a word.
 - It is not an entropy measure, not a breach check (nothing leaves the
