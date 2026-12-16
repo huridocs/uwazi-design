@@ -1,6 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, ReactNode } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
-import { X } from "lucide-react";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
@@ -11,6 +10,7 @@ import { highlightTerms } from "../../utils/queryTokens";
 import { markSearchHits } from "../../utils/pdfTextHighlight";
 import { breakpointAtom } from "../../atoms/viewport";
 import { languageAtom } from "../../atoms/language";
+import { LanguageFallbackLine } from "./LanguageFallbackLine";
 import {
   filesAtom,
   documentGroupsAtom,
@@ -110,17 +110,13 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
     return files.find((f) => f.groupId === resolvedActiveId) ?? null;
   }, [files, resolvedActiveId, language, fileOverride]);
   const filePath = activeFile?.url ?? MOCK_DOCUMENT_PDF;
-  // Dismissable: it's a notice, not an alert — once you know this doc is in ES,
-  // you don't need telling again while you read it. It comes back when the
-  // FACTS change (a different language or a different file), not on every
-  // re-render, so dismissing it doesn't hide a genuinely new fallback.
-  const [langNoticeDismissed, setLangNoticeDismissed] = useState(false);
-  useEffect(() => setLangNoticeDismissed(false), [language, activeFile?.url]);
+  // The viewer shows another language's file when the reading language has
+  // none. Said once, quietly, in a caption row above the pages (huridocs/uwazi
+  // issue 10112: the amber pill over the document read as an error).
   const showLangFallback =
     !fileOverride &&
     activeFile !== null &&
-    activeFile.language !== language &&
-    !langNoticeDismissed;
+    activeFile.language !== language;
 
   // Measure container width for responsive PDF scaling
   useEffect(() => {
@@ -551,27 +547,11 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
     // hosts place it without a wrapper. Its page area is a stage (unasserted by
     // `__gutter`); its action bar puts the buttons back on the pane's gutter.
     <div className="bleed-flush flex flex-col h-full min-h-0 bg-paper">
+      {showLangFallback && (
+        <LanguageFallbackLine shown={activeFile!.language} missing={language} />
+      )}
       {/* Scrollable document area + minimap */}
       <div data-gutter-bleed className="flex-1 relative min-h-0">
-        {showLangFallback && (
-          <div
-            className="absolute top-2 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 ps-3 pe-1.5 py-1.5 rounded-md bg-warning-light text-warning text-xs font-medium shadow-sm animate-fade-in-up"
-            role="status"
-          >
-            {/* `dir="auto"`: an English sentence inside the Arabic (RTL) layout
-                otherwise reorders its full stops ("…AR. / .Showing EN"). */}
-            <span dir="auto">
-              No translation in {language}. Showing {activeFile?.language}.
-            </span>
-            <button
-              onClick={() => setLangNoticeDismissed(true)}
-              aria-label="Dismiss language notice"
-              className="shrink-0 p-0.5 rounded hover:bg-warning/15 transition-colors cursor-pointer"
-            >
-              <X size={12} />
-            </button>
-          </div>
-        )}
         {/* PDF stays mounted (just hidden) under a rendition so it never has
             to reload + repaint when the user switches back. */}
         <div
