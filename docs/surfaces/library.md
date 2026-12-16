@@ -14,9 +14,13 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     excerpt marked, then "+N more matches"; a field counts as shown by key or label). The sorted
     value shows only when the card does not already show it: a sorted property that is one of
     the card's visible lines stays there with no box (Metadata off or past the limit, the box
-    carries it). No arrow in the box; the toolbar's direction button says the order. Title,
+    carries it). A date line that prints only years (CEJIL's "2021") does not count: the box shows
+    the full date the order compares. No arrow in the box; the toolbar's direction button says the order. Title,
     Template and Relationships are always on the card: no box, no shade. Relevance adds nothing. It appears or goes only on a
-    sort or query change; with a box sort or a query every card claims the metadata track. The
+    sort or query change; with a box sort every card claims the metadata track, and with a query only when some card on
+    screen has a match to list (`matchTrack`, one answer for the grid), so a title-only result
+    keeps no empty track. The fill goes from `bg-vellum/40` to `bg-vellum` on a hovered,
+    previewed or ticked card, which is `bg-parchment`. The
     phone List (`MobileEntityList`) does not have it: its line shows template, country and date.
 - Sort direction: `SortDirectionButton` and the Sort select are one button group, direction first
   (`joined` on both: shared border, outer corners only), in the same measured box, so

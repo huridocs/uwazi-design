@@ -184,6 +184,7 @@ export const EntityCard = memo(function EntityCard({
   onFocusProperty,
   onOpenImage,
   metadataTrack = true,
+  matchTrack = true,
   selectable = false,
   onRemove,
   className = "",
@@ -221,6 +222,10 @@ export const EntityCard = memo(function EntityCard({
   /** Whether the grid draws a metadata track at all; computed once by the view
    *  for every card. See the track comment below. */
   metadataTrack?: boolean;
+  /** Whether any card on screen has a property the query matched that the box
+   *  would list. One answer for the grid, like `metadataTrack`: without it, a
+   *  query with no such match leaves every card an empty metadata track. */
+  matchTrack?: boolean;
   /** Root element: `article` by default; list hosts pass `li` so the card is the
    *  list item itself. A wrapper `li` would take the subgrid row tracks and the
    *  cards would stop sharing them. */
@@ -292,7 +297,23 @@ export const EntityCard = memo(function EntityCard({
           : sort === "country" && !!entity.country && f.value === entity.country,
       );
   const fields = limit === null ? scalarFields : scalarFields.slice(0, limit);
-  const sortOnCard = !!sortedLine && showMetadata && fields.includes(sortedLine);
+  const sortedType = sortedName
+    ? templateMirror(entityCorpusOf(entity.id), entity.typeId)?.properties.find((p) => p.name === sortedName)?.type
+    : undefined;
+  const sortedKind =
+    sortedType === "date" || sortedType === "multidate" || sortedType === "daterange" || sortedType === "multidaterange"
+      ? "date"
+      : sortedType === "numeric"
+        ? "number"
+        : "text";
+  /* A date line that prints only years ("2021", "1998 – 2003") does not show
+     the date the order compares, so the box still carries the full date. */
+  const yearsOnly = (v: string) => /^\d{4}(\s*[–-]\s*\d{4})?$/.test(v.trim());
+  const sortOnCard =
+    !!sortedLine &&
+    showMetadata &&
+    fields.includes(sortedLine) &&
+    !(sortedKind === "date" && yearsOnly(sortedLine.value));
   /* The sorted line when the box carries it (Metadata off, or past the limit). */
   const boxedLine = sortedLine && !sortOnCard ? sortedLine : undefined;
   /* Properties the limit left out, shown as `+N`, not counting one the box
@@ -310,8 +331,8 @@ export const EntityCard = memo(function EntityCard({
   } else if (sort === "country") {
     sortPart = { label: sortedLabel, words: orderWords("text", sortDir), field: boxedLine, text: entity.country };
   } else if (sortedName) {
-    const type = templateMirror(entityCorpusOf(entity.id), entity.typeId)?.properties.find((p) => p.name === sortedName)?.type;
-    const kind = type === "date" || type === "multidate" || type === "daterange" || type === "multidaterange" ? "date" : type === "numeric" ? "number" : "text";
+    const type = sortedType;
+    const kind = sortedKind;
     /* A date sort shows the full date the sort compares, not the card line's
        shorter form (CEJIL's lines print the year). */
     const full = kind === "date" || !boxedLine;
@@ -345,7 +366,7 @@ export const EntityCard = memo(function EntityCard({
   /* One answer for the grid, like `metadataTrack`: with a box sort or a query
      every card claims the metadata track, so rows stay level whether or not
      this card has a box. */
-  const track = (showMetadata && metadataTrack) || sortInBox || !!q;
+  const track = (showMetadata && metadataTrack) || sortInBox || (!!q && matchTrack);
 
   /* Kinds that cannot be a card line; adapter-supplied, absent in the mock sample. */
   const marks = showMetadata ? (entity.marks ?? []) : [];
@@ -705,7 +726,11 @@ export const EntityCard = memo(function EntityCard({
                subgrid, so its labels line up with the lines below. */
             <div
               data-part="sort-search"
-              className={`min-w-0 rounded-md bg-vellum/40 px-2 py-1 ${
+              className={`min-w-0 rounded-md px-2 py-1 ${
+                selected
+                  ? "bg-vellum"
+                  : "bg-vellum/40 group-hover:bg-vellum group-has-[[data-part=select]_input:checked]:bg-vellum"
+              } ${
                 side ? "col-span-2 grid grid-cols-subgrid gap-y-1" : "flex flex-col [&>dt:not(:first-child)]:mt-1.5"
               }`}
             >

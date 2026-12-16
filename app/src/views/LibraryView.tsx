@@ -144,7 +144,7 @@ import { templatesAtom } from "../atoms/templates";
 import { entityInMapBounds, matchesAll, matchesSearch, passesMatchTypes, buildSearchIndex, activeInheritedOf, activeRangesOf, countryCarriersOf, descriptorCarriersOf, type LibraryFilterState } from "../utils/libraryFilter";
 import { highlightTerms, parseSearchQuery, quotedQuery } from "../utils/queryTokens";
 import { scoreRelevance, type RelevanceBreakdown } from "../utils/relevance";
-import { matchCategoriesWithTerms, passageFileId, type MatchCategories } from "../utils/librarySnippets";
+import { hiddenMatchFields, matchCategoriesWithTerms, passageFileId, type MatchCategories } from "../utils/librarySnippets";
 import { AdaptiveSplitView } from "../components/layout/AdaptiveSplitView";
 import { EntityCard } from "../components/library/EntityCard";
 import { ImageLightbox } from "../components/shared/ImageLightbox";
@@ -1414,6 +1414,12 @@ export function LibraryView() {
     () => shown.some((e) => entityCardFields(e, language).length > 0),
     [shown, language],
   );
+  /* Same for the cards' match box: does any card on screen have a property the
+     query matched outside its title? With none, no card claims the track. */
+  const matchTrack = useMemo(
+    () => !!query.trim() && shown.some((e) => hiddenMatchFields(e, query.trim(), language, [], { scope: searchScope, match: searchMatch }).length > 0),
+    [shown, query, language, searchScope, searchMatch],
+  );
 
 
 
@@ -2400,6 +2406,7 @@ export function LibraryView() {
                 onFocusProperty={handleFocusProperty}
                 onOpenImage={setLightbox}
                 metadataTrack={metadataTrack}
+                matchTrack={matchTrack}
                 selectable
               />
             ))}
