@@ -723,19 +723,6 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
     // hosts place it without a wrapper. Its page area is a stage (unasserted by
     // `__gutter`); its action bar puts the buttons back on the pane's gutter.
     <div data-component="DocumentViewer" className="bleed-flush flex flex-col h-full min-h-0 bg-paper">
-      {/* A row of its own above the pages, not over them: laid over the stage
-          it covered the top of the page a reference had just jumped to. */}
-        {showLangFallback && (
-          <LanguageFallbackLine
-            key={`${language}|${activeFile!.url ?? ""}`}
-            shown={activeFile!.language}
-            missing={language}
-          >
-            {passageFile
-              ? `Showing the ${languageName(activeFile!.language)} file this passage was found in.`
-              : undefined}
-          </LanguageFallbackLine>
-        )}
       {/* Scrollable document area + minimap */}
       <div data-gutter-bleed data-part="stage" className="flex-1 relative min-h-0">
         {/* PDF stays mounted (just hidden) under a rendition so it never has
@@ -832,6 +819,26 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
         </div>
         {renditionMode && <DocumentRendition format={docFormat} />}
         {!isMobile && showMinimap && !renditionMode && <RefMinimap numPages={numPages} />}
+        {/* Floats at the bottom of the viewport, over the pages and clear of
+            the minimap, so it never covers the top of a page a reference has
+            just jumped to. */}
+        {showLangFallback && (
+          <div
+            data-part="language-notice-host"
+            className="absolute inset-x-0 bottom-3 z-10 flex justify-center px-4 pointer-events-none"
+            style={{ paddingRight: !isMobile && showMinimap && !renditionMode ? 80 : undefined }}
+          >
+            <LanguageFallbackLine
+              key={`${language}|${activeFile!.url ?? ""}`}
+              shown={activeFile!.language}
+              missing={language}
+            >
+              {passageFile
+                ? `Showing the ${languageName(activeFile!.language)} file this passage was found in.`
+                : undefined}
+            </LanguageFallbackLine>
+          </div>
+        )}
       </div>
 
       {/* Bottom action bar — only on the main-pane viewer (no fileOverride).
