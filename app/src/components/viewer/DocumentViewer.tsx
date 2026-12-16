@@ -1,7 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, ReactNode } from "react";
 import { Document, Page } from "react-pdf";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { X } from "lucide-react";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
@@ -16,7 +15,8 @@ import { highlightRanges, highlightTerms } from "../../utils/queryTokens";
 import { markSearchHits } from "../../utils/pdfTextHighlight";
 import { breakpointAtom } from "../../atoms/viewport";
 import { paneOwnsEvent, useLibraryPane } from "../library/libraryPane";
-import { languageAtom } from "../../atoms/language";
+import { languageAtom, languageName } from "../../atoms/language";
+import { LanguageFallbackLine } from "./LanguageFallbackLine";
 import {
   filesAtom,
   documentGroupsAtom,
@@ -161,17 +161,13 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
     return files.find((f) => f.groupId === resolvedActiveId) ?? null;
   }, [files, resolvedActiveId, language, fileOverride, passageFile]);
   const filePath = activeFile?.url ?? MOCK_DOCUMENT_PDF;
-  // Dismissable: it's a notice, not an alert — once you know this doc is in ES,
-  // you don't need telling again while you read it. It comes back when the
-  // FACTS change (a different language or a different file), not on every
-  // re-render, so dismissing it doesn't hide a genuinely new fallback.
-  const [langNoticeDismissed, setLangNoticeDismissed] = useState(false);
-  useEffect(() => setLangNoticeDismissed(false), [language, activeFile?.url]);
+  // The viewer shows another language's file when the reading language has
+  // none. Said once, quietly, in a caption row above the pages (huridocs/uwazi
+  // issue 10112: the amber pill over the document read as an error).
   const showLangFallback =
     !fileOverride &&
     activeFile !== null &&
-    activeFile.language !== language &&
-    !langNoticeDismissed;
+    activeFile.language !== language;
 
   // Measure container width for responsive PDF scaling
   useEffect(() => {
@@ -729,28 +725,11 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
       {/* A row of its own above the pages, not over them: laid over the stage
           it covered the top of the page a reference had just jumped to. */}
         {showLangFallback && (
-          <div
-            data-part="language-notice"
-            className="self-center shrink-0 mt-2 flex items-center gap-1.5 ps-3 pe-1.5 py-1.5 rounded-md bg-warning-light text-warning-label text-xs font-medium shadow-sm animate-fade-in-up"
-            role="status"
-          >
-            {/* `dir="auto"`: an English sentence inside the Arabic (RTL) layout
-                otherwise reorders its full stops ("…AR. / .Showing EN"). */}
-            <span dir="auto">
-              {passageFile
-                ? `Showing the ${activeFile?.language} file this passage was found in.`
-                : `No translation in ${language}. Showing ${activeFile?.language}.`}
-            </span>
-            <button
-              type="button"
-              data-part="dismiss"
-              onClick={() => setLangNoticeDismissed(true)}
-              aria-label="Dismiss language notice"
-              className="shrink-0 p-0.5 rounded hover:bg-warning/15 transition-colors cursor-pointer"
-            >
-              <X size={12} aria-hidden />
-            </button>
-          </div>
+          <LanguageFallbackLine shown={activeFile!.language} missing={language}>
+            {passageFile
+              ? `Showing the ${languageName(activeFile!.language)} file this passage was found in.`
+              : undefined}
+          </LanguageFallbackLine>
         )}
       {/* Scrollable document area + minimap */}
       <div data-gutter-bleed data-part="stage" className="flex-1 relative min-h-0">
