@@ -743,6 +743,48 @@ export function hiddenMatchOrigin(
   return { property, moreProperties, document };
 }
 
+/** The properties a query matched that a card does not show, each with a short
+ *  excerpt around its first hit, for the card's temporary sort-and-search box.
+ *  Same scan and the same Search in / Match rules as `hiddenMatchOrigin`; the
+ *  title and the document body are left out (the card shows the title, and the
+ *  snippets cover the body). Built only while a query is active. */
+export function hiddenMatchFields(
+  entity: Entity,
+  q: string,
+  language: Language,
+  visibleFieldKeys: readonly string[],
+  {
+    scope = "all",
+    match = "partial",
+    visibleLabels = [],
+  }: {
+    scope?: SearchScope;
+    match?: QueryMatchMode;
+    /** The card's line labels. A field counts as shown when its key or its
+     *  label matches: the search scan and the card key some properties
+     *  differently (CEJIL's Descriptores is `descriptors` in one and
+     *  `descriptores` in the other). */
+    visibleLabels?: readonly string[];
+  } = {},
+): { field: string; fieldKey: string; excerpt: string }[] {
+  const terms = highlightTerms(q);
+  if (terms.length === 0) return [];
+  const visible = new Set(visibleFieldKeys);
+  const labels = new Set(visibleLabels.map((l) => fold(l)));
+  const out: { field: string; fieldKey: string; excerpt: string }[] = [];
+  for (const f of foldedFields(entity, language)) {
+    if (f.fieldKey === "title" || visible.has(f.fieldKey) || labels.has(fold(f.field)) || !fieldInScope(f.fieldKey, scope))
+      continue;
+    if (!terms.some((t) => termIn(f.folded, t, match))) continue;
+    out.push({
+      field: f.field,
+      fieldKey: f.fieldKey,
+      excerpt: excerptAroundTerms(f.text, terms, CONTEXT_WORDS, undefined, match) ?? f.text,
+    });
+  }
+  return out;
+}
+
 /** Folded full-text blob per document (keyed by page array, not entity), scanned
  *  by the Library filter and shared with `buildSnippetsFor` via `foldedPages`.
  *  A CEJIL entity queried before load gets "" uncached, so text appears once

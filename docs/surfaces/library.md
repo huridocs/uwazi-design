@@ -6,6 +6,16 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   (`utils/librarySnippets.ts`, tokens from `utils/queryTokens.ts`), used by:
   - `MatchOrigin`: a row mark in the List table and the timeline spine, shown only when the match
     is in a field the row does not display.
+  - The card's sort-and-search box (`EntityCard`, `data-part="sort-search"`, huridocs/uwazi#10144,
+    temporary): the first item of the metadata track, `bg-vellum`, extra to First 3 / First 5 and
+    shown with Metadata off. It holds the value the order is by (Date added, Date modified,
+    Country, a `prioritySorting` property; full date for a date sort; "No value" when empty), and
+    up to two properties the query matched that the card does not show (`hiddenMatchFields`,
+    excerpt marked, then "+N more matches"; a field counts as shown by key or label). A sorted
+    property that is one of the card's lines moves into the box. Title, Template and
+    Relationships keep the in-place shade; Relevance adds nothing. It appears or goes only on a
+    sort or query change; with a box sort or a query every card claims the metadata track. The
+    phone List (`MobileEntityList`) does not have it: its line shows template, country and date.
   - Adv. Search (`libraryViewModeAtom = "results"`; code says "results", the UI says "Adv.
     Search" for the last View option and the main-pane view, "Results" for the drawer tab and the
     phone sheet) opens only when the reader picks it and stays until they pick another view. A

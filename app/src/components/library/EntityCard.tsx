@@ -3,9 +3,11 @@ import { IncompleteMark } from "./IncompleteMark";
 import { missingRequired } from "../../utils/createRules";
 import { PinToggle } from "../shared/PinToggle";
 import { UploadStateMark } from "./UploadStateMark";
-import { Fragment, memo, useLayoutEffect, useRef } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, useRef } from "react";
 import { onCardBlur, onCardFocus, onCardKeyDown, syncCardStops } from "./cardKeys";
 import {
+  ArrowDown,
+  ArrowUp,
   AudioLines,
   CirclePlay,
   Clapperboard,
@@ -35,7 +37,11 @@ import { EntityThumbnail, QuietMark } from "./EntityThumbnail";
 import { measurePeekRoom, peekEnter, peekLeave } from "./docPeek";
 import { CardValue, ownsItsRemainder } from "./CardValue";
 import { LIBRARY_SORTS } from "../../data/libraryDisplay";
-import { getEntityType, imageFocusKey, type EntityImage } from "../../data/entities";
+import { entityCorpusOf, getEntityType, imageFocusKey, type EntityImage } from "../../data/entities";
+import { templateMirror } from "../../data/templates/mirror";
+import { entityPropertyValues } from "../../utils/propertyValues";
+import { formatDate } from "../../utils/dateFormat";
+import { hiddenMatchFields } from "../../utils/librarySnippets";
 import { entityCardFields, type EntityScalarField } from "../../utils/entityFields";
 import type { PropertyKind } from "../../utils/propertyKind";
 import type { CardMark, MediaMark } from "../../data/entities";
@@ -45,6 +51,9 @@ import {
   libraryCardSideAtom,
   cardFieldLimit,
   librarySortAtom,
+  librarySortDirAtom,
+  librarySearchScopeAtom,
+  librarySearchMatchAtom,
   libraryPropertySortsAtom,
   libraryThumbSizeAtom,
   type LibrarySort,
@@ -91,19 +100,22 @@ const SIDE_SMALL: Record<ThumbFrame, string> = {
   portrait: "h-[3.75rem] w-[2.8125rem]",
 };
 
-/** The field the current sort reads on this card, so the card can shade it.
- *
- *  `country` is matched by value, not label: the label differs per corpus and
- *  language ("País", "Country"), and `entity.country` is the value the sort
- *  compares. `recent` marks nothing because a card shows no added-on date. */
-function sortedFieldId(
-  sort: LibrarySort,
-  entity: Entity,
-  fields: EntityScalarField[],
-): string | null {
-  if (sort !== "country" || !entity.country) return null;
-  return fields.find((f) => f.value === entity.country)?.id ?? null;
+/** Sorts whose value goes in the card's sort-and-search box (huridocs/uwazi#10144):
+ *  values a card would not otherwise show, or shows among other lines. Title,
+ *  Template and Relationships shade their own element instead; Relevance has no
+ *  value to show. */
+const boxSort = (sort: LibrarySort) =>
+  sort === "recent" || sort === "modified" || sort === "country" || sort.startsWith("prop:");
+
+/** The words a screen reader hears for the order ("newest first"). */
+function orderWords(kind: "date" | "number" | "text", dir: "asc" | "desc"): string {
+  if (kind === "date") return dir === "desc" ? "newest first" : "oldest first";
+  if (kind === "number") return dir === "desc" ? "highest first" : "lowest first";
+  return dir === "asc" ? "A to Z" : "Z to A";
 }
+
+/** How many matched properties the box lists before "+N more". */
+const BOX_MATCHES = 2;
 
 /** Footer glyph and accessible label for each kind that cannot be a card line.
  *  Media is split by the value (set by the adapter): a recording that is neither
@@ -269,10 +281,74 @@ export const EntityCard = memo(function EntityCard({
      because the toolbar already shows it. */
   const menuLimit = cardFieldLimit(info.fields);
   const limit = side ? Math.min(menuLimit ?? Infinity, SIDE_FIELD_CAP) : menuLimit;
-  const fields = limit === null ? scalarFields : scalarFields.slice(0, limit);
+  /* The sort-and-search box (huridocs/uwazi#10144): the value the order is by,
+     and the properties a query matched that the card does not show. It is the
+     metadata track's first item, extra to the Display menu's limit, and shown
+     with the Metadata switch off. A sorted property that is one of the card's
+     lines moves into the box, so it is never printed twice. */
+  const sortDir = useAtomValue(librarySortDirAtom);
+  const searchScope = useAtomValue(librarySearchScopeAtom);
+  const searchMatch = useAtomValue(librarySearchMatchAtom);
+  const q = query.trim();
+  const sortInBox = boxSort(sort);
+  const sortedName = sort.startsWith("prop:") ? sort.slice(5) : null;
+  const sortedLine = !sortInBox
+    ? undefined
+    : scalarFields.find((f) =>
+        sortedName
+          ? (f.key ?? f.id) === sortedName
+          : sort === "country" && !!entity.country && f.value === entity.country,
+      );
+  const lineFields = sortedLine ? scalarFields.filter((f) => f !== sortedLine) : scalarFields;
+  const fields = limit === null ? lineFields : lineFields.slice(0, limit);
   /* Properties the limit left out, shown as `+N`. None with Metadata off: the
      reader turned properties off, so a count on every card is noise. */
-  const beyond = showMetadata ? scalarFields.length - fields.length : 0;
+  const beyond = showMetadata ? lineFields.length - fields.length : 0;
+
+  const sortedLabel = useAtomValue(libraryPropertySortsAtom).concat(LIBRARY_SORTS).find((c) => c.id === sort)?.label ?? sort;
+  let sortPart: { label: string; words: string; field?: EntityScalarField; text?: string } | null = null;
+  if (sort === "recent" || sort === "modified") {
+    const raw = sort === "recent" ? entity.createdAt : (entity.updatedAt ?? entity.createdAt);
+    sortPart = { label: sortedLabel, words: orderWords("date", sortDir), text: formatDate(raw) };
+  } else if (sort === "country") {
+    sortPart = { label: sortedLabel, words: orderWords("text", sortDir), field: sortedLine, text: entity.country };
+  } else if (sortedName) {
+    const type = templateMirror(entityCorpusOf(entity.id), entity.typeId)?.properties.find((p) => p.name === sortedName)?.type;
+    const kind = type === "date" || type === "multidate" || type === "daterange" || type === "multidaterange" ? "date" : type === "numeric" ? "number" : "text";
+    /* A date sort shows the full date the sort compares, not the card line's
+       shorter form (CEJIL's lines print the year). */
+    const full = kind === "date" || !sortedLine;
+    const value = full ? entityPropertyValues(entity, sortedName, language)[0] : undefined;
+    sortPart = {
+      label: sortedLabel,
+      words: orderWords(kind, sortDir),
+      field:
+        (full ? undefined : sortedLine) ??
+        (value
+          ? { id: sortedName, key: sortedName, label: sortedLabel, value, kind: kind === "date" ? (type?.includes("range") ? "dateSpan" : "date") : undefined }
+          : undefined),
+    };
+  }
+
+  /* Matched properties the card does not show: not its lines (none with
+     Metadata off), not the box's sorted value, not the title. */
+  const boxed = [...(showMetadata ? fields : []), ...(sortedLine ? [sortedLine] : [])];
+  const boxKeys = boxed.map((f) => f.key ?? f.id);
+  const boxLabels = boxed.map((f) => f.label);
+  if (entity.country && (sort === "country" || (showMetadata && fields.some((f) => f.value === entity.country))))
+    boxKeys.push("country");
+  const boxKey = `${boxKeys.join(",")}|${boxLabels.join(",")}`;
+  const matches = useMemo(
+    () => (q ? hiddenMatchFields(entity, q, language, boxKeys, { scope: searchScope, match: searchMatch, visibleLabels: boxLabels }) : []),
+    // `boxKey` stands in for the array so a fresh literal doesn't re-scan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [entity, q, language, boxKey, searchScope, searchMatch],
+  );
+  const hasBox = !!sortPart || matches.length > 0;
+  /* One answer for the grid, like `metadataTrack`: with a box sort or a query
+     every card claims the metadata track, so rows stay level whether or not
+     this card has a box. */
+  const track = (showMetadata && metadataTrack) || sortInBox || !!q;
 
   /* Kinds that cannot be a card line; adapter-supplied, absent in the mock sample. */
   const marks = showMetadata ? (entity.marks ?? []) : [];
@@ -285,15 +361,48 @@ export const EntityCard = memo(function EntityCard({
     showMetadata && metadataTrack
       ? (entity.images ?? []).slice(1).filter((img) => !!img.fieldKey)
       : [];
-  /* The sort mark shades an existing element (property row, title, template tag
-     or connection count), so it adds no line and moves nothing. */
-  const sortedId = sortedFieldId(sort, entity, fields);
-  const propertySorts = useAtomValue(libraryPropertySortsAtom);
-  const sortLabel = [...LIBRARY_SORTS, ...propertySorts].find((c) => c.id === sort)?.label ?? sort;
-  const sortedNote = `Sorted by ${sortLabel}`;
+  /* Title, Template and Relationships sorts shade their own element, so they
+     add no line and move nothing. */
+  const sortedNote = `Sorted by ${sortedLabel}`;
   const sortMark = (on: boolean) =>
     on ? "rounded-sm bg-vellum -mx-1 px-1 -my-px py-px" : "";
   const markTitle = marks.map((m) => MARK_LABEL[m]).join(" · ");
+
+  /* A line's value: inspectable kinds (see `INSPECTABLE`) are a nested button
+     above the primary action that stops propagation. A text value runs to three
+     lines (`CardValue lines={3}`); dates, places and chips keep one. `+N more`
+     is a shrink-0 sibling so the ellipsis never cuts it off. Don't combine
+     `block` with a `line-clamp`: `block` overrides the clamp's `display`. */
+  const valueOf = (f: EntityScalarField) => (
+    <>
+      {inspectable(f) && onFocusProperty && f.key ? (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onFocusProperty(entity.id, f.key!);
+          }}
+          aria-label={`Open ${f.label} on ${entity.title}`}
+          className="flex min-w-0 text-start rounded-sm cursor-pointer
+            underline decoration-transparent hover:decoration-current underline-offset-2
+            transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40"
+        >
+          <CardValue field={f} query={query} compact={side} lines={3} />
+        </button>
+      ) : (
+        <CardValue field={f} query={query} compact={side} lines={3} />
+      )}
+      {!!f.more && !ownsItsRemainder(f, side) && (
+        <span className="shrink-0 text-meta text-ink-tertiary">+{f.more} more</span>
+      )}
+    </>
+  );
+  /* The box's pairs use the lines' recipes, so the box reads as part of the
+     record, set apart only by its ground. */
+  const boxLabel = `flex min-w-0 text-meta font-semibold uppercase text-ink-tertiary leading-tight ${
+    side ? "self-baseline leading-snug tracking-wide" : "tracking-wider"
+  }`;
+  const boxValue = `flex items-baseline gap-1 min-w-0 text-xs text-ink leading-snug ${side ? "self-baseline" : ""}`;
 
   const viewButton = (
     <button
@@ -435,12 +544,12 @@ export const EntityCard = memo(function EntityCard({
   // field counts vary. In portrait the aspect slot and row stretch keep cards
   // level, and a rem floor would be right at only one column width.
   const minHeight =
-    showPreview && showMetadata && metadataTrack && thumbFrame === "landscape" && !side
+    showPreview && track && thumbFrame === "landscape" && !side
       ? CARD_FLOOR[thumbSize]
       : "";
 
   /** One track per row drawn; see `ROW_SPAN`. */
-  const rowCount = 2 + (showPreview && !side ? 1 : 0) + (showMetadata && metadataTrack ? 1 : 0);
+  const rowCount = 2 + (showPreview && !side ? 1 : 0) + (track ? 1 : 0);
 
   /** Landscape is the fixed band, portrait the card's width at 3:4. How the
    *  picture sits inside is `ImageThumb`'s object-fit. */
@@ -589,7 +698,7 @@ export const EntityCard = memo(function EntityCard({
       {/* `metadataTrack` is one answer for the whole result set, so every card
           claims the same tracks. A per-card `fields.length > 0` would break the
           shared subgrid. It drops the gap when no card has any property. */}
-      {showMetadata && metadataTrack && (
+      {track && (
         /* Labels use `MetadataCard`'s field-label style (uppercase, tracked,
            muted) so values are what the eye scans; `space-y-2` separates pairs
            while label and value stay tight. */
@@ -603,7 +712,63 @@ export const EntityCard = memo(function EntityCard({
             side ? "self-start grid grid-cols-[fit-content(42%)_minmax(0,1fr)] gap-x-2 gap-y-1" : "space-y-2"
           }`}
         >
-          {fields.map((f) => (
+          {hasBox && (
+            /* Pairs sit straight in the box (a `div` in a `dl` holds `dt`/`dd`
+               only). Side: the box spans both columns and takes them as a
+               subgrid, so its labels line up with the lines below. */
+            <div
+              data-part="sort-search"
+              className={`min-w-0 rounded-md bg-vellum px-2 py-1.5 ${
+                side ? "col-span-2 grid grid-cols-subgrid gap-y-1" : "flex flex-col [&>dt:not(:first-child)]:mt-1.5"
+              }`}
+            >
+              {sortPart && (
+                <>
+                  <dt className={boxLabel}>
+                    <span aria-hidden className="inline-flex items-center gap-0.5 max-w-full">
+                      <span className="truncate">{sortPart.label}</span>
+                      {sortDir === "desc" ? (
+                        <ArrowDown size={10} strokeWidth={2.5} className="shrink-0" />
+                      ) : (
+                        <ArrowUp size={10} strokeWidth={2.5} className="shrink-0" />
+                      )}
+                    </span>
+                    <span className="sr-only">
+                      Sorted by {sortPart.label}, {sortPart.words}
+                    </span>
+                  </dt>
+                  <dd className={boxValue}>
+                    {sortPart.field ? (
+                      valueOf(sortPart.field)
+                    ) : sortPart.text ? (
+                      <span className="truncate tabular-nums">{sortPart.text}</span>
+                    ) : (
+                      <span className="text-ink-tertiary">No value</span>
+                    )}
+                  </dd>
+                </>
+              )}
+              {matches.slice(0, BOX_MATCHES).map((m) => (
+                <Fragment key={m.fieldKey}>
+                  <dt className={boxLabel} title={m.field}>
+                    <span className="truncate">{m.field}</span>
+                  </dt>
+                  <dd className={boxValue}>
+                    <span className="line-clamp-2">
+                      <HighlightedText text={m.excerpt} query={q} fieldKey={m.fieldKey} />
+                    </span>
+                  </dd>
+                </Fragment>
+              ))}
+              {matches.length > BOX_MATCHES && (
+                <dd className={`text-meta text-ink-tertiary leading-snug ${side ? "col-span-2" : "mt-1"}`}>
+                  +{matches.length - BOX_MATCHES} more {matches.length - BOX_MATCHES === 1 ? "match" : "matches"}
+                </dd>
+              )}
+            </div>
+          )}
+
+          {showMetadata && fields.map((f) => (
             /* Side: label and value columns, one line each. The label takes its
                natural width up to 42% (`fit-content`) so values keep at least
                58%. `contents` puts both straight into the grid. */
@@ -623,32 +788,8 @@ export const EntityCard = memo(function EntityCard({
                   places and chips keep one. `+N more` is a shrink-0 sibling so
                   the ellipsis never cuts it off. Don't combine `block` with a
                   `line-clamp`: `block` overrides the clamp's `display`. */}
-              <dd
-                className={`flex items-baseline gap-1 min-w-0 text-xs text-ink leading-snug ${side ? "self-baseline" : ""} ${sortMark(f.id === sortedId)}`}
-                title={f.id === sortedId ? sortedNote : undefined}
-              >
-                {inspectable(f) && onFocusProperty ? (
-                  /* Inspectable kinds only (see `INSPECTABLE`): a nested button
-                     above the primary action that stops propagation. */
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onFocusProperty(entity.id, f.key!);
-                    }}
-                    aria-label={`Open ${f.label} on ${entity.title}`}
-                    className="flex min-w-0 text-start rounded-sm cursor-pointer
-                      underline decoration-transparent hover:decoration-current underline-offset-2
-                      transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-carbon/40"
-                  >
-                    <CardValue field={f} query={query} compact={side} lines={3} />
-                  </button>
-                ) : (
-                  <CardValue field={f} query={query} compact={side} lines={3} />
-                )}
-                {!!f.more && !ownsItsRemainder(f, side) && (
-                  <span className="shrink-0 text-meta text-ink-tertiary">+{f.more} more</span>
-                )}
+              <dd className={`flex items-baseline gap-1 min-w-0 text-xs text-ink leading-snug ${side ? "self-baseline" : ""}`}>
+                {valueOf(f)}
               </dd>
             </div>
           ))}
