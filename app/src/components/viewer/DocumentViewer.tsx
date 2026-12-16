@@ -163,7 +163,8 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
   const filePath = activeFile?.url ?? MOCK_DOCUMENT_PDF;
   // The viewer shows another language's file when the reading language has
   // none. Said once, quietly, in a caption row above the pages (huridocs/uwazi
-  // issue 10112: the amber pill over the document read as an error).
+  // issue 10112: the amber pill over the document read as an error). Keyed on
+  // the language and the file: a dismissed caption returns when either changes.
   const showLangFallback =
     !fileOverride &&
     activeFile !== null &&
@@ -725,7 +726,11 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
       {/* A row of its own above the pages, not over them: laid over the stage
           it covered the top of the page a reference had just jumped to. */}
         {showLangFallback && (
-          <LanguageFallbackLine shown={activeFile!.language} missing={language}>
+          <LanguageFallbackLine
+            key={`${language}|${activeFile!.url ?? ""}`}
+            shown={activeFile!.language}
+            missing={language}
+          >
             {passageFile
               ? `Showing the ${languageName(activeFile!.language)} file this passage was found in.`
               : undefined}
