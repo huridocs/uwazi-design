@@ -5,15 +5,19 @@ import { orderLabel, type SortDir } from "../../utils/sortOrder";
 import { SegmentedControl } from "../shared/SegmentedControl";
 import { TOOL_BUTTON, TOOL_BUTTON_IDLE, TOOL_ICON_BOX, TOOL_SHAPE } from "../shared/toolButton";
 
-/** The sort's direction, beside the Sort select: one press turns it. The icon
+/** The sort's direction, in front of the Sort select as one button group
+ *  (`joined`): one press turns it. The icon
  *  points down for descending and up for ascending, as the card's sort box
  *  does; the name says the order in the sort's own terms ("Newest first",
  *  "A to Z"). Relevance has no direction, so the button stays in its slot,
  *  idle, and says why. */
-export function SortDirectionButton() {
+export function SortDirectionButton({ joined = false }: { joined?: boolean } = {}) {
   const [dir, setDir] = useAtom(librarySortDirAtom);
   const kind = useAtomValue(librarySortKindAtom);
   const Icon = dir === "desc" ? ArrowDownWideNarrow : ArrowUpNarrowWide;
+  // First half of a button group with Sort: square end corners, focus ring
+  // above the neighbour.
+  const join = joined ? "rounded-e-none focus-visible:z-10" : "";
   if (!kind) {
     return (
       <button
@@ -22,7 +26,7 @@ export function SortDirectionButton() {
         aria-disabled
         aria-label="Sort direction: best match first"
         title="Relevance always lists the best match first"
-        className={`${TOOL_SHAPE} ${TOOL_ICON_BOX} ${TOOL_BUTTON_IDLE}`}
+        className={`${TOOL_SHAPE} ${TOOL_ICON_BOX} ${TOOL_BUTTON_IDLE} ${join}`}
       >
         <ArrowDownWideNarrow size={14} aria-hidden />
       </button>
@@ -37,7 +41,7 @@ export function SortDirectionButton() {
       onClick={() => setDir((d) => (d === "desc" ? "asc" : "desc"))}
       aria-label={`Sort direction: ${now}. Switch to ${next.toLowerCase()}`}
       title={`${now}. Switch to ${next.toLowerCase()}`}
-      className={`${TOOL_SHAPE} ${TOOL_ICON_BOX} ${TOOL_BUTTON}`}
+      className={`${TOOL_SHAPE} ${TOOL_ICON_BOX} ${TOOL_BUTTON} ${join}`}
     >
       <Icon size={14} aria-hidden />
     </button>

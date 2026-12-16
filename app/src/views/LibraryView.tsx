@@ -2133,9 +2133,10 @@ export function LibraryView() {
           {sortInline && (
           // The Overview lists nothing, so Sort has nothing to order: hidden
           // there, its slot kept so View and Display stay put between views.
-          // The direction button sits in the same measured box, so the
-          // masthead fold counts it and it folds with Sort.
-          <div ref={foldRefs.sort} className={`flex items-center gap-1.5 ${overview ? "invisible" : ""}`} aria-hidden={overview || undefined}>
+          // Direction and key are one button group, direction first, in the
+          // same measured box, so the masthead fold counts both.
+          <div ref={foldRefs.sort} role="group" aria-label="Sort" className={`flex items-center ${overview ? "invisible" : ""}`} aria-hidden={overview || undefined}>
+            <SortDirectionButton joined />
             <Select
               value={sort}
               onChange={(v) => {
@@ -2152,8 +2153,8 @@ export function LibraryView() {
               // `steady`: a fixed trigger width, so changing the sort doesn't
               // shift View, Display and Language.
               steady
+              joined
             />
-            <SortDirectionButton />
           </div>
           )}
 

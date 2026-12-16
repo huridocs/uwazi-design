@@ -46,6 +46,7 @@ export function Select({
   variant = "default",
   placement = "bottom",
   triggerText,
+  joined = false,
 }: {
   value: string;
   options: SelectOption[];
@@ -95,6 +96,10 @@ export function Select({
   /** `top` opens the list above the trigger, for a control at the foot of
    *  the window. */
   placement?: "bottom" | "top";
+  /** The trigger is the second half of a button group: square start corners
+   *  and its border laid over the control before it, so the two read as one
+   *  input (the Library's sort direction + Sort). */
+  joined?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const asSheet = useAtomValue(breakpointAtom) === "mobile" && !!sheetTitle;
@@ -176,7 +181,7 @@ export function Select({
         // rather than rising off it, which is the direction that was wanted.
         // `transition-colors`, not `transition-all`: colour is all that changes now.
         className={`touch-target inline-flex items-center gap-1 ${variant === "quiet" ? "h-7 ps-1.5 pe-1" : "h-8 ps-3 pe-2"} text-xs font-medium
-          rounded-md transition-colors cursor-pointer
+          ${joined ? "rounded-e-md rounded-s-none -ms-px focus-visible:relative focus-visible:z-10" : "rounded-md"} transition-colors cursor-pointer
           focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/35 ${
             tone === "carbon"
               ? "text-carbon-label bg-carbon-tint/40 border border-carbon/30 hover:bg-carbon-tint"

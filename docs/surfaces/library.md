@@ -16,7 +16,8 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     Relationships keep the in-place shade; Relevance adds nothing. It appears or goes only on a
     sort or query change; with a box sort or a query every card claims the metadata track. The
     phone List (`MobileEntityList`) does not have it: its line shows template, country and date.
-- Sort direction: `SortDirectionButton` sits beside the Sort select, in the same measured box, so
+- Sort direction: `SortDirectionButton` and the Sort select are one button group, direction first
+  (`joined` on both: shared border, outer corners only), in the same measured box, so
   it folds into the Display menu with Sort; there `SortDirectionSegment` shows the two orders by
   name under the keys. Both word the order by the sort's kind (`utils/sortOrder.ts`: "Newest
   first", "A to Z", "Highest first"); Relevance has no direction and the button goes idle. A
