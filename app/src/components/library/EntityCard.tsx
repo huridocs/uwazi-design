@@ -718,7 +718,7 @@ export const EntityCard = memo(function EntityCard({
                subgrid, so its labels line up with the lines below. */
             <div
               data-part="sort-search"
-              className={`min-w-0 rounded-md bg-vellum px-2 py-1.5 ${
+              className={`min-w-0 rounded-md bg-vellum/40 px-2 py-1 ${
                 side ? "col-span-2 grid grid-cols-subgrid gap-y-1" : "flex flex-col [&>dt:not(:first-child)]:mt-1.5"
               }`}
             >
@@ -728,9 +728,9 @@ export const EntityCard = memo(function EntityCard({
                     <span aria-hidden className="inline-flex items-center gap-0.5 max-w-full">
                       <span className="truncate">{sortPart.label}</span>
                       {sortDir === "desc" ? (
-                        <ArrowDown size={10} strokeWidth={2.5} className="shrink-0" />
+                        <ArrowDown size={10} strokeWidth={2} className="shrink-0" />
                       ) : (
-                        <ArrowUp size={10} strokeWidth={2.5} className="shrink-0" />
+                        <ArrowUp size={10} strokeWidth={2} className="shrink-0" />
                       )}
                     </span>
                     <span className="sr-only">
