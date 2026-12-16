@@ -1,3 +1,4 @@
+import { SortDirectionSegment } from "./SortDirectionButton";
 import { TOOL_BUTTON, TOOL_BUTTON_IDLE, TOOL_BUTTON_ON, TOOL_ICON_BOX, TOOL_SHAPE } from "../shared/toolButton";
 import { languageAtom, type Language } from "../../atoms/language";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -292,7 +293,7 @@ export function LibraryDisplayMenu() {
           ? ctx.viewChoices
           : option.choices;
     const choices = bound && !searching ? all.filter((c) => c.id !== "relevance") : all;
-    return choices.map((c) => (
+    const rows = choices.map((c) => (
       <OptionRow
         key={c.id}
         label={c.label}
@@ -303,6 +304,16 @@ export function LibraryDisplayMenu() {
         onClick={() => (bound ? bound.set(c.id) : write(option.id, scope, c.id))}
       />
     ));
+    // Sort carries its direction under the keys (the toolbar's button folds in
+    // with it).
+    return option.id === "sort" ? (
+      <>
+        {rows}
+        <SortDirectionSegment />
+      </>
+    ) : (
+      rows
+    );
   };
 
   const contents = (

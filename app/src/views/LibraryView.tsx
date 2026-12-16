@@ -172,6 +172,7 @@ import { LibrarySkipLinks } from "../components/library/LibrarySkipLinks";
 import { SearchTipsPopover } from "../components/library/SearchTipsPopover";
 import { RecentSearches } from "../components/library/RecentSearches";
 import { logSearchAtom } from "../atoms/savedViews";
+import { SortDirectionButton } from "../components/library/SortDirectionButton";
 import { LibraryDisplayMenu } from "../components/library/LibraryDisplayMenu";
 import { SavedViewsMenu } from "../components/library/SavedViewsMenu";
 import { ActiveSearchChip } from "../components/library/ActiveSearchChip";
@@ -693,7 +694,7 @@ export function LibraryView() {
      have the same parts and the same height. */
   const [mastheadW, setMastheadW] = useState(0);
   // As last measured on the row; `display` is Views, Display and Language.
-  const [partW, setPartW] = useState({ sort: 137, view: 89, lang: 56, display: 132 });
+  const [partW, setPartW] = useState({ sort: 175, view: 89, lang: 56, display: 132 });
   type FoldPart = "masthead" | "sort" | "view" | "lang" | "display";
   const foldEls = useRef<Partial<Record<FoldPart, HTMLElement>>>({});
   const foldRO = useRef<ResizeObserver | null>(null);
@@ -1079,8 +1080,17 @@ export function LibraryView() {
         )
       : sharedPass(entities, `all:${passKey}`, () => entities.filter((e) => matchesAll(e, filterState)));
     const typeName = (e: Entity) => getEntityType(e.typeId)?.name ?? e.typeId;
+    // The value a sort reads where one can be missing. A record without it
+    // sorts last in either direction, as property sorts do: turning the
+    // direction must not open on a page of "No value".
+    const missable = (e: Entity): string | undefined =>
+      sort === "country" ? e.country : sort === "modified" ? (e.updatedAt ?? e.createdAt) : sort === "recent" ? e.createdAt : undefined;
     const cmp = (a: Entity, b: Entity) => {
       let r = 0;
+      if (sort === "country" || sort === "modified" || sort === "recent") {
+        const ha = !!missable(a), hb = !!missable(b);
+        if (!ha || !hb) return ha ? -1 : hb ? 1 : 0;
+      }
       switch (sort) {
         case "title":
           r = a.title.localeCompare(b.title);
@@ -2123,7 +2133,9 @@ export function LibraryView() {
           {sortInline && (
           // The Overview lists nothing, so Sort has nothing to order: hidden
           // there, its slot kept so View and Display stay put between views.
-          <div ref={foldRefs.sort} className={overview ? "invisible" : undefined} aria-hidden={overview || undefined}>
+          // The direction button sits in the same measured box, so the
+          // masthead fold counts it and it folds with Sort.
+          <div ref={foldRefs.sort} className={`flex items-center gap-1.5 ${overview ? "invisible" : ""}`} aria-hidden={overview || undefined}>
             <Select
               value={sort}
               onChange={(v) => {
@@ -2141,8 +2153,10 @@ export function LibraryView() {
               // shift View, Display and Language.
               steady
             />
+            <SortDirectionButton />
           </div>
           )}
+
           {/* A dropdown like Sort and Language, and narrower than a five-segment
               control; its `steady` trigger keeps the width fixed across views. */}
           {viewInline && (

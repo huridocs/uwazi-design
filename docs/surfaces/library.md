@@ -7,7 +7,7 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   - `MatchOrigin`: a row mark in the List table and the timeline spine, shown only when the match
     is in a field the row does not display.
   - The card's sort-and-search box (`EntityCard`, `data-part="sort-search"`, huridocs/uwazi#10144,
-    temporary): the first item of the metadata track, `bg-vellum`, extra to First 3 / First 5 and
+    temporary): the first item of the metadata track, `bg-vellum/40`, extra to First 3 / First 5 and
     shown with Metadata off. It holds the value the order is by (Date added, Date modified,
     Country, a `prioritySorting` property; full date for a date sort; "No value" when empty), and
     up to two properties the query matched that the card does not show (`hiddenMatchFields`,
@@ -16,6 +16,12 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     Relationships keep the in-place shade; Relevance adds nothing. It appears or goes only on a
     sort or query change; with a box sort or a query every card claims the metadata track. The
     phone List (`MobileEntityList`) does not have it: its line shows template, country and date.
+- Sort direction: `SortDirectionButton` sits beside the Sort select, in the same measured box, so
+  it folds into the Display menu with Sort; there `SortDirectionSegment` shows the two orders by
+  name under the keys. Both word the order by the sort's kind (`utils/sortOrder.ts`: "Newest
+  first", "A to Z", "Highest first"); Relevance has no direction and the button goes idle. A
+  record without the sorted value (date added, date modified, country, a property) sorts last in
+  either direction.
   - Adv. Search (`libraryViewModeAtom = "results"`; code says "results", the UI says "Adv.
     Search" for the last View option and the main-pane view, "Results" for the drawer tab and the
     phone sheet) opens only when the reader picks it and stays until they pick another view. A

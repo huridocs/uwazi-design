@@ -21,6 +21,7 @@ import { libraryLayoutAtom, librarySyncFiltersAtom } from "./session";
 import { propertyColumns } from "../utils/entityFields";
 import { LIBRARY_PAGE_SIZES, LIBRARY_SORTS, LIBRARY_VIEWS, OVERVIEW_VIEW, cardColumnsDefault, type Choice } from "../data/libraryDisplay";
 import { templatesAtom } from "./templates";
+import { sortKind } from "../utils/sortOrder";
 import { legacyMetaColumnId, listColumnOptions } from "../components/library/listColumns";
 import { networkTypeOptionsAtom } from "./network";
 import { NETWORK_EVIDENCE_TEMPLATES } from "../data/network/graph";
@@ -1354,6 +1355,11 @@ export const librarySortDirAtom = atom(
     set(sortDirStateAtom, dir);
     set(userSortedAtom, true);
   },
+);
+/** What the current sort orders by ("date", "number", "text"), for wording
+ *  its direction; null for Relevance, which has none. */
+export const librarySortKindAtom = atom((get) =>
+  sortKind(get(librarySortAtom), get(templatesAtom(get(dataSourceAtom))) as { properties: { name: string; type: string }[] }[]),
 );
 /** Natural direction for a freshly-picked sort key: text → A→Z, value → high→low. */
 export const defaultSortDir = (key: LibrarySort): LibrarySortDir =>

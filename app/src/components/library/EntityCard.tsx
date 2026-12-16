@@ -37,6 +37,7 @@ import { EntityThumbnail, QuietMark } from "./EntityThumbnail";
 import { measurePeekRoom, peekEnter, peekLeave } from "./docPeek";
 import { CardValue, ownsItsRemainder } from "./CardValue";
 import { LIBRARY_SORTS } from "../../data/libraryDisplay";
+import { orderWords } from "../../utils/sortOrder";
 import { entityCorpusOf, getEntityType, imageFocusKey, type EntityImage } from "../../data/entities";
 import { templateMirror } from "../../data/templates/mirror";
 import { entityPropertyValues } from "../../utils/propertyValues";
@@ -107,12 +108,6 @@ const SIDE_SMALL: Record<ThumbFrame, string> = {
 const boxSort = (sort: LibrarySort) =>
   sort === "recent" || sort === "modified" || sort === "country" || sort.startsWith("prop:");
 
-/** The words a screen reader hears for the order ("newest first"). */
-function orderWords(kind: "date" | "number" | "text", dir: "asc" | "desc"): string {
-  if (kind === "date") return dir === "desc" ? "newest first" : "oldest first";
-  if (kind === "number") return dir === "desc" ? "highest first" : "lowest first";
-  return dir === "asc" ? "A to Z" : "Z to A";
-}
 
 /** How many matched properties the box lists before "+N more". */
 const BOX_MATCHES = 2;
