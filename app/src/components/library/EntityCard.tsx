@@ -6,8 +6,6 @@ import { UploadStateMark } from "./UploadStateMark";
 import { Fragment, memo, useLayoutEffect, useMemo, useRef } from "react";
 import { onCardBlur, onCardFocus, onCardKeyDown, syncCardStops } from "./cardKeys";
 import {
-  ArrowDown,
-  ArrowUp,
   AudioLines,
   CirclePlay,
   Clapperboard,
@@ -101,10 +99,9 @@ const SIDE_SMALL: Record<ThumbFrame, string> = {
   portrait: "h-[3.75rem] w-[2.8125rem]",
 };
 
-/** Sorts whose value goes in the card's sort-and-search box (huridocs/uwazi#10144):
- *  values a card would not otherwise show, or shows among other lines. Title,
- *  Template and Relationships shade their own element instead; Relevance has no
- *  value to show. */
+/** Sorts whose value can go in the card's sort-and-search box
+ *  (huridocs/uwazi#10144). Title, Template and Relationships are always on the
+ *  card, so they get no box and no mark; Relevance has no value to show. */
 const boxSort = (sort: LibrarySort) =>
   sort === "recent" || sort === "modified" || sort === "country" || sort.startsWith("prop:");
 
@@ -256,10 +253,8 @@ export const EntityCard = memo(function EntityCard({
 
   const connectionBadge = showConnections && connections > 0 && (
     <span
-      className={`inline-flex items-center gap-1 text-meta text-ink-tertiary tabular-nums ${
-        sort === "connections" ? "rounded-sm bg-vellum -mx-1 px-1 -my-px py-px" : ""
-      }`}
-      title={sort === "connections" ? `Sorted by relationships: ${connections}` : `${connections} relationships`}
+      className="inline-flex items-center gap-1 text-meta text-ink-tertiary tabular-nums"
+      title={`${connections} relationships`}
     >
       <Link2 size={11} className="text-ink-muted" />
       {connections.toLocaleString()}
@@ -279,8 +274,10 @@ export const EntityCard = memo(function EntityCard({
   /* The sort-and-search box (huridocs/uwazi#10144): the value the order is by,
      and the properties a query matched that the card does not show. It is the
      metadata track's first item, extra to the Display menu's limit, and shown
-     with the Metadata switch off. A sorted property that is one of the card's
-     lines moves into the box, so it is never printed twice. */
+     with the Metadata switch off. The sorted value shows only when the card
+     does not already show it: a sorted property that is one of the card's
+     visible lines stays there and gets no box. The toolbar's direction button
+     says the order, so the box draws no arrow. */
   const sortDir = useAtomValue(librarySortDirAtom);
   const searchScope = useAtomValue(librarySearchScopeAtom);
   const searchMatch = useAtomValue(librarySearchMatchAtom);
@@ -294,31 +291,36 @@ export const EntityCard = memo(function EntityCard({
           ? (f.key ?? f.id) === sortedName
           : sort === "country" && !!entity.country && f.value === entity.country,
       );
-  const lineFields = sortedLine ? scalarFields.filter((f) => f !== sortedLine) : scalarFields;
-  const fields = limit === null ? lineFields : lineFields.slice(0, limit);
-  /* Properties the limit left out, shown as `+N`. None with Metadata off: the
-     reader turned properties off, so a count on every card is noise. */
-  const beyond = showMetadata ? lineFields.length - fields.length : 0;
+  const fields = limit === null ? scalarFields : scalarFields.slice(0, limit);
+  const sortOnCard = !!sortedLine && showMetadata && fields.includes(sortedLine);
+  /* The sorted line when the box carries it (Metadata off, or past the limit). */
+  const boxedLine = sortedLine && !sortOnCard ? sortedLine : undefined;
+  /* Properties the limit left out, shown as `+N`, not counting one the box
+     shows. None with Metadata off: the reader turned properties off, so a
+     count on every card is noise. */
+  const beyond = showMetadata ? scalarFields.length - fields.length - (boxedLine ? 1 : 0) : 0;
 
   const sortedLabel = useAtomValue(libraryPropertySortsAtom).concat(LIBRARY_SORTS).find((c) => c.id === sort)?.label ?? sort;
   let sortPart: { label: string; words: string; field?: EntityScalarField; text?: string } | null = null;
-  if (sort === "recent" || sort === "modified") {
+  if (sortOnCard) {
+    // Already on the card as one of its lines.
+  } else if (sort === "recent" || sort === "modified") {
     const raw = sort === "recent" ? entity.createdAt : (entity.updatedAt ?? entity.createdAt);
     sortPart = { label: sortedLabel, words: orderWords("date", sortDir), text: formatDate(raw) };
   } else if (sort === "country") {
-    sortPart = { label: sortedLabel, words: orderWords("text", sortDir), field: sortedLine, text: entity.country };
+    sortPart = { label: sortedLabel, words: orderWords("text", sortDir), field: boxedLine, text: entity.country };
   } else if (sortedName) {
     const type = templateMirror(entityCorpusOf(entity.id), entity.typeId)?.properties.find((p) => p.name === sortedName)?.type;
     const kind = type === "date" || type === "multidate" || type === "daterange" || type === "multidaterange" ? "date" : type === "numeric" ? "number" : "text";
     /* A date sort shows the full date the sort compares, not the card line's
        shorter form (CEJIL's lines print the year). */
-    const full = kind === "date" || !sortedLine;
+    const full = kind === "date" || !boxedLine;
     const value = full ? entityPropertyValues(entity, sortedName, language)[0] : undefined;
     sortPart = {
       label: sortedLabel,
       words: orderWords(kind, sortDir),
       field:
-        (full ? undefined : sortedLine) ??
+        (full ? undefined : boxedLine) ??
         (value
           ? { id: sortedName, key: sortedName, label: sortedLabel, value, kind: kind === "date" ? (type?.includes("range") ? "dateSpan" : "date") : undefined }
           : undefined),
@@ -327,7 +329,7 @@ export const EntityCard = memo(function EntityCard({
 
   /* Matched properties the card does not show: not its lines (none with
      Metadata off), not the box's sorted value, not the title. */
-  const boxed = [...(showMetadata ? fields : []), ...(sortedLine ? [sortedLine] : [])];
+  const boxed = [...(showMetadata ? fields : []), ...(boxedLine ? [boxedLine] : [])];
   const boxKeys = boxed.map((f) => f.key ?? f.id);
   const boxLabels = boxed.map((f) => f.label);
   if (entity.country && (sort === "country" || (showMetadata && fields.some((f) => f.value === entity.country))))
@@ -356,11 +358,6 @@ export const EntityCard = memo(function EntityCard({
     showMetadata && metadataTrack
       ? (entity.images ?? []).slice(1).filter((img) => !!img.fieldKey)
       : [];
-  /* Title, Template and Relationships sorts shade their own element, so they
-     add no line and move nothing. */
-  const sortedNote = `Sorted by ${sortedLabel}`;
-  const sortMark = (on: boolean) =>
-    on ? "rounded-sm bg-vellum -mx-1 px-1 -my-px py-px" : "";
   const markTitle = marks.map((m) => MARK_LABEL[m]).join(" · ");
 
   /* A line's value: inspectable kinds (see `INSPECTABLE`) are a nested button
@@ -682,12 +679,7 @@ export const EntityCard = memo(function EntityCard({
         className={`relative min-w-0 ${textCol} self-start text-sm font-semibold text-ink leading-snug line-clamp-3
           not-supports-[grid-template-rows:subgrid]:min-h-[3.625rem]`}
       >
-        <span
-          className={sortMark(sort === "title")}
-          title={sort === "title" ? sortedNote : undefined}
-        >
-          <HighlightedText text={entity.title} query={query} fieldKey="title" />
-        </span>
+        <HighlightedText text={entity.title} query={query} fieldKey="title" />
       </span>
 
       {/* `metadataTrack` is one answer for the whole result set, so every card
@@ -720,14 +712,7 @@ export const EntityCard = memo(function EntityCard({
               {sortPart && (
                 <>
                   <dt className={boxLabel}>
-                    <span aria-hidden className="inline-flex items-center gap-0.5 max-w-full">
-                      <span className="truncate">{sortPart.label}</span>
-                      {sortDir === "desc" ? (
-                        <ArrowDown size={10} strokeWidth={2} className="shrink-0" />
-                      ) : (
-                        <ArrowUp size={10} strokeWidth={2} className="shrink-0" />
-                      )}
-                    </span>
+                    <span aria-hidden className="block truncate">{sortPart.label}</span>
                     <span className="sr-only">
                       Sorted by {sortPart.label}, {sortPart.words}
                     </span>
@@ -829,10 +814,7 @@ export const EntityCard = memo(function EntityCard({
       >
         {/* `min-w-0` on this flex item too, or a long template name pushes the
             count and Open past the card's edge instead of truncating. */}
-        <span
-          className={`min-w-0 flex-1 ${sortMark(sort === "type")}`}
-          title={sort === "type" ? sortedNote : undefined}
-        >
+        <span className="min-w-0 flex-1">
           <EntityTypeTag typeId={entity.typeId} />
         </span>
         <div className="shrink-0 flex items-center gap-2">

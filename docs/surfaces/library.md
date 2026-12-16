@@ -11,9 +11,11 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
     shown with Metadata off. It holds the value the order is by (Date added, Date modified,
     Country, a `prioritySorting` property; full date for a date sort; "No value" when empty), and
     up to two properties the query matched that the card does not show (`hiddenMatchFields`,
-    excerpt marked, then "+N more matches"; a field counts as shown by key or label). A sorted
-    property that is one of the card's lines moves into the box. Title, Template and
-    Relationships keep the in-place shade; Relevance adds nothing. It appears or goes only on a
+    excerpt marked, then "+N more matches"; a field counts as shown by key or label). The sorted
+    value shows only when the card does not already show it: a sorted property that is one of
+    the card's visible lines stays there with no box (Metadata off or past the limit, the box
+    carries it). No arrow in the box; the toolbar's direction button says the order. Title,
+    Template and Relationships are always on the card: no box, no shade. Relevance adds nothing. It appears or goes only on a
     sort or query change; with a box sort or a query every card claims the metadata track. The
     phone List (`MobileEntityList`) does not have it: its line shows template, country and date.
 - Sort direction: `SortDirectionButton` and the Sort select are one button group, direction first
