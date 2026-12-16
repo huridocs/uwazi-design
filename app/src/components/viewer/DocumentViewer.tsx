@@ -112,7 +112,8 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
   const filePath = activeFile?.url ?? MOCK_DOCUMENT_PDF;
   // The viewer shows another language's file when the reading language has
   // none. Said once, quietly, in a caption row above the pages (huridocs/uwazi
-  // issue 10112: the amber pill over the document read as an error).
+  // issue 10112: the amber pill over the document read as an error). Keyed on
+  // the language and the file: a dismissed caption returns when either changes.
   const showLangFallback =
     !fileOverride &&
     activeFile !== null &&
@@ -548,7 +549,11 @@ export function DocumentViewer({ actionBarMenu, showMinimap = true, fileOverride
     // `__gutter`); its action bar puts the buttons back on the pane's gutter.
     <div className="bleed-flush flex flex-col h-full min-h-0 bg-paper">
       {showLangFallback && (
-        <LanguageFallbackLine shown={activeFile!.language} missing={language} />
+        <LanguageFallbackLine
+          key={`${language}|${activeFile!.url ?? ""}`}
+          shown={activeFile!.language}
+          missing={language}
+        />
       )}
       {/* Scrollable document area + minimap */}
       <div data-gutter-bleed className="flex-1 relative min-h-0">
