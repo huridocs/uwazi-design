@@ -3,13 +3,15 @@ import { Languages, X } from "lucide-react";
 import { languageName } from "../../atoms/language";
 import { noStrayWords } from "../../utils/typography";
 
-/** A caption above the pages when the document on screen is not in the
- *  reading language: "Showing Español. No English version."
+/** A small notice floating at the bottom of the document viewport when the
+ *  document on screen is not in the reading language: "Showing Español. No
+ *  English version." (huridocs/uwazi issue 10112).
  *
- *  It states a fact about the document, so it reads as a caption (tertiary
- *  ink, no fill, no shadow), not as a warning laid over the page
- *  (huridocs/uwazi issue 10112). It can be dismissed; the host keys it on the
- *  language and the file, so it comes back when either changes. */
+ *  It states a fact about the document, not an error: paper fill, hairline,
+ *  secondary ink, no amber. It sits at the bottom so it never covers the top
+ *  of a page a reference has just jumped to. It can be dismissed; the host
+ *  keys it on the language and the file, so it comes back when either
+ *  changes. The host positions it; this renders only the pill. */
 export function LanguageFallbackLine({
   shown,
   missing,
@@ -30,9 +32,9 @@ export function LanguageFallbackLine({
     <div
       data-part="language-notice"
       role="status"
-      className="shrink-0 flex items-center justify-center gap-1.5 py-1 text-xs text-ink-tertiary"
+      className="pointer-events-auto flex items-center gap-1.5 max-w-full ps-2.5 pe-1 py-1 rounded-md bg-paper border border-border shadow-sm text-xs text-ink-secondary"
     >
-      <Languages size={12} aria-hidden className="shrink-0 text-ink-muted" />
+      <Languages size={12} aria-hidden className="shrink-0 text-ink-tertiary" />
       {/* `dir="auto"`: an English sentence inside the Arabic (RTL) layout
           otherwise reorders its full stops. */}
       <span dir="auto">{noStrayWords(text)}</span>
