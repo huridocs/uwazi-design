@@ -725,9 +725,6 @@ function EntityEditBody({
   const templateSection = !draft ? (
     <EditSection label="Template*">
       <TemplatePicker value={templateId} onChange={requestTemplate} />
-      {/* The 16px row every other field keeps under its input for messages,
-          so the gaps between fields come out even. */}
-      <div aria-hidden className="h-4" />
       {templateConfirm}
     </EditSection>
   ) : (
@@ -1398,7 +1395,8 @@ function EntityEditBody({
       <div
         ref={bodyRef}
         /* A `bleed` scroll lane; the fields sit on the host's gutter. */
-        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-1"}`}
+        data-edit-form=""
+        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-[var(--field-gap)]"}`}
         /* The form sits 0.75rem inside the pane's gutter and below the tab
            strip's usual body gap, so it does not run to the pane edge or sit on
            the tabs (huridocs/uwazi#10107). Inline, so it wins over `bleed` and

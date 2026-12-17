@@ -31,9 +31,11 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   font-semibold text-ink` (the section-heading role), so each field's name leads its value, which
   is `text-sm` regular
   (huridocs/uwazi#10107). Sub-labels inside a field (Latitude, Longitude) stay
-  `font-medium text-ink-secondary`. Fields are 0.25rem apart (`form-flow` row gap, `space-y-1` in
-  the drawer); every field keeps a 16px row under its input, Template's an empty one, so the
-  gaps are even.
+  `font-medium text-ink-secondary`. Every field is `--field-gap` (1.375rem, 22px) from the
+  next, on `[data-edit-form]` (`index.css`): a field's reserved message line (`FieldMessage
+  reserve`, the multi-language field's summary line) is pulled into the gap below it by a
+  negative margin of the gap's size, so fields with and without that line space alike and a
+  message still lands without a shift. Textareas there are `display: block`.
 - The edit form body is inset 0.75rem inside the pane's gutter on both sides and 0.75rem below
   the usual `--body-top` gap, so its inputs neither run to the pane edge nor sit on the tab strip
   (huridocs/uwazi#10107). Inline padding on the form's scroll lane; the tab strip stays on the
