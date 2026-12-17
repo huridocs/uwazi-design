@@ -9,11 +9,19 @@ import { ThesaurusValueLabel } from "../shared/ThesaurusValueLabel";
 import { EntityThumbnail, QuietMark } from "./EntityThumbnail";
 import { getEntityType } from "../../data/entities";
 import { entityCardFields } from "../../utils/entityFields";
-import { formatDateText } from "../../utils/dateFormat";
+import { formatDateText, formatWithPattern } from "../../utils/dateFormat";
 import { dateFormatAtom } from "../../atoms/settingsSingletons";
 import type { Entity } from "../../data/entities";
+import { entityPropertyValues } from "../../utils/propertyValues";
+import { entityCorpusOf } from "../../data/entities";
+import { templateMirror } from "../../data/templates/mirror";
+import { orderWords } from "../../utils/sortOrder";
+import { LIBRARY_SORTS } from "../../data/libraryDisplay";
 import {
   libraryCardInfoAtom,
+  libraryPropertySortsAtom,
+  librarySortAtom,
+  librarySortDirAtom,
   libraryThumbSizeAtom,
   libraryThumbFrameAtom,
   type LibraryViewMode,
@@ -145,6 +153,46 @@ export const EntityCard = memo(function EntityCard({
   // every card, and beyond three rows the grid stops reading as cards and starts
   // reading as prose. The full record is one click away in the drawer.
   const fields = scalarFields.slice(0, 3);
+
+  /* The sort box (huridocs/uwazi#10144): the value the order is by, as the
+     first item of the metadata block, shown only when the card does not
+     already show it. Title, Template and Relationships are always on the card
+     and get none. A date line that prints only years (CEJIL's "2021") does not
+     count as showing a date sort: the box gives the full date. The toolbar's
+     direction button says the order, so the box draws no arrow. */
+  const sort = useAtomValue(librarySortAtom);
+  const sortDir = useAtomValue(librarySortDirAtom);
+  const sortedLabel =
+    useAtomValue(libraryPropertySortsAtom).concat(LIBRARY_SORTS).find((c) => c.id === sort)?.label ?? sort;
+  const sortInBox = sort === "recent" || sort === "country" || sort.startsWith("prop:");
+  const sortedName = sort.startsWith("prop:") ? sort.slice(5) : null;
+  const sortedType = sortedName
+    ? templateMirror(entityCorpusOf(entity.id), entity.typeId)?.properties.find((p) => p.name === sortedName)?.type
+    : undefined;
+  const sortedIsDate = sort === "recent" || (!!sortedType && sortedType.includes("date"));
+  const sortedLine = sortedName
+    ? scalarFields.find((f) => f.id === sortedName)
+    : sort === "country" && entity.country
+      ? scalarFields.find((f) => f.value === entity.country)
+      : undefined;
+  const yearsOnly = (v: string) => /^\d{4}(\s*[–-]\s*\d{4})?$/.test(v.trim());
+  const sortOnCard =
+    !!sortedLine && showMetadata && fields.includes(sortedLine) && !(sortedIsDate && yearsOnly(sortedLine.value));
+  let sortValue: string | null = null;
+  if (sortInBox && !sortOnCard) {
+    if (sort === "recent") sortValue = entity.createdAt ? formatWithPattern(new Date(entity.createdAt), datePattern) : "";
+    else if (sort === "country") sortValue = entity.country ?? "";
+    else if (sortedName) {
+      const raw = sortedIsDate
+        ? entityPropertyValues(entity, sortedName, language)[0]
+        : (sortedLine?.value ?? entityPropertyValues(entity, sortedName, language)[0]);
+      sortValue = raw ? (sortedIsDate ? formatDateText(raw, datePattern) : raw) : "";
+    }
+  }
+  const sortWords = orderWords(sortedIsDate ? "date" : sortedType === "numeric" ? "number" : "text", sortDir);
+  /* One answer for the grid: every card claims the metadata track under a box
+     sort, so rows stay level whether or not this card has a box. */
+  const track = showMetadata || sortInBox;
 
   const viewButton = (
     <button
@@ -300,7 +348,7 @@ export const EntityCard = memo(function EntityCard({
 
   /** One track per row this card draws. Both toggles are global, so every card
    *  on screen agrees — see ROW_SPAN. */
-  const rowCount = 2 + (showPreview ? 1 : 0) + (showMetadata ? 1 : 0);
+  const rowCount = 2 + (showPreview ? 1 : 0) + (track ? 1 : 0);
 
   /** Slot class: the landscape band. The picture fills it — a landscape image
    *  covers, anything else mats (ImageThumb's object-fit owns that call). */
@@ -378,9 +426,29 @@ export const EntityCard = memo(function EntityCard({
         <HighlightedText text={entity.title} query={query} />
       </span>
 
-      {showMetadata && (
-        <div className="relative min-w-0 space-y-1.5">
-          {fields.map((f) => (
+      {track && (
+        <div data-part="metadata" className="relative min-w-0 space-y-1.5">
+          {sortValue !== null && (
+            <div
+              data-part="sort-box"
+              className={`min-w-0 rounded-md px-2 py-1 ${
+                selected
+                  ? "bg-vellum"
+                  : "bg-vellum/40 group-hover:bg-vellum group-has-[[data-part=select]_input:checked]:bg-vellum"
+              }`}
+            >
+              <span className="block text-meta text-ink-tertiary leading-tight truncate">
+                <span aria-hidden>{sortedLabel}</span>
+                <span className="sr-only">
+                  Sorted by {sortedLabel}, {sortWords}
+                </span>
+              </span>
+              <span className="block truncate text-xs text-ink leading-snug tabular-nums">
+                {sortValue || <span className="text-ink-tertiary">No value</span>}
+              </span>
+            </div>
+          )}
+          {showMetadata && fields.map((f) => (
             <div key={f.id} data-field={f.id} className="min-w-0">
               <span className="block text-meta text-ink-tertiary leading-tight">{f.label}</span>
               {/* Exactly ONE line per field, always. `truncate` rather than

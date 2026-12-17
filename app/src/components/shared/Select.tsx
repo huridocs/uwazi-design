@@ -40,6 +40,7 @@ export function Select({
   ariaSuffix,
   triggerTitle,
   steady = false,
+  joined = false,
   id,
   sheetTitle,
 }: {
@@ -75,6 +76,9 @@ export function Select({
    *  every control beside it. (Measured before this existed: the Sort trigger
    *  swung 65.45px on "Title" to 112.67px on "Connections".) */
   steady?: boolean;
+  /** Joined to a control before it (the Library's sort direction button):
+   *  square inline-start corners, and the shared border drawn once. */
+  joined?: boolean;
   /** Put on the trigger, so a `<label htmlFor>` can name and focus it. */
   id?: string;
   /** On phones, open the options as a bottom sheet with this title (44px
@@ -161,7 +165,7 @@ export function Select({
         // rather than rising off it, which is the direction that was wanted.
         // `transition-colors`, not `transition-all`: colour is all that changes now.
         className={`inline-flex items-center gap-1 h-8 ps-3 pe-2 text-xs font-medium
-          rounded-md transition-colors cursor-pointer
+          ${joined ? "rounded-e-md rounded-s-none -ms-px focus-visible:relative focus-visible:z-10" : "rounded-md"} transition-colors cursor-pointer
           focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/35 ${
             tone === "carbon"
               ? "text-carbon-label bg-carbon-tint/40 border border-carbon/30 hover:bg-carbon-tint"

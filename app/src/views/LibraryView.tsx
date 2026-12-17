@@ -1,4 +1,5 @@
 import { usePermissionFilter } from "../hooks/usePermissionFilter";
+import { SortDirectionButton } from "../components/library/SortDirectionButton";
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import {
@@ -527,7 +528,9 @@ export function LibraryView() {
           r = typeName(a).localeCompare(typeName(b));
           break;
         case "country":
-          r = (a.country ?? "").localeCompare(b.country ?? "");
+          // A record without a country sorts last in either direction.
+          if (!a.country || !b.country) return a.country ? -1 : b.country ? 1 : 0;
+          r = a.country.localeCompare(b.country);
           break;
         case "connections":
           r = (countByEntity.get(a.id) ?? 0) - (countByEntity.get(b.id) ?? 0);
@@ -543,8 +546,9 @@ export function LibraryView() {
             r = compareValues(va, vb);
             break;
           }
-          // recent / date
-          r = (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+          // recent / date; a record without one sorts last in either direction.
+          if (!a.createdAt || !b.createdAt) return a.createdAt ? -1 : b.createdAt ? 1 : 0;
+          r = a.createdAt.localeCompare(b.createdAt);
       }
       return sortDir === "asc" ? r : -r;
     };
@@ -1121,8 +1125,12 @@ export function LibraryView() {
             it costs no width. The VIEW switcher does not: cards / list / map /
             results are the point of the Library, and they were unreachable on
             mobile because this whole cluster was `hidden sm:block`. */}
-        <div className="hidden sm:block">
+        {/* Direction first, then the key, joined as one control
+            (huridocs/uwazi#10144). */}
+        <div role="group" aria-label="Sort" className="hidden sm:flex items-center">
+          <SortDirectionButton />
           <Select
+            joined
             value={sort}
             onChange={(v) => {
               const key = v as typeof sort;
