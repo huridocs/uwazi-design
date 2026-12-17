@@ -2105,7 +2105,7 @@ function EditSection({
           {icon}
           {/* Semibold ink, so each field's name stands out from its value
               (huridocs/uwazi#10107). */}
-          <label htmlFor={htmlFor} className="text-xs font-semibold text-ink">
+          <label htmlFor={htmlFor} className="text-sm font-semibold text-ink">
             {label}
           </label>
           {listening && onStopListening && (
