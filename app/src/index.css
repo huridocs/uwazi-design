@@ -805,9 +805,9 @@ button:not(:disabled):not([aria-disabled="true"]) {
   flex-wrap: wrap;
   align-items: flex-start;
   column-gap: 1.5rem;
-  /* Room between fields, so each label reads with its own input
+  /* Small: each field already keeps a 16px message row under its input
      (huridocs/uwazi#10107). */
-  row-gap: 1rem;
+  row-gap: 0.25rem;
 }
 .form-flow > * {
   flex: 1 1 100%;

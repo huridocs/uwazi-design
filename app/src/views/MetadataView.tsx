@@ -1398,7 +1398,7 @@ function EntityEditBody({
       <div
         ref={bodyRef}
         /* A `bleed` scroll lane; the fields sit on the host's gutter. */
-        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-4"}`}
+        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-1"}`}
       >
        <FormMeasure on={!!draft?.measure} outline={draft?.measure ? <FormOutline items={outlineItems} onJump={jumpTo} /> : null}>
         {/* A draft asks for its template first: it decides the fields. */}
