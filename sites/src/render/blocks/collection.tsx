@@ -649,8 +649,9 @@ export function Results({ p, title }: { p: BlockProps["results"]; title: string 
     <Section title={title}>
       <div className="flex flex-col gap-6">
         <SearchBox p={{ placeholder: {}, template: p.template }} initial={route.q ?? ""} onSubmit={(text) => navigate({ q: text || undefined })} />
-        <div className="grid gap-8 lg:grid-cols-[15rem_1fr]">
-          <aside aria-label={ui("filters", lang)} className="flex flex-col gap-6">
+        {/* Filters sit at the end, as in Uwazi's Library. They stay first in the DOM and on phones. */}
+        <div className="grid gap-8 lg:grid-cols-[1fr_15rem]">
+          <aside aria-label={ui("filters", lang)} className="flex flex-col gap-6 lg:order-last">
             {p.keys.map((k) => (
               <FilterGroup key={k} k={k} label={keyLabel(k, lang, tpls)} template={p.template} text={route.q} filters={filters} onToggle={set} />
             ))}
