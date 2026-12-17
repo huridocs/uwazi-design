@@ -1399,6 +1399,14 @@ function EntityEditBody({
         ref={bodyRef}
         /* A `bleed` scroll lane; the fields sit on the host's gutter. */
         className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-1"}`}
+        /* The form sits 0.75rem inside the pane's gutter and below the tab
+           strip's usual body gap, so it does not run to the pane edge or sit on
+           the tabs (huridocs/uwazi#10107). Inline, so it wins over `bleed` and
+           `body-top`. */
+        style={{
+          paddingInline: "calc(var(--gutter, 0px) + 0.75rem)",
+          paddingTop: "calc(var(--body-top, var(--spacing-stack)) + 0.75rem)",
+        }}
       >
        <FormMeasure on={!!draft?.measure} outline={draft?.measure ? <FormOutline items={outlineItems} onJump={jumpTo} /> : null}>
         {/* A draft asks for its template first: it decides the fields. */}

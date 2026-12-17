@@ -34,3 +34,7 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   `font-medium text-ink-secondary`. Fields are 0.25rem apart (`form-flow` row gap, `space-y-1` in
   the drawer); every field keeps a 16px row under its input, Template's an empty one, so the
   gaps are even.
+- The edit form body is inset 0.75rem inside the pane's gutter on both sides and 0.75rem below
+  the usual `--body-top` gap, so its inputs neither run to the pane edge nor sit on the tab strip
+  (huridocs/uwazi#10107). Inline padding on the form's scroll lane; the tab strip stays on the
+  gutter.
