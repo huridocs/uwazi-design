@@ -945,7 +945,16 @@ function EntityEditBody({
         ref={bodyRef}
         /* A `bleed` scroll lane with the fields back on the host's gutter —
            narrow in the entity drawer, main in the full view. */
-        className={`bleed flex-1 overflow-auto body-top pb-8 space-y-3`}
+        data-edit-form=""
+        className={`bleed flex-1 overflow-auto body-top pb-8 space-y-[var(--field-gap)]`}
+        /* Inset 0.75rem inside the pane's gutter and below the tabs, so the
+           form does not run to the pane edge or sit on the tab strip
+           (huridocs/uwazi#10107). Inline, so it wins over `bleed` and
+           `body-top`. */
+        style={{
+          paddingInline: "calc(var(--gutter, 0px) + 0.75rem)",
+          paddingTop: "calc(var(--body-top, var(--spacing-stack)) + 0.75rem)",
+        }}
       >
         {/* A new entity starts with its template: it decides which fields
             there are, so it is the form's first question. */}
@@ -1371,8 +1380,11 @@ function EditSection({
   onStopListening?: () => void;
 }) {
   return (
-    <div className="space-y-1.5">
+    <div data-part="field" className="space-y-1.5">
       {label && (
+        // Field labels are `text-sm font-semibold text-ink` (huridocs/uwazi#10107):
+        // the field's name leads its value. What follows is the older reasoning
+        // for the smaller label, kept for the row-height note.
         // `text-xs font-medium text-ink-secondary` — the form-label recipe, the
         // one `settings/Field.tsx` already gives every Settings page and both
         // modals. This row used to carry `text-sm font-bold text-ink`, which is
@@ -1387,7 +1399,7 @@ function EditSection({
         // it would have to say so here.
         <div className="flex items-center gap-2 min-h-4">
           {icon}
-          <label htmlFor={htmlFor} className="text-xs font-medium text-ink-secondary">
+          <label htmlFor={htmlFor} className="text-sm font-semibold text-ink">
             {label}
           </label>
           {listening && onStopListening && (

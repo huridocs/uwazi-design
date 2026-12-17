@@ -58,7 +58,7 @@ export function RelationshipFieldEditor({
             this used to borrow — it names the connection editor's input, and a
             14px bold label made one field in the metadata form shout while its
             neighbours spoke. */}
-        <label className="text-xs font-medium text-ink-secondary">{title}</label>
+        <label className="text-sm font-semibold text-ink">{title}</label>
         <span className="text-meta text-ink-tertiary">
           via <span className="text-carbon font-medium">{relationLabel}</span>
         </span>
