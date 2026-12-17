@@ -27,3 +27,9 @@ Part of the conventions in the root `CLAUDE.md` (vocabulary, layout, accessibili
   collapsed-border table Chrome painted the next cell's text over a sticky cell.
 - "Edit in form" from the Library List opens the preview on its form and focuses the field's
   control (`requestMetadataFocusAtom` with `edit`; the record view ignores an `edit` request).
+- Edit form field labels (`EditSection`, `RelationshipFieldEditor`'s title) are `text-xs
+  font-semibold text-ink`, so each field's name stands out from its value
+  (huridocs/uwazi#10107). Sub-labels inside a field (Latitude, Longitude) stay
+  `font-medium text-ink-secondary`. Fields are 1rem apart (`form-flow` row gap, `space-y-4` in
+  the drawer); every field keeps a 16px row under its input, Template's an empty one, so the
+  gaps are even.

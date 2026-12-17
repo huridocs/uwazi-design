@@ -725,6 +725,9 @@ function EntityEditBody({
   const templateSection = !draft ? (
     <EditSection label="Template*">
       <TemplatePicker value={templateId} onChange={requestTemplate} />
+      {/* The 16px row every other field keeps under its input for messages,
+          so the gaps between fields come out even. */}
+      <div aria-hidden className="h-4" />
       {templateConfirm}
     </EditSection>
   ) : (
@@ -1395,7 +1398,7 @@ function EntityEditBody({
       <div
         ref={bodyRef}
         /* A `bleed` scroll lane; the fields sit on the host's gutter. */
-        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-3"}`}
+        className={`bleed flex-1 overflow-auto body-top pb-8 ${draft?.measure ? "@container/form" : "space-y-4"}`}
       >
        <FormMeasure on={!!draft?.measure} outline={draft?.measure ? <FormOutline items={outlineItems} onJump={jumpTo} /> : null}>
         {/* A draft asks for its template first: it decides the fields. */}
@@ -2100,7 +2103,9 @@ function EditSection({
         // matches the listening chip's `h-4`, so arming a field shifts nothing.
         <div data-part="label-row" className="flex items-center gap-2 min-h-4">
           {icon}
-          <label htmlFor={htmlFor} className="text-xs font-medium text-ink-secondary">
+          {/* Semibold ink, so each field's name stands out from its value
+              (huridocs/uwazi#10107). */}
+          <label htmlFor={htmlFor} className="text-xs font-semibold text-ink">
             {label}
           </label>
           {listening && onStopListening && (

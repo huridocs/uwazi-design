@@ -273,7 +273,7 @@ export function RelationshipFieldEditor({
             this used to borrow — it names the connection editor's input, and a
             14px bold label made one field in the metadata form shout while its
             neighbours spoke. */}
-        <span id={titleId} data-part="title" className="text-xs font-medium text-ink-secondary">{title}</span>
+        <span id={titleId} data-part="title" className="text-xs font-semibold text-ink">{title}</span>
         <span data-part="relation" className="text-meta text-ink-tertiary">
           via <span className="text-carbon font-medium">{relationLabel}</span>
         </span>
